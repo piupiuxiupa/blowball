@@ -1,8 +1,10 @@
-// Command blowball-api is the standalone api-role service binary: the CRUD/
-// history/scheduled-task-management partition on server.port plus the
-// SchedulerControlService on the internal gRPC listener. It is role-pinned —
-// there is no --role flag (passing one exits non-zero via flag parsing) — and
-// it also carries the seed subcommand (user management is an api concern).
+// Command blowball-api is the standalone api-role service binary: the
+// CRUD/history/scheduled-task-management partition on server.port plus the
+// SchedulerControlService on the internal gRPC listener. The role is pinned
+// — there is no --role flag — and the service runs bare
+// (blowball-api -f config.yaml), matching the blowball-scheduler CLI shape;
+// seed (user management is an api concern), version and help are the
+// subcommand-like words.
 package main
 
 import (
@@ -18,69 +20,73 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(1)
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "seed":
+			if err := apiserver.RunSeed("blowball-api", args[1:]); err != nil {
+				fmt.Fprintln(os.Stderr, "error:", err)
+				os.Exit(1)
+			}
+			return
+		case "version":
+			fmt.Println(buildinfo.VersionString())
+			return
+		case "-h", "--help", "help":
+			usage()
+			return
+		}
 	}
 
-	var err error
-	switch os.Args[1] {
-	case "serve":
-		err = serveCmd(os.Args[2:])
-	case "seed":
-		err = apiserver.RunSeed("blowball-api", os.Args[2:])
-	case "version":
-		fmt.Println(buildinfo.VersionString())
-	case "-h", "--help", "help":
-		usage()
-	default:
-		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", os.Args[1])
-		usage()
-		os.Exit(1)
-	}
-
+	configPath, dataRoot, err := parseServeArgs(args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
-		// -h/--help on a subcommand: the flag package already printed usage.
+		// -h/--help: the flag package already printed usage.
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
+	default:
+		if err := apiserverrun.Serve(configPath, dataRoot); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 	}
 }
 
-func serveCmd(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	configPath, dataRoot := sharedFlags(fs)
+// parseServeArgs parses the bare-run flags. A bare non-flag word (or an
+// unknown flag such as --role) is an error so a mistyped invocation exits
+// non-zero instead of starting a misconfigured service.
+func parseServeArgs(args []string) (string, string, error) {
+	fs := flag.NewFlagSet("blowball-api", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	configPath := fs.String("config", "config.yaml", "path to the api service's config.yaml")
+	fs.StringVar(configPath, "f", "config.yaml", "shorthand for --config")
+	dataDir := fs.String("data-dir", ".", "runtime data root (holds data/, logs/, skills/)")
+	fs.StringVar(dataDir, "d", ".", "shorthand for --data-dir")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return "", "", err
 	}
-	return apiserverrun.Serve(*configPath, *dataRoot)
+	if fs.NArg() > 0 {
+		return "", "", fmt.Errorf("unknown argument %q (blowball-api runs bare; serve is not a subcommand — see blowball-api -h)", fs.Arg(0))
+	}
+	return *configPath, *dataDir, nil
 }
 
 func usage() {
 	fmt.Fprint(os.Stderr, `blowball-api is the standalone api-role service of the blowball backend.
 
 Usage:
-  blowball-api serve [flags]   Run the api-role HTTP server
-  blowball-api seed [flags]    Create a user with a bcrypt-hashed password
+  blowball-api [flags]          Run the api-role HTTP server (bare; no serve subcommand)
+  blowball-api seed [flags]     Create a user with a bcrypt-hashed password
+  blowball-api version          Print build version
 
-Shared flags:
-  -f, --config    path to config.yaml (default "config.yaml")
+Flags:
+  -f, --config    path to the api service's config.yaml (default "config.yaml")
   -d, --data-dir  runtime data root holding data/, logs/, skills/ (default ".")
 
-The api partition serves CRUD/history/scheduled-task-management routes on
-server.port. There is no --role flag: the role is pinned to api.
+The api service serves CRUD/history/scheduled-task-management routes on
+server.port. The role is pinned to api; there is no --role flag.
 
-Run "blowball-api <subcommand> -h" for subcommand-specific flags.
+Run "blowball-api -h" or "blowball-api seed -h" for details.
 `)
-}
-
-// sharedFlags registers the -f/--config and -d/--data-dir flags every
-// subcommand accepts. The short and long forms write the same variable.
-func sharedFlags(fs *flag.FlagSet) (configPath, dataDir *string) {
-	configPath = fs.String("config", "config.yaml", "path to config.yaml")
-	fs.StringVar(configPath, "f", "config.yaml", "shorthand for --config")
-	dataDir = fs.String("data-dir", ".", "runtime data root (holds data/, logs/, skills/)")
-	fs.StringVar(dataDir, "d", ".", "shorthand for --data-dir")
-	return configPath, dataDir
 }

@@ -1,10 +1,9 @@
 
 
 # blowball-agent 独立厚镜像:agent 角色固定,承载全部 agent 执行依赖
-# (bubblewrap 沙箱、python/pip、node/npm、git、rg/fd、bash)。镜像同时构建
-# 开发单体 `blowball`(serve --role all|api|agent)作为回滚/过渡路径——
-# 厚镜像本就具备单体所需的一切运行时依赖,生产可继续以本镜像跑单体,
-# 切换到独立二进制只改入口。
+# (bubblewrap 沙箱、python/pip、node/npm、git、rg/fd、bash)。裸跑 CLI:
+#   docker run ... blowball-agent -f config.yaml -d /opt/cowork
+# (split-service-configs:serve 子命令与开发单体已退役)。
 # 构建命令(仓库根为 context):
 #   docker build -f deploy/agent/Dockerfile -t blowball-agent .
 
@@ -31,9 +30,7 @@ RUN CGO_ENABLED=0 go build -trimpath \
         -X github.com/lush/blowball/pkg/buildinfo.Version=${VERSION} \
         -X github.com/lush/blowball/pkg/buildinfo.Commit=${COMMIT} \
         -X github.com/lush/blowball/pkg/buildinfo.BuildTime=${BUILD_TIME}" \
-      -o /out/blowball-agent ./services/agent/cmd/blowball-agent/ && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
-      -o /out/blowball ./cmd/blowball/
+      -o /out/blowball-agent ./services/agent/cmd/blowball-agent/
 
 # ---- Stage 2: full agent runtime ----
 FROM alpine:3.22.4
@@ -69,8 +66,6 @@ RUN apk add --no-cache \
 ENV TZ=Asia/Shanghai
 
 COPY --from=builder /out/blowball-agent /usr/local/bin/blowball-agent
-# 开发单体(回滚路径):docker run --entrypoint blowball ... serve --role all
-COPY --from=builder /out/blowball /usr/local/bin/blowball
 
 # 共享挂载点：宿主 /opt/cowork（含 config.yaml 与 meta-data/ 数据根,
 # 与 apiserver 服务共享同一卷——workspace 文件双向可见）。
@@ -78,4 +73,4 @@ RUN mkdir -p /opt/cowork
 VOLUME ["/opt/cowork"]
 
 ENTRYPOINT ["blowball-agent"]
-# serve 子命令与 -f/-d 由 `docker run` 传入。
+# 裸跑 CLI:-f/-d 由 `docker run` 传入(无 serve 子命令)。

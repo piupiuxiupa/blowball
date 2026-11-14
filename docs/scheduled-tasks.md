@@ -73,8 +73,9 @@ runs on a fresh volume.
    `execution_hold_occurrence_id`. The hold blocks later occurrences until an
    operator supplies a stop proof; nothing is replayed.
 
-3. **Deploy the main service** with `internal_rpc` enabled (see
-   `config.example.yaml`). The service starts even when the Scheduler is
+3. **Deploy the main service** with `internal_rpc` enabled (both service
+   configs carry the block: `services/apiserver/config.example.yaml` and
+   `services/agent/config.example.yaml`). The service starts even when the Scheduler is
    offline; task HTTP endpoints then return 503, the scheduled-task agent tools
    are not registered, and `.cron` resource writes fail closed. Ordinary chat,
    sessions and workspace behavior are unaffected.

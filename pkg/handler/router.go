@@ -7,9 +7,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RouteDeps bundles every handler and middleware dependency RegisterRoutes
-// needs. Phase 10's main.go constructs this once and hands it over; tests can
-// build a minimal RouteDeps with stub handlers to exercise the wiring.
+// RouteDeps bundles every handler and middleware dependency the route
+// registration functions need. The service entrypoints construct this once and
+// hand it over; tests can build a minimal RouteDeps with stub handlers to
+// exercise the wiring.
 type RouteDeps struct {
 	// AuthMW is the gin middleware that validates the Bearer JWT and publishes
 	// user_id on the context. Required; routes in the protected group will not
@@ -214,56 +215,10 @@ const onlyOfficeVersionConfigSuffix = "/onlyoffice-version-config"
 // wildcard registration.
 const onlyOfficeCallbackRoute = "/workspace/onlyoffice-callback"
 
-// RegisterRoutes wires every route onto r per the api-server spec. It is the
-// union of the API-route and agent-route partitions plus the health check, and
-// matches the pre-split monolith route set exactly. The all role (and the
-// integration test harness) use this; the api and agent roles register only
-// their own partition via RegisterAPIRoutes / RegisterAgentRoutes.
-//
-//	POST /api/v1/auth/login                       (public)
-//	GET  /api/v1/sessions                         (auth)
-//	POST /api/v1/sessions                         (auth)
-//	PATCH /api/v1/sessions/:session_id            (auth)
-//	GET  /api/v1/sessions/:session_id/messages    (auth)
-//	POST /api/v1/sessions/:session_id/messages    (auth, SSE)   [agent]
-//	DELETE /api/v1/sessions/:session_id           (auth)
-//	GET  /api/v1/workspace/files                  (auth)
-//	POST /api/v1/workspace/upload                 (auth)
-//	GET  /api/v1/workspace/search                 (auth, entry-name search)
-//	GET  /api/v1/workspace/files/download/*path    (query token auth)
-//	GET  /api/v1/workspace/files/*path             (auth, download)
-//	GET  /api/v1/workspace/files/*path/content     (auth, text content)
-//	GET  /api/v1/workspace/files/*path/onlyoffice-config (auth, signed editor config)
-//	PUT  /api/v1/workspace/files/*path             (auth, rename file/dir)
-//	POST /api/v1/workspace/files/*path             (auth, create empty file/dir)
-//	DELETE /api/v1/workspace/files/*path          (auth, delete file/dir)
-//	POST /api/v1/workspace/onlyoffice-callback     (query token, save callback)
-//	GET  /api/v1/mcp/tools                        (auth)         [agent]
-//	GET  /api/v1/skills                           (auth)
-//	GET  /api/v1/models                           (auth)
-//	GET  /api/v1/me/llm-token                     (auth)
-//	PUT  /api/v1/me/llm-token                     (auth)
-//	DELETE /api/v1/me/llm-token                   (auth)
-//
-// The auth group is mounted at /api/v1 and gated by deps.AuthMW; /auth/login
-// is registered outside the group.
-//
-// gin's catch-all parameter must be the final path segment, so the download
-// and content endpoints share one catch-all route on /workspace/files/*path
-// and dispatch internally on a trailing "/content" suffix. The token-download
-// endpoint is reached through the same catch-all with path == "download";
-// a separate static route cannot be registered because gin rejects a static
-// segment and a wildcard at the same tree node.
-func RegisterRoutes(r *gin.Engine, deps RouteDeps) {
-	RegisterHealthz(r)
-	RegisterAPIRoutes(r, deps)
-	RegisterAgentRoutes(r, deps)
-}
-
 // RegisterHealthz mounts the unauthenticated GET /healthz endpoint. It is
-// registered exactly once per engine (by the role dispatcher in serveRun, or
-// by RegisterRoutes for the all role) so the api and agent engines each expose
-// a health check without colliding on a double registration.
+// registered exactly once per engine (by each service's run entrypoint) so
+// the api and agent engines each expose a health check without colliding on
+// a double registration.
 func RegisterHealthz(r *gin.Engine) {
 	r.GET("/healthz", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})

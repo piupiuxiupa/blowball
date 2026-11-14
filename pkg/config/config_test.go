@@ -24,7 +24,7 @@ func writeTempYAML(t *testing.T, content string) string {
 func TestLoad_ValidConfig(t *testing.T) {
 	path := writeTempYAML(t, `
 server:
-  port: 9090
+  agent_port: 9091
 openai:
   api_key: sk-test
   base_url: https://api.openai.com/v1
@@ -65,13 +65,13 @@ logging:
   format: json
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
 
-	if cfg.Server.Port != 9090 {
-		t.Errorf("Server.Port = %d, want 9090", cfg.Server.Port)
+	if cfg.Server.AgentPort != 9091 {
+		t.Errorf("Server.AgentPort = %d, want 9091", cfg.Server.AgentPort)
 	}
 	if cfg.JWT.Secret != "super-secret" {
 		t.Errorf("JWT.Secret = %q, want %q", cfg.JWT.Secret, "super-secret")
@@ -123,7 +123,7 @@ agents:
         system_prompt: "review"
         tools: [read_file]
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -152,7 +152,7 @@ agents:
   confucius: {name: Confucius}
   subagent: {name: Subagent}
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -181,7 +181,7 @@ agents:
   subagent: {name: Subagent}
   %s: {name: Legacy}
 `, section))
-			_, err := Load(path)
+			_, err := Load(path, RoleAgent)
 			if err == nil {
 				t.Fatal("Load expected legacy section error")
 			}
@@ -210,7 +210,7 @@ agents:
   confucius: {name: Confucius}
   subagent: {name: Subagent, max_depth: 2, max_concurrent: 2}
 `)
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected max_concurrent <= max_depth error")
 	}
@@ -241,7 +241,7 @@ agents:
   subagent: {name: Subagent}
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -271,7 +271,7 @@ jwt:
   secret: "any"
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -281,7 +281,7 @@ jwt:
 }
 
 func TestLoad_MissingFile(t *testing.T) {
-	_, err := Load(filepath.Join(t.TempDir(), "does-not-exist.yaml"))
+	_, err := Load(filepath.Join(t.TempDir(), "does-not-exist.yaml"), RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected error for missing file, got nil")
 	}
@@ -301,7 +301,7 @@ jwt:
   secret: ""
 `)
 
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected validation error for empty jwt.secret, got nil")
 	}
@@ -321,7 +321,7 @@ jwt:
   secret: "ok"
 `)
 
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected validation error for empty mysql.dsn, got nil")
 	}
@@ -360,7 +360,7 @@ mcp:
       call_timeout: 15s
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -415,7 +415,7 @@ mcp:
         API_KEY: ${MCP_TOKEN}
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -580,7 +580,7 @@ mcp:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeTempYAML(t, tc.content)
-			_, err := Load(path)
+			_, err := Load(path, RoleAgent)
 			if err == nil {
 				t.Fatalf("Load expected validation error for %q, got nil", tc.name)
 			}
@@ -614,7 +614,7 @@ agents:
           tools: ["*"]
   subagent: {name: Subagent}
 `)
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected validation error for unknown agent MCP server")
 	}
@@ -641,7 +641,7 @@ agents:
           tools: ["*"]
   subagent: {name: Subagent}
 `)
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected validation error for empty agent MCP server name")
 	}
@@ -715,7 +715,7 @@ agents:
   %s
 `, tc.agentBlock))
 
-			_, err := Load(path)
+			_, err := Load(path, RoleAgent)
 			if err == nil {
 				t.Fatalf("Load expected residual-field error for %q, got nil", tc.name)
 			}
@@ -747,7 +747,7 @@ tools:
       enabled: true
 `)
 
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected removed-key error for tools.xizhi.glob_files, got nil")
 	}
@@ -777,7 +777,7 @@ tools:
       enabled: true
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -838,7 +838,7 @@ agents:
   %s
 `, tc.openaiExtra, tc.agentBlock))
 
-			cfg, err := Load(path)
+			cfg, err := Load(path, RoleAgent)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("Load expected error for %q, got nil", tc.name)
@@ -875,7 +875,7 @@ agents:
   confucius: {name: Confucius}
   subagent: {name: Subagent}
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -931,7 +931,7 @@ agents:
     name: Subagent
     retry: {enabled: false}
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -973,7 +973,7 @@ tools:
       network: true
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1021,7 +1021,7 @@ tools:
         PIP_INDEX_URL: "https://pypi.example.com/simple"
         NODE_USE_ENV_PROXY: "1"
 `)
-		cfg, err := Load(path)
+		cfg, err := Load(path, RoleAgent)
 		if err != nil {
 			t.Fatalf("Load returned error: %v", err)
 		}
@@ -1041,7 +1041,7 @@ tools:
     bash:
       env: {}
 `)
-		if _, err := Load(path); err != nil {
+		if _, err := Load(path, RoleAgent); err != nil {
 			t.Fatalf("Load with empty env map returned error: %v", err)
 		}
 	})
@@ -1055,7 +1055,7 @@ tools:
       env:
         KEY: "${BLOWBALL_TEST_HOST_VAR}"
 `)
-		cfg, err := Load(path)
+		cfg, err := Load(path, RoleAgent)
 		if err != nil {
 			t.Fatalf("Load returned error: %v", err)
 		}
@@ -1073,7 +1073,7 @@ tools:
       env:
         LOG_LEVEL: "${BLOWBALL_TEST_UNSET_VAR:info}"
 `)
-		cfg, err := Load(path)
+		cfg, err := Load(path, RoleAgent)
 		if err != nil {
 			t.Fatalf("Load returned error: %v", err)
 		}
@@ -1100,7 +1100,7 @@ func TestLoad_ExecutorEnvRejections(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			block := "tools:\n  executor:\n    bash:\n      env:\n        " + tc.entry
-			_, err := Load(writeTempYAML(t, minimalValidYAML+block))
+			_, err := Load(writeTempYAML(t, minimalValidYAML+block), RoleAgent)
 			if err == nil {
 				t.Fatalf("Load expected error, got nil")
 			}
@@ -1129,7 +1129,7 @@ tools:
       enabled: true
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1149,13 +1149,13 @@ tools:
 	}
 }
 
-// TestLoad_ExecutorConfig_PythonPipBlocksIgnored pins the executor-tools spec
-// scenario "python/pip config blocks are ignored": residual
+// TestLoad_ExecutorConfig_ResidualPythonPipBlocksRejected pins the
+// strict-unknown-key contract (split-service-configs): residual
 // tools.executor.python / tools.executor.pip blocks (left over after upgrading
-// a config that pre-dates the executor slim-down) are parsed by non-strict YAML
-// unmarshal and silently ignored — no tools are registered from them and startup
-// succeeds. Python/pip now run via bash.
-func TestLoad_ExecutorConfig_PythonPipBlocksIgnored(t *testing.T) {
+// a config that pre-dates the executor slim-down) are no longer silently
+// ignored — the strict decode fails naming the unknown field. Python/pip run
+// via bash.
+func TestLoad_ExecutorConfig_ResidualPythonPipBlocksRejected(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
@@ -1178,9 +1178,30 @@ tools:
       index_url: https://pypi.tuna.tsinghua.edu.cn/simple
 `)
 
-	cfg, err := Load(path)
+	_, err := Load(path, RoleAgent)
+	if err == nil || !strings.Contains(err.Error(), "python") {
+		t.Fatalf("expected an unknown-field error naming python, got %v", err)
+	}
+	// Without the residual blocks the config loads and bash stays enabled.
+	path = writeTempYAML(t, `
+openai:
+  api_key: sk-test
+  models:
+    - name: gpt-4o-mini
+      max_context_tokens: 128000
+      max_completion_tokens: 8192
+mysql:
+  dsn: "user:pass@tcp(127.0.0.1:3306)/db"
+jwt:
+  secret: "ok"
+tools:
+  executor:
+    bash:
+      enabled: true
+`)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
-		t.Fatalf("Load should succeed with residual python/pip blocks: %v", err)
+		t.Fatalf("Load returned error: %v", err)
 	}
 	if !cfg.Tools.Executor.Bash.Enabled {
 		t.Error("bash should remain enabled")
@@ -1224,7 +1245,7 @@ jwt:
   secret: "ok"
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1263,7 +1284,7 @@ logging:
   format: xml
 `)
 
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected validation error for invalid logging.format, got nil")
 	}
@@ -1288,7 +1309,7 @@ logging:
   output: ["syslog"]
 `)
 
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("Load expected validation error for invalid logging.output sink, got nil")
 	}
@@ -1320,7 +1341,7 @@ logging:
     compress: true
 `)
 
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1365,7 +1386,6 @@ func TestLoad_AuthPasswordRequired(t *testing.T) {
 server:
   port: 9090
 openai:
-  api_key: sk-test
   models:
     - name: gpt-4o-mini
       max_context_tokens: 128000
@@ -1380,7 +1400,7 @@ jwt:
   secret: "super-secret"
   expire: 7d
 `)
-		cfg, err := Load(path)
+		cfg, err := Load(path, RoleAPI)
 		if err != nil {
 			t.Fatalf("Load returned error: %v", err)
 		}
@@ -1392,7 +1412,7 @@ jwt:
 	t.Run("omitted defaults to true", func(t *testing.T) {
 		path := writeTempYAML(t, `
 server:
-  port: 9090
+  agent_port: 9091
 openai:
   api_key: sk-test
   models:
@@ -1407,7 +1427,7 @@ jwt:
   secret: "super-secret"
   expire: 7d
 `)
-		cfg, err := Load(path)
+		cfg, err := Load(path, RoleAgent)
 		if err != nil {
 			t.Fatalf("Load returned error: %v", err)
 		}
@@ -1431,7 +1451,7 @@ mysql:
 jwt:
   secret: "ok"
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1459,7 +1479,7 @@ storage:
   workspace:
     backend: shared
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1489,7 +1509,7 @@ storage:
   workspace:
     backend: ${WS_BACKEND}
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1517,7 +1537,7 @@ storage:
   workspace:
     backend: %q
 `, b))
-		_, err := Load(path)
+		_, err := Load(path, RoleAgent)
 		if err == nil {
 			t.Fatalf("Load expected validation error for backend %q, got nil", b)
 		}
@@ -1544,7 +1564,7 @@ storage:
   workspace:
     backend: SHARED
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1571,7 +1591,7 @@ jwt:
 
 func TestLoad_LandlockDefaults(t *testing.T) {
 	// Omitting the landlock block reproduces the pre-configurability baseline.
-	cfg, err := Load(writeTempYAML(t, minimalValidYAML))
+	cfg, err := Load(writeTempYAML(t, minimalValidYAML), RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1595,7 +1615,7 @@ func TestLoad_LandlockExplicit(t *testing.T) {
 		cfg, err := Load(writeTempYAML(t, minimalValidYAML+`
 landlock:
   enabled: false
-`))
+`), RoleAgent)
 		if err != nil {
 			t.Fatalf("Load returned error: %v", err)
 		}
@@ -1609,7 +1629,7 @@ landlock:
 landlock:
   extra_read_write: ["/var/cache/blowball"]
   extra_read_only: ["/opt/data"]
-`))
+`), RoleAgent)
 		if err != nil {
 			t.Fatalf("Load returned error: %v", err)
 		}
@@ -1635,7 +1655,7 @@ func TestLoad_LandlockValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Load(writeTempYAML(t, minimalValidYAML+tc.block))
+			_, err := Load(writeTempYAML(t, minimalValidYAML+tc.block), RoleAgent)
 			if err == nil {
 				t.Fatalf("Load expected error, got nil")
 			}
@@ -1648,7 +1668,7 @@ func TestLoad_LandlockValidation(t *testing.T) {
 
 func TestLoad_SandboxDefaults(t *testing.T) {
 	// Omitting the sandbox block reproduces the pre-configurability baseline.
-	cfg, err := Load(writeTempYAML(t, minimalValidYAML))
+	cfg, err := Load(writeTempYAML(t, minimalValidYAML), RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1671,7 +1691,7 @@ tools:
         - "/srv/datasets:/data"
       extra_read_write:
         - "/srv/cache"
-`))
+`), RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1701,7 +1721,7 @@ func TestLoad_SandboxValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Load(writeTempYAML(t, minimalValidYAML+tc.block))
+			_, err := Load(writeTempYAML(t, minimalValidYAML+tc.block), RoleAgent)
 			if err == nil {
 				t.Fatalf("Load expected error, got nil")
 			}
@@ -1823,7 +1843,7 @@ mysql:
 jwt:
   secret: "ok"
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -1857,7 +1877,7 @@ jwt:
 messages:
   `+key+`: 500
 `)
-			_, err := Load(path)
+			_, err := Load(path, RoleAgent)
 			if err == nil {
 				t.Fatalf("Load with messages.%s succeeded, want rejection", key)
 			}
@@ -1920,7 +1940,7 @@ messages:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeTempYAML(t, tc.yaml)
-			cfg, err := Load(path)
+			cfg, err := Load(path, RoleAgent)
 			if err != nil {
 				t.Fatalf("Load returned error: %v", err)
 			}
@@ -1960,7 +1980,7 @@ messages:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeTempYAML(t, tc.yaml)
-			if _, err := Load(path); err == nil {
+			if _, err := Load(path, RoleAgent); err == nil {
 				t.Fatal("Load accepted a non-positive messages value, want load-time rejection")
 			}
 		})
@@ -2045,7 +2065,7 @@ messages:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeTempYAML(t, tc.yaml)
-			cfg, err := Load(path)
+			cfg, err := Load(path, RoleAgent)
 			if err != nil {
 				t.Fatalf("Load returned error: %v", err)
 			}
@@ -2081,7 +2101,7 @@ messages:
     enabled: true
     max_depth: `+depth+`
 `)
-			if _, err := Load(path); err == nil {
+			if _, err := Load(path, RoleAgent); err == nil {
 				t.Fatal("Load accepted a non-positive messages.queue.max_depth, want load-time rejection")
 			}
 		})
@@ -2103,7 +2123,7 @@ mysql:
 jwt:
   secret: "ok"
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -2138,7 +2158,7 @@ memory:
   enabled: true
   base_url: http://127.0.0.1:1933
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -2216,7 +2236,7 @@ memory:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeTempYAML(t, tc.yaml)
-			if _, err := Load(path); err == nil {
+			if _, err := Load(path, RoleAgent); err == nil {
 				t.Fatal("Load accepted an invalid memory block, want load-time rejection")
 			}
 		})
@@ -2230,7 +2250,7 @@ memory:
   base_url: "not a url"
   recall_limit: -3
 `)
-	if _, err := Load(path); err != nil {
+	if _, err := Load(path, RoleAgent); err != nil {
 		t.Fatalf("Load rejected a disabled memory block: %v", err)
 	}
 }
@@ -2258,7 +2278,7 @@ skill_market:
 `,
 	} {
 		t.Run(name, func(t *testing.T) {
-			cfg, err := Load(writeTempYAML(t, base+extra))
+			cfg, err := Load(writeTempYAML(t, base+extra), RoleAgent)
 			if err != nil {
 				t.Fatalf("Load returned error: %v", err)
 			}
@@ -2294,7 +2314,7 @@ jwt:
 skill_market:
   url: http://market.internal:8090/api/v1/skills
 `
-	cfg, err := Load(writeTempYAML(t, base))
+	cfg, err := Load(writeTempYAML(t, base), RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -2312,7 +2332,7 @@ skill_market:
 
 	// Explicit durations survive (no default override).
 	path := writeTempYAML(t, base+"  timeout: 2s\n  cache_ttl: 5m\n")
-	cfg, err = Load(path)
+	cfg, err = Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load with explicit durations returned error: %v", err)
 	}
@@ -2338,7 +2358,7 @@ jwt:
 skill_market:
   url: "${MARKET_URL}"
 `)
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -2388,7 +2408,7 @@ skill_market:
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := Load(writeTempYAML(t, tc.yaml)); err == nil {
+			if _, err := Load(writeTempYAML(t, tc.yaml), RoleAgent); err == nil {
 				t.Fatal("Load accepted an invalid skill_market block, want load-time rejection")
 			}
 		})
@@ -2401,7 +2421,7 @@ skill_market:
   url: ""
   timeout: -1s
 `)
-	if _, err := Load(path); err != nil {
+	if _, err := Load(path, RoleAgent); err != nil {
 		t.Fatalf("Load rejected a disabled skill_market block: %v", err)
 	}
 }
@@ -2427,7 +2447,7 @@ jwt:
 		"empty url":     "\nmcp_market:\n  url: \"\"\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			cfg, err := Load(writeTempYAML(t, base+extra))
+			cfg, err := Load(writeTempYAML(t, base+extra), RoleAgent)
 			if err != nil {
 				t.Fatalf("Load returned error: %v", err)
 			}
@@ -2460,7 +2480,7 @@ jwt:
   secret: "ok"
 `
 
-	cfg, err := Load(writeTempYAML(t, base+"\nmcp_market:\n  url: \"http://market/api\"\n"))
+	cfg, err := Load(writeTempYAML(t, base+"\nmcp_market:\n  url: \"http://market/api\"\n"), RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -2468,7 +2488,7 @@ jwt:
 		t.Fatal("mcp_market should be enabled by a non-empty url")
 	}
 
-	_, err = Load(writeTempYAML(t, base+"\nmcp_market:\n  url: \"ftp://x\"\n"))
+	_, err = Load(writeTempYAML(t, base+"\nmcp_market:\n  url: \"ftp://x\"\n"), RoleAgent)
 	if err == nil {
 		t.Fatal("ftp url should fail the load")
 	}

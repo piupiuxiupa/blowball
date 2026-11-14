@@ -4,9 +4,8 @@
 // streaming + MCP-tool handlers, the scheduled-execution runtime, and the
 // session message queue.
 //
-// It is consumed by the development monolith (cmd/blowball, --role all|agent)
-// and the blowball-agent service binary. The api assembly never depends on
-// anything built here.
+// It is consumed by the blowball-agent service binary. The api assembly
+// never depends on anything built here.
 package agentserver
 
 import (

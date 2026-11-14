@@ -38,7 +38,7 @@ tools:
     view_image:
       enabled: true
 `
-	_, err := Load(writeTempYAML(t, yaml))
+	_, err := Load(writeTempYAML(t, yaml), RoleAgent)
 	if err == nil {
 		t.Fatal("Load accepted an enabled view_image block without a model")
 	}
@@ -55,7 +55,7 @@ tools:
       enabled: true
       model: missing-model
 `
-	_, err := Load(writeTempYAML(t, yaml))
+	_, err := Load(writeTempYAML(t, yaml), RoleAgent)
 	if err == nil {
 		t.Fatal("Load accepted an unknown view_image model")
 	}
@@ -72,7 +72,7 @@ tools:
       enabled: false
       model: missing-model
 `
-	if _, err := Load(writeTempYAML(t, yaml)); err != nil {
+	if _, err := Load(writeTempYAML(t, yaml), RoleAgent); err != nil {
 		t.Fatalf("Load rejected a disabled view_image block: %v", err)
 	}
 }

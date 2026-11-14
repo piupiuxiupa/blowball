@@ -45,10 +45,10 @@ internal_rpc:
 `
 
 func TestInternalRPCSecurityModes(t *testing.T) {
-	cfg, err := Load(writeTempYAML(t, baseInternalRPCYAML("")))
+	cfg, err := Load(writeTempYAML(t, baseInternalRPCYAML("")), RoleAgent)
 	require.NoError(t, err)
 	assert.Equal(t, rpcx.SecurityModeMTLS, cfg.InternalRPC.SecurityMode)
-	cfg, err = Load(writeTempYAML(t, plaintextInternalRPCYAML))
+	cfg, err = Load(writeTempYAML(t, plaintextInternalRPCYAML), RoleAgent)
 	require.NoError(t, err)
 	assert.Equal(t, rpcx.SecurityModePlaintextToken, cfg.InternalRPC.SecurityMode)
 	assert.Equal(t, "main_config_test_token", cfg.InternalRPC.ClientToken)
@@ -56,7 +56,7 @@ func TestInternalRPCSecurityModes(t *testing.T) {
 	disabled := strings.Replace(plaintextInternalRPCYAML, "enabled: true", "enabled: false", 1)
 	disabled = strings.Replace(disabled, "security_mode: plaintext_token", "security_mode: unsupported", 1)
 	disabled = strings.Replace(disabled, "main_config_test_token", "", 1)
-	cfg, err = Load(writeTempYAML(t, disabled))
+	cfg, err = Load(writeTempYAML(t, disabled), RoleAgent)
 	require.NoError(t, err)
 	assert.False(t, cfg.InternalRPC.Enabled)
 }
@@ -64,9 +64,14 @@ func TestInternalRPCSecurityModes(t *testing.T) {
 func TestInternalRPCConfigExample(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "sk-example-config-test-only")
 	t.Setenv("JWT_SECRET", "jwt-example-config-test-only")
-	cfg, err := Load("../../config.example.yaml")
+	// Both per-service example configs (split-service-configs) load cleanly
+	// under their own roles and share the mTLS-default internal_rpc shape.
+	apiCfg, err := Load("../../services/apiserver/config.example.yaml", RoleAPI)
 	require.NoError(t, err)
-	assert.Equal(t, rpcx.SecurityModeMTLS, cfg.InternalRPC.SecurityMode)
+	assert.Equal(t, rpcx.SecurityModeMTLS, apiCfg.InternalRPC.SecurityMode)
+	agentCfg, err := Load("../../services/agent/config.example.yaml", RoleAgent)
+	require.NoError(t, err)
+	assert.Equal(t, rpcx.SecurityModeMTLS, agentCfg.InternalRPC.SecurityMode)
 }
 
 func TestInternalRPCPlaintextValidation(t *testing.T) {
@@ -88,7 +93,7 @@ func TestInternalRPCPlaintextValidation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := Load(writeTempYAML(t, tt.body))
+			_, err := Load(writeTempYAML(t, tt.body), RoleAgent)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 			assert.NotContains(t, err.Error(), "MAY_LEAK")
@@ -100,7 +105,7 @@ func TestInternalRPCCredentialDecodeDoesNotLeak(t *testing.T) {
 	body := strings.Replace(plaintextInternalRPCYAML,
 		"peer_tokens:\n    blowball-scheduler: scheduler_config_test_token",
 		"peer_tokens: MAY_LEAK_SECRET_wrong_shape", 1)
-	_, err := Load(writeTempYAML(t, body))
+	_, err := Load(writeTempYAML(t, body), RoleAgent)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "MAY_LEA", "even a truncated credential prefix must not be exposed")
 }
@@ -119,7 +124,7 @@ scheduled_resources:
   max_file_bytes: 512
   max_context_files: 5
   max_context_bytes: 100
-`)))
+`)), RoleAgent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,13 +153,13 @@ internal_rpc:
   listen: ":9092"
   scheduler_endpoint: "127.0.0.1:9091"
 `)
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil || !strings.Contains(err.Error(), "internal_rpc.tls") {
 		t.Fatalf("expected a mutual-TLS requirement error, got %v", err)
 	}
 
 	path = writeTempYAML(t, strings.Replace(baseInternalRPCYAML(""), `scheduler_endpoint: "127.0.0.1:9091"`, "", 1))
-	_, err = Load(path)
+	_, err = Load(path, RoleAgent)
 	if err == nil || !strings.Contains(err.Error(), "scheduler_endpoint") {
 		t.Fatalf("expected a scheduler endpoint requirement error, got %v", err)
 	}
@@ -165,7 +170,7 @@ func TestScheduledRuntimeAndResourcesRejectNegativeBounds(t *testing.T) {
 scheduled_runtime:
   max_concurrent: -1
 `))
-	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "max_concurrent") {
+	if _, err := Load(path, RoleAgent); err == nil || !strings.Contains(err.Error(), "max_concurrent") {
 		t.Fatalf("expected a positive max_concurrent error, got %v", err)
 	}
 
@@ -173,7 +178,7 @@ scheduled_runtime:
 scheduled_resources:
   max_files: -1
 `))
-	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "max_files") {
+	if _, err := Load(path, RoleAgent); err == nil || !strings.Contains(err.Error(), "max_files") {
 		t.Fatalf("expected a positive max_files error, got %v", err)
 	}
 }
@@ -186,7 +191,7 @@ openai:
     - {name: gpt-test, max_context_tokens: 10000, max_completion_tokens: 1000}
 mysql: {dsn: "user:pass@tcp(127.0.0.1:3306)/db"}
 jwt: {secret: "ok"}
-`))
+`), RoleAgent)
 	if err != nil {
 		t.Fatal(err)
 	}

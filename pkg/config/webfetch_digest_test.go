@@ -47,7 +47,7 @@ tools:
       enabled: true
       model: missing-model
 `
-	_, err := Load(writeTempYAML(t, yaml))
+	_, err := Load(writeTempYAML(t, yaml), RoleAgent)
 	if err == nil {
 		t.Fatal("Load accepted an unknown webfetch digest model")
 	}

@@ -43,7 +43,7 @@ func TestInternalRPCTokenEnvironmentValues(t *testing.T) {
 								original = "main_config_test_token"
 							}
 							body := strings.Replace(plaintextInternalRPCYAML, original, reference.value, 1)
-							cfg, err := Load(writeTempYAML(t, body))
+							cfg, err := Load(writeTempYAML(t, body), RoleAgent)
 							require.NoError(t, err)
 							got := cfg.InternalRPC.PeerTokens[rpcx.IdentityScheduler]
 							if field == "outbound" {
@@ -61,6 +61,8 @@ func TestInternalRPCTokenEnvironmentValues(t *testing.T) {
 func TestInternalRPCTokenEnvironmentAliases(t *testing.T) {
 	token := `MAY_LEAK_SECRET_"\opaque`
 	t.Setenv("RPC_TOKEN_ENV_TEST", token)
+	// The anchor rides the real scheduler peer-token key (the pre-strict-decode
+	// scratch top-level anchor would now fail the unknown-key check).
 	body := strings.Replace(plaintextInternalRPCYAML, "scheduler_config_test_token", `&rpc_token "${RPC_TOKEN_ENV_TEST}"`, 1)
 	body = strings.Replace(body, "main_config_test_token", "*rpc_token", 1)
 	for _, merged := range []bool{false, true} {
@@ -71,10 +73,21 @@ func TestInternalRPCTokenEnvironmentAliases(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			configBody := body
 			if merged {
-				configBody = strings.Replace(body, "internal_rpc:", "rpc_defaults: &rpc_defaults", 1)
-				configBody += "\ninternal_rpc:\n  <<: *rpc_defaults\n"
+				// Merge-key variant: the defaults map is anchored inline under
+				// the real internal_rpc key, so the merge source resolves
+				// through yamlMappingValue's << handling with real keys only.
+				configBody = body[:strings.Index(body, "internal_rpc:")] + `internal_rpc:
+  <<: &rpc_defaults
+    enabled: true
+    security_mode: plaintext_token
+    listen: "127.0.0.1:9092"
+    scheduler_endpoint: "127.0.0.1:9091"
+    peer_tokens:
+      blowball-scheduler: &rpc_token "${RPC_TOKEN_ENV_TEST}"
+  client_token: *rpc_token
+`
 			}
-			cfg, err := Load(writeTempYAML(t, configBody))
+			cfg, err := Load(writeTempYAML(t, configBody), RoleAgent)
 			require.NoError(t, err)
 			assert.Equal(t, token, cfg.InternalRPC.ClientToken)
 			assert.Equal(t, token, cfg.InternalRPC.PeerTokens[rpcx.IdentityScheduler])
@@ -86,24 +99,19 @@ func TestInternalRPCTokenEnvironmentSequenceBlockAliases(t *testing.T) {
 	token := `test_"\credential`
 	t.Setenv("RPC_TOKEN_SEQUENCE_ALIAS", token)
 	layouts := []struct {
-		name         string
-		anchorPrefix string
-		tokenIndent  string
+		name        string
+		insert      string
+		tokenIndent string
 	}{
 		{
-			name:         "indentless sequence",
-			anchorPrefix: "rpc_token_defaults:\n- token: &rpc_token ",
-			tokenIndent:  "    ",
+			name:        "peer mapping block",
+			insert:      "    blowball-api: &rpc_token ",
+			tokenIndent: "      ",
 		},
 		{
-			name:         "indented sequence",
-			anchorPrefix: "rpc_token_defaults:\n  - token: &rpc_token ",
-			tokenIndent:  "      ",
-		},
-		{
-			name:         "nested sequence",
-			anchorPrefix: "rpc_token_defaults:\n  roles:\n    - token: &rpc_token ",
-			tokenIndent:  "        ",
+			name:        "nested tls mapping block",
+			insert:      "  tls:\n    cert_file: &rpc_token ",
+			tokenIndent: "      ",
 		},
 	}
 	styles := []struct {
@@ -125,13 +133,15 @@ func TestInternalRPCTokenEnvironmentSequenceBlockAliases(t *testing.T) {
 							name = "disabled"
 						}
 						t.Run(name, func(t *testing.T) {
-							body := layout.anchorPrefix + style.value + "\n" +
-								layout.tokenIndent + "${RPC_TOKEN_SEQUENCE_ALIAS}\n" +
-								strings.Replace(plaintextInternalRPCYAML, "main_config_test_token", "*rpc_token", 1)
+							body := strings.Replace(plaintextInternalRPCYAML,
+								"    blowball-scheduler: scheduler_config_test_token",
+								"    blowball-scheduler: scheduler_config_test_token\n"+layout.insert+style.value+"\n"+
+									layout.tokenIndent+"${RPC_TOKEN_SEQUENCE_ALIAS}", 1)
+							body = strings.Replace(body, "main_config_test_token", "*rpc_token", 1)
 							if !enabled {
 								body = strings.Replace(body, "enabled: true", "enabled: false", 1)
 							}
-							cfg, err := Load(writeTempYAML(t, body))
+							cfg, err := Load(writeTempYAML(t, body), RoleAgent)
 							require.NoError(t, err)
 							assert.Equal(t, token, cfg.InternalRPC.ClientToken)
 							assert.Equal(t, enabled, cfg.InternalRPC.Enabled)
@@ -163,7 +173,7 @@ func TestInternalRPCTokenInvalidEnvironmentDoesNotLeak(t *testing.T) {
 						original, want = "main_config_test_token", "internal_rpc.client_token"
 					}
 					body := strings.Replace(plaintextInternalRPCYAML, original, `"${RPC_TOKEN_ENV_TEST}"`, 1)
-					_, err := Load(writeTempYAML(t, body))
+					_, err := Load(writeTempYAML(t, body), RoleAgent)
 					require.Error(t, err)
 					assert.Contains(t, err.Error(), want)
 					assert.NotContains(t, err.Error(), "MAY_LEAK")
@@ -185,7 +195,7 @@ func TestInternalRPCTokenTaggedScalarDoesNotLeak(t *testing.T) {
 						original, want = "main_config_test_token", "internal_rpc.client_token"
 					}
 					body := strings.Replace(plaintextInternalRPCYAML, original, tag+` "${RPC_TOKEN_TAG_TEST}"`, 1)
-					_, err := Load(writeTempYAML(t, body))
+					_, err := Load(writeTempYAML(t, body), RoleAgent)
 					require.Error(t, err)
 					assert.Contains(t, err.Error(), want)
 					assert.NotContains(t, err.Error(), "MAY_LEAK")
@@ -204,12 +214,12 @@ func TestInternalRPCTokenEnvironmentPreservesLegacyScalarTypes(t *testing.T) {
 	body := strings.Replace(plaintextInternalRPCYAML, "main_config_test_token", `"${RPC_TOKEN_ENV_TEST}"`, 1)
 	body = strings.Replace(body, "enabled: true", "enabled: ${RPC_TOKEN_LEGACY_ENABLED}", 1)
 	body = strings.Replace(body, "max_context_tokens: 10000", "max_context_tokens: ${RPC_TOKEN_LEGACY_CONTEXT}", 1)
-	body += "\nserver:\n  port: ${RPC_TOKEN_LEGACY_PORT}\n"
+	body += "\nserver:\n  agent_port: ${RPC_TOKEN_LEGACY_PORT}\n"
 	body += "\nlogging:\n  file: ${RPC_TOKEN_LEGACY_LOG_FILE}\n"
-	cfg, err := Load(writeTempYAML(t, body))
+	cfg, err := Load(writeTempYAML(t, body), RoleAgent)
 	require.NoError(t, err)
 	assert.True(t, cfg.InternalRPC.Enabled)
-	assert.Equal(t, 8789, cfg.Server.Port)
+	assert.Equal(t, 8789, cfg.Server.AgentPort)
 	assert.Equal(t, 10000, cfg.OpenAI.Models[0].MaxContextTokens)
 	assert.Equal(t, 17, cfg.Logging.File.MaxSizeMB)
 }
@@ -264,7 +274,7 @@ func TestInternalRPCTokenEnvironmentPreservesLegacyIndentation(t *testing.T) {
 					if !profile.enabled {
 						body = strings.Replace(body, "enabled: true", "enabled: false", 1)
 					}
-					cfg, err := Load(writeTempYAML(t, body))
+					cfg, err := Load(writeTempYAML(t, body), RoleAgent)
 					require.NoError(t, err)
 					assert.Equal(t, profile.enabled, cfg.InternalRPC.Enabled)
 					assert.Equal(t, wantToken, cfg.InternalRPC.ClientToken)
@@ -305,10 +315,12 @@ func TestInternalRPCTokenEnvironmentScalarForms(t *testing.T) {
 			body := strings.Replace(plaintextInternalRPCYAML, "main_config_test_token", tt.reference, 1)
 			if tt.flow {
 				body = strings.Split(plaintextInternalRPCYAML, "\ninternal_rpc:")[0] + `
-internal_rpc: {enabled: true, security_mode: plaintext_token, listen: "127.0.0.1:9092", scheduler_endpoint: "127.0.0.1:9091", peer_tokens: {blowball-scheduler: scheduler_config_test_token}, 说明: 示例, client_token: ` + tt.reference + `}
+mcp:
+  servers: [{name: anchor-host, transport: http, url: "http://127.0.0.1:1/mcp", headers: {说明: 示例}}]
+internal_rpc: {enabled: true, security_mode: plaintext_token, listen: "127.0.0.1:9092", scheduler_endpoint: "127.0.0.1:9091", peer_tokens: {blowball-scheduler: scheduler_config_test_token}, client_token: ` + tt.reference + `}
 `
 			}
-			cfg, err := Load(writeTempYAML(t, body))
+			cfg, err := Load(writeTempYAML(t, body), RoleAgent)
 			require.NoError(t, err)
 			assert.Equal(t, tt.prefix+token+tt.suffix, cfg.InternalRPC.ClientToken)
 		})
@@ -332,7 +344,7 @@ func TestInternalRPCTokenEnvironmentLineBreaks(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			body := strings.Replace(plaintextInternalRPCYAML, "main_config_test_token", `"${RPC_TOKEN_LINE_BREAK}"`, 1)
 			body = strings.ReplaceAll(body, "\n", tt.value)
-			cfg, err := Load(writeTempYAML(t, body))
+			cfg, err := Load(writeTempYAML(t, body), RoleAgent)
 			require.NoError(t, err)
 			assert.Equal(t, token, cfg.InternalRPC.ClientToken)
 		})
@@ -342,10 +354,12 @@ func TestInternalRPCTokenEnvironmentLineBreaks(t *testing.T) {
 func TestInternalRPCTokenEnvironmentLeadingBOM(t *testing.T) {
 	token := `test_"\credential`
 	t.Setenv("RPC_TOKEN_BOM", token)
-	body := "\ufeffrpc_token: &rpc_token \"${RPC_TOKEN_BOM}\"\n" +
-		strings.TrimPrefix(plaintextInternalRPCYAML, "\n")
+	body := strings.Replace(plaintextInternalRPCYAML,
+		"    blowball-scheduler: scheduler_config_test_token",
+		"    blowball-scheduler: scheduler_config_test_token\n    blowball-api: &rpc_token \"${RPC_TOKEN_BOM}\"", 1)
+	body = "\ufeff" + strings.TrimPrefix(body, "\n")
 	body = strings.Replace(body, "main_config_test_token", "*rpc_token", 1)
-	cfg, err := Load(writeTempYAML(t, body))
+	cfg, err := Load(writeTempYAML(t, body), RoleAgent)
 	require.NoError(t, err)
 	assert.Equal(t, token, cfg.InternalRPC.ClientToken)
 }

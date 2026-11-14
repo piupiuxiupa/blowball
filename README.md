@@ -42,13 +42,15 @@ This starts MySQL on `3306` and Redis on `6379`, and auto-runs the SQL migration
 
 ### 3. Configure
 
-Copy the example config and fill in your secrets:
+Copy the example configs (one per service, split-service-configs) and fill in your secrets:
 
 ```bash
-cp config.example.yaml config.yaml
+cp services/apiserver/config.example.yaml config.yaml        # api service
+cp services/agent/config.example.yaml agent-config.yaml      # agent service
 ```
 
-At minimum set:
+The two files must agree on `mysql`, `redis`, `jwt`, and the `openai.models`
+catalog. At minimum set (in the agent config):
 
 ```yaml
 openai:
@@ -194,7 +196,6 @@ See [`CLAUDE.md`](CLAUDE.md) for the full architecture and conventions, and [`AG
 ├── docs/                     # Runbooks (scheduled-tasks, shared-storage, ...)
 ├── openspec/                 # Per-capability behavior specs and change proposals
 ├── test/integration/         # Integration tests
-├── config.example.yaml       # Example configuration (heavily commented)
 ├── deploy/                  # 部署工件:每服务 Dockerfile/Jenkinsfile + compose(MySQL+Redis 基础)
 └── Makefile                  # Common tasks
 ```
@@ -407,10 +408,14 @@ Prerequisites, migration, backup/restore, monitoring, and the rollback path are 
 
 ## Configuration
 
-Key sections in `config.yaml` (see `config.example.yaml` for every option, heavily commented):
+Each service loads its own config file (`services/apiserver/config.example.yaml`
+and `services/agent/config.example.yaml`, heavily commented). A service rejects
+sections owned by the other service and unknown keys at load. Key sections:
 
-- `server` — HTTP ports (`port`, `agent_port`).
-- `openai` — gateway (`api_key`, `base_url`), the mandatory `models` catalog, `default_model`, `default_reasoning_effort`, `title_model`, and the optional `stream_idle_timeout`.
+- `server.port` (api config) / `server.agent_port` (agent config) — HTTP listeners.
+- `openai` — the mandatory `models` catalog lives in BOTH files and must match;
+  the gateway credentials (`api_key`, `base_url`, `title_model`,
+  `stream_idle_timeout`) are agent-config only.
 - `mysql` / `redis` — connection settings.
 - `jwt` — signing secret and token expiry (e.g. `7d`).
 - `agents` — per-agent system prompts, `tools` lists, MCP permissions, skill lists, `max_rounds`, retry policy, and the `subagent` tree budgets/presets. Agents carry **no** model fields — models live in the `openai.models` catalog.

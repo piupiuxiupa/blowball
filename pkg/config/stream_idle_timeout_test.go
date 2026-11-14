@@ -12,7 +12,7 @@ import (
 // leaves the field unset).
 func loadWithStreamIdleTimeout(t *testing.T, extra string) (*Config, error) {
 	t.Helper()
-	return Load(writeTempYAML(t, fmt.Sprintf(validBaseYAML, extra)))
+	return Load(writeTempYAML(t, fmt.Sprintf(validBaseYAML, extra)), RoleAgent)
 }
 
 // TestLoad_StreamIdleTimeout_UnsetIsZeroDisabled covers the default: an

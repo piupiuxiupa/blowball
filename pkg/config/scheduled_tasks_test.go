@@ -20,7 +20,7 @@ scheduled_tasks:
 
 func TestLegacyEnabledSchedulerConfigIsRejected(t *testing.T) {
 	path := writeTempYAML(t, baseScheduledConfig("  enabled: true\n"))
-	_, err := Load(path)
+	_, err := Load(path, RoleAgent)
 	if err == nil {
 		t.Fatal("expected the removed embedded scheduler to be rejected")
 	}
@@ -31,7 +31,7 @@ func TestLegacyEnabledSchedulerConfigIsRejected(t *testing.T) {
 
 func TestLegacyScheduledTasksBlockRemainsParseableWhenDisabled(t *testing.T) {
 	path := writeTempYAML(t, baseScheduledConfig("  enabled: false\n  poll_interval: 2s\n  max_concurrent: 2\n  max_run_duration: 3m\n"))
-	cfg, err := Load(path)
+	cfg, err := Load(path, RoleAgent)
 	if err != nil {
 		t.Fatal(err)
 	}

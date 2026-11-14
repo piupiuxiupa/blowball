@@ -56,7 +56,7 @@ tools:
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeTempYAML(t, tc.yaml)
-			cfg, err := Load(path)
+			cfg, err := Load(path, RoleAgent)
 			if err != nil {
 				t.Fatalf("Load returned error: %v", err)
 			}
@@ -79,7 +79,7 @@ tools:
   user_mcp:
     max_inline_result_tokens: -1
 `)
-	if _, err := Load(path); err == nil {
+	if _, err := Load(path, RoleAgent); err == nil {
 		t.Fatal("Load succeeded for negative max_inline_result_tokens, want validation error")
 	}
 }

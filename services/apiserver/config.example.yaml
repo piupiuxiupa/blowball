@@ -1,0 +1,165 @@
+# blowball-api service configuration (split-service-configs).
+#
+# The api service owns the CRUD/history/scheduled-task-management partition:
+# auth, session CRUD, message-history read, workspace file CRUD + OnlyOffice
+# editor signing, the skills/models/llm-token endpoints, task management over
+# the Scheduler RPC, and the staged-attachment sweeper. It never constructs
+# the orchestrator, OpenAI client, tool registry, or MCP manager — so this
+# file carries none of those sections.
+#
+# MUST MATCH the agent service's config (services/agent/config.example.yaml):
+#   mysql, redis, jwt, storage, openai.models/default_model (the catalog this
+#   file echoes at GET /api/v1/models is duplicated in the agent config, which
+#   enforces it at send time — a drifted catalog surfaces as 400 INVALID_MODEL
+#   when a selected model is missing on the agent side), internal_rpc security
+#   material + scheduler_endpoint, scheduled_resources, skill_market.
+#
+# Sections that belong to the agent service (agents, tools, mcp, memory,
+# scheduled_runtime, mcp_market, openai credentials, server.agent_port, ...)
+# are rejected at load with a pointed error. Unknown keys are always errors.
+# Values support ${VAR} substitution from environment variables.
+
+server:
+  port: 8080
+
+auth:
+  # Login policy. When password_required is true (the default when omitted),
+  # the /api/v1/auth/login endpoint verifies the password against the
+  # seed-created bcrypt hash. Set it to false for passwordless login: any
+  # seeded, active user can log in by username alone (dev).
+  password_required: true
+
+# MUST MATCH the agent service's config — both services validate the same
+# tokens and read/write the same session rows.
+jwt:
+  secret: ${JWT_SECRET}
+  expire: 7d
+
+# MUST MATCH the agent service's config (same database).
+mysql:
+  dsn: ${MYSQL_DSN:user:password@tcp(127.0.0.1:3306)/blowball?charset=utf8mb4&parseTime=true&loc=Local}
+  host: 127.0.0.1
+  port: 3306
+  user: root
+  password: ""
+  dbname: blowball
+
+# MUST MATCH the agent service's config (the session-run claims, queue keys,
+# and event streams the api partition reads are written by the agent service).
+redis:
+  addr: ${REDIS_ADDR:127.0.0.1:6379}
+  password: ""
+  db: 0
+
+# Physical storage backend for the per-user data root. In split deployments
+# the api and agent services MUST mount the same data volume (see
+# docs/shared-storage.md for the shared JuiceFS mode).
+storage:
+  workspace:
+    backend: local  # local (default) | shared
+
+# Model catalog — MUST MATCH the agent service's openai.models entry for
+# entry. The api service only echoes it at GET /api/v1/models and resolves
+# task-management defaults; the agent service enforces the catalog at send
+# time. No api_key/base_url here: this service never calls the LLM.
+openai:
+  default_reasoning_effort: none
+  models:
+    - name: gpt-5
+      max_context_tokens: 400000
+      max_completion_tokens: 16384
+      thinking: true
+      vision: true
+    - name: glm-4.7
+      max_context_tokens: 200000
+      max_completion_tokens: 8192
+      thinking: false
+  default_model: gpt-5
+
+# OnlyOffice DocumentServer integration (api-only: the editor-config signing
+# endpoints and the save callback live in this partition). The historical
+# office-vers base URL moved to artifact.version_service_url below
+# (split-service-configs; the old onlyoffice.version_service_url key fails
+# load with a migration pointer).
+onlyoffice:
+  secret: ${ONLYOFFICE_SECRET}
+  server_url: http://localhost
+  internal_backend: ${ONLYOFFICE_INTERNAL_BACKEND:http://127.0.0.1:8080}
+
+# Turn-artifacts version store (office-vers). The api service serves version
+# content and the historical-version view config from it; the agent service
+# snapshots artifacts to it (max_snapshot_bytes stays in the agent config).
+artifact:
+  version_service_url: ${ONLYOFFICE_VERSION_SERVICE_URL:}
+
+# In-session message queue: this service only toggles the queued-count list
+# marker; admission and the queue itself are agent-side (messages.max_input_
+# tokens and queue.max_depth are agent-config keys).
+messages:
+  queue:
+    enabled: false
+
+# Legacy embedded-scheduler block, parse-only on both services:
+# `enabled: true` fails config load (the scheduler is a separate binary).
+scheduled_tasks:
+  enabled: false
+
+# Authenticated internal gRPC between this service and the standalone
+# Scheduler. The api partition serves the SchedulerControlService; mTLS is
+# the default. The tls/peer_tokens/client_token material MUST MATCH the
+# agent service's internal_rpc block (same CA, distinct service-identity
+# certificates: blowball-api here, blowball-agent there). Give the two
+# services distinct listen addresses when co-located.
+internal_rpc:
+  enabled: ${INTERNAL_RPC_ENABLED:false}
+  security_mode: ${MAIN_RPC_SECURITY_MODE:mtls}
+  listen: ":9092"
+  timeout: 5s
+  tls:
+    cert_file: "${MAIN_RPC_TLS_CERT:/etc/blowball/tls/api.crt}"
+    key_file: "${MAIN_RPC_TLS_KEY:/etc/blowball/tls/api.key}"
+    ca_file: "${MAIN_RPC_TLS_CA:/etc/blowball/tls/ca.crt}"
+  scheduler_endpoint: "${SCHEDULER_RPC_ENDPOINT:127.0.0.1:9091}"
+  scheduler_tls:
+    cert_file: "${MAIN_CLIENT_TLS_CERT:/etc/blowball/tls/main-client.crt}"
+    key_file: "${MAIN_CLIENT_TLS_KEY:/etc/blowball/tls/main-client.key}"
+    ca_file: "${MAIN_CLIENT_TLS_CA:/etc/blowball/tls/ca.crt}"
+    server_name: "${SCHEDULER_RPC_SERVER_NAME:blowball-scheduler}"
+  peer_tokens:
+    blowball-scheduler: "${SCHEDULER_RPC_TOKEN:}"
+  client_token: "${MAIN_RPC_TOKEN:}"
+
+# `.cron` publication limits (MUST MATCH the agent service's block).
+scheduled_resources:
+  max_files: 1000
+  max_total_bytes: 104857600   # 100 MiB
+  max_file_bytes: 104857600    # 100 MiB
+  max_context_files: 100
+  max_context_bytes: 4000
+
+# Remote-authorized skill market (MUST MATCH the agent service's url). The
+# /api/v1/skills endpoint merges the market allowlist; payloads sync to
+# {data-dir}/skills-market/ on every host running either service.
+skill_market:
+  # url: ${SKILL_MARKET_URL:}
+  # timeout: 5s
+  # cache_ttl: 60s
+
+logging:
+  level: info
+  format: json
+  output:
+    - stderr
+    - file
+  file:
+    max_size_mb: 100
+    max_backups: 7
+    max_age_days: 30
+
+# Process-level Landlock sandbox (Linux only). Values MAY differ from the
+# agent service's block (each process scopes itself).
+landlock:
+  enabled: true
+  system_read_only: ["/etc", "/usr", "/bin", "/lib", "/lib64", "/proc"]
+  extra_read_write: []
+  extra_read_only: []

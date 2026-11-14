@@ -36,7 +36,7 @@ The only code added by the `add-minio-workspace-storage` change is:
 - `pkg/config/config.go` — the `storage.workspace.backend` knob + validation.
 - `pkg/storage/` — the shared-mode startup mount health check.
 - `pkg/tool/executor/probe.go` — the shared-mode bwrap `--allow-other` self-check.
-- `cmd/blowball/serve.go` — wiring those two checks into `setupRuntime`.
+- `pkg/boot/boot.go` — wiring those two checks into `Setup`.
 
 ---
 
@@ -161,8 +161,8 @@ Start both roles against the **same** `-d` root and MinIO bucket + metadata
 engine so they share the data plane:
 
 ```bash
-./bin/blowball serve --role api   -d /var/lib/blowball -f /etc/blowball/config.yaml
-./bin/blowball serve --role agent -d /var/lib/blowball -f /etc/blowball/config.yaml
+./bin/blowball-api   -d /var/lib/blowball -f /etc/blowball/api.yaml
+./bin/blowball-agent -d /var/lib/blowball -f /etc/blowball/agent.yaml
 ```
 
 ---

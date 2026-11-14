@@ -10,15 +10,15 @@
 #     (8081,SSE/turn/MCP);officevers 暴露 8088;mysql/redis 仅内网。
 #   - mysql 首次启动以仓库根 migrations/ 初始化(与 deploy/compose/mysql-redis.yaml
 #     同一约定:仅 FRESH volume 生效)。
-#   - internal_rpc 默认关闭(与 config.example.yaml 默认一致):scheduler 以
-#     待机形态运行,任务 HTTP 端点 503。开启需 INTERNAL_RPC_ENABLED=true 并
-#     提供 mTLS 证书或 plaintext token(仅闭环网络)——见 docs/scheduled-tasks.md。
+#   - internal_rpc 默认关闭(与两份 per-service example 默认一致):scheduler
+#     以待机形态运行,任务 HTTP 端点 503。开启需 INTERNAL_RPC_ENABLED=true
+#     并提供 mTLS 证书或 plaintext token(仅闭环网络)——见 docs/scheduled-tasks.md。
 #   - openai 镜像 base(golang:1.26-alpine)需可拉取;本机若走镜像加速,
 #     在 daemon 配置 registry mirror 或先 docker pull 后再 up。
 #
 # 需要提供的环境变量:
-#   JWT_SECRET        签发 JWT 的共享密钥(api 与 agent 必须一致)
-#   OPENAI_API_KEY    agent 角色的 LLM 网关密钥(api 角色可缺省,仅告警)
+#   JWT_SECRET        签发 JWT 的共享密钥(api 与 agent 服务必须一致)
+#   OPENAI_API_KEY    agent 服务的 LLM 网关密钥(api 服务的配置不携带该字段)
 
 name: blowball-all
 
@@ -83,7 +83,6 @@ services:
       MYSQL_DSN: "blowball:blowballpassword@tcp(mysql:3306)/blowball?charset=utf8mb4&parseTime=true&loc=Local"
       REDIS_ADDR: "redis:6379"
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET (shared by apiserver and agent)}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ONLYOFFICE_VERSION_SERVICE_URL: "http://officevers:8088"
       # Dev bundle: internal RPC enabled with plaintext tokens (closed bridge
       # network). Production uses mTLS (default security_mode) — see
@@ -98,8 +97,9 @@ services:
     volumes:
       # 同一数据卷与 agent 共享:api 文件 CRUD ⇄ agent turn 工具读写。
       - blowball_data:/opt/cowork
-      - ../../config.example.yaml:/opt/cowork/config.yaml:ro
-    command: ["serve", "-f", "/opt/cowork/config.yaml", "-d", "/opt/cowork"]
+      - ../../services/apiserver/config.example.yaml:/opt/cowork/config.yaml:ro
+    # split-service-configs: bare-run CLI(无 serve 子命令),挂 api 服务自己的配置。
+    command: ["-f", "/opt/cowork/config.yaml", "-d", "/opt/cowork"]
 
   agent:
     build:
@@ -126,8 +126,10 @@ services:
       - "8081:8081"
     volumes:
       - blowball_data:/opt/cowork
-      - ../../config.example.yaml:/opt/cowork/config.yaml:ro
-    command: ["serve", "-f", "/opt/cowork/config.yaml", "-d", "/opt/cowork"]
+      - ../../services/agent/config.example.yaml:/opt/cowork/config.yaml:ro
+    # split-service-configs: bare-run CLI(无 serve 子命令),挂 agent 服务
+    # 自己的配置;其 internal_rpc 默认监听 :9093(与 apiserver 的 :9092 分离)。
+    command: ["-f", "/opt/cowork/config.yaml", "-d", "/opt/cowork"]
 
   scheduler:
     build:
@@ -140,7 +142,7 @@ services:
     environment:
       SCHEDULER_MYSQL_DSN: "blowball:blowballpassword@tcp(mysql:3306)/blowball?parseTime=true&loc=UTC"
       MAIN_API_RPC_ENDPOINT: "apiserver:9092"
-      MAIN_AGENT_RPC_ENDPOINT: "agent:9092"
+      MAIN_AGENT_RPC_ENDPOINT: "agent:9093"
       SCHEDULER_RPC_SECURITY_MODE: "plaintext_token"
       SCHEDULER_RPC_TOKEN: "dev-all-in-one-token"
       MAIN_RPC_TOKEN: "dev-all-in-one-token"

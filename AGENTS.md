@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Blowball is a Go backend for a multi-agent chat workspace, organized as a single-module monorepo: `cmd/blowball/` is the dev monolith (`serve --role all|api|agent` + `seed`); the standalone service binaries live under `services/` (`apiserver` → blowball-api, `agent` → blowball-agent, `scheduler` → blowball-scheduler, `officevers` → the office file version service), each with its own `cmd/` entry, private `internal/`, and exported assembly package composed by the monolith. Shared bootstrap lives in `pkg/boot`; reusable cross-service logic lives under `pkg/`. Major backend layers include `pkg/agent` (orchestration and OpenAI integration), `pkg/turn` (transport-independent full-turn execution shared by HTTP, queue continuation, and scheduled tasks), `services/scheduler/` (the standalone Scheduler binary: task CRUD, materialization, claims, start authorization, reconciliation), `pkg/scheduledruntime/` (the agent/all execution Runtime: receipts, start grants, watchdog, terminal facts), `pkg/resource/` (the `.cron` draft/publication/guard service), `pkg/rpcx/` (shared gRPC error codes, mTLS and service-identity middleware), `pkg/schedule` (pure at/cron rules), `pkg/modelselect` (neutral model-catalog resolution), `handler` (Gin routes), `service` (business logic), `model`, `store` (MySQL, Redis, and filesystem persistence), `middleware`, `config`, `run`, `stream`, and `tool`. Internal gRPC contracts live in `api/proto/` with generated code in `api/gen/go/` (regenerate with `make proto`). Cross-cutting helpers belong in focused `pkg/` packages. HTTP contracts are documented in `api/openapi.yaml`; SQL migrations use sequential names in `migrations/`. Unit tests are colocated with packages, while end-to-end scenarios live in `test/integration/`. Deployment material is under `deploy/` and `scripts/`; scheduled-task rollout/rollback is documented in `docs/scheduled-tasks.md`.
+Blowball is a Go backend for a multi-agent chat workspace, organized as a single-module monorepo: the service binaries live under `services/` (`apiserver` → blowball-api, `agent` → blowball-agent, `scheduler` → blowball-scheduler, `officevers` → the office file version service), each with its own `cmd/` entry, private `internal/`, exported assembly package, and per-service config file; there is no development monolith (split-service-configs removed `cmd/blowball` and `--role`; the binaries run bare, `blowball-api -f cfg`, and `seed` is a `blowball-api` subcommand). Shared bootstrap lives in `pkg/boot`; reusable cross-service logic lives under `pkg/`. Major backend layers include `pkg/agent` (orchestration and OpenAI integration), `pkg/turn` (transport-independent full-turn execution shared by HTTP, queue continuation, and scheduled tasks), `services/scheduler/` (the standalone Scheduler binary: task CRUD, materialization, claims, start authorization, reconciliation), `pkg/scheduledruntime/` (the agent-service execution Runtime: receipts, start grants, watchdog, terminal facts), `pkg/resource/` (the `.cron` draft/publication/guard service), `pkg/rpcx/` (shared gRPC error codes, mTLS and service-identity middleware), `pkg/schedule` (pure at/cron rules), `pkg/modelselect` (neutral model-catalog resolution), `handler` (Gin routes), `service` (business logic), `model`, `store` (MySQL, Redis, and filesystem persistence), `middleware`, `config`, `run`, `stream`, and `tool`. Internal gRPC contracts live in `api/proto/` with generated code in `api/gen/go/` (regenerate with `make proto`). Cross-cutting helpers belong in focused `pkg/` packages. HTTP contracts are documented in `api/openapi.yaml`; SQL migrations use sequential names in `migrations/`. Unit tests are colocated with packages, while end-to-end scenarios live in `test/integration/`. Deployment material is under `deploy/` and `scripts/`; scheduled-task rollout/rollback is documented in `docs/scheduled-tasks.md`.
 
 OpenSpec change proposals live under `openspec/changes/`. Keep each change's proposal, design, delta specs, and task list synchronized with the implemented behavior; update `api/openapi.yaml` when implementation work introduces or changes a client-visible HTTP contract.
 
@@ -18,10 +18,11 @@ Compaction Tool Activity keeps the parent `mcp_call` count and nested per-`(serv
 
 ```bash
 docker compose -f deploy/compose/mysql-redis.yaml up -d   # Start MySQL and Redis; initializes migrations on a fresh volume
-cp config.example.yaml config.yaml
-make build                 # Build ./bin/blowball
-make build-scheduler       # Build ./bin/blowball-scheduler (standalone Scheduler; never embedded)
-make run                   # Rebuild and run the server
+cp services/apiserver/config.example.yaml config.yaml     # api service config (per-service files)
+cp services/agent/config.example.yaml agent-config.yaml   # agent service config (both must share mysql/redis/jwt/models)
+make build-all             # Build blowball-api, blowball-agent, blowball-scheduler (bare-run CLIs, no serve subcommand)
+make run-api               # Run the api service
+make run-agent             # Run the agent service
 make test                  # Run all Go tests with race detection
 make lint                  # Run go vet ./...
 go test ./pkg/agent/ -run TestName
@@ -46,4 +47,4 @@ Commit immediately after finishing each feature (or self-contained piece of one)
 
 ## Security & Configuration
 
-Never commit `config.yaml`, credentials, runtime data, logs, or build artifacts (e.g. `bin/`). Keep secret examples in `config.example.yaml` and use `${ENV_VAR}` expansion. Preserve JWT checks and per-user workspace path scoping when changing handlers or tools.
+Never commit `config.yaml`, credentials, runtime data, logs, or build artifacts (e.g. `bin/`). Keep secret examples in the per-service `services/*/config.example.yaml` files and use `${ENV_VAR}` expansion. Duplicated fields (mysql/redis/jwt/openai.models) must stay identical across the two service configs. Preserve JWT checks and per-user workspace path scoping when changing handlers or tools.

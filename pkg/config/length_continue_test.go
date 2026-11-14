@@ -29,7 +29,7 @@ agents:
   confucius:
     name: Confucius
     system_prompt: "you are confucius"
-`, entryExtra)))
+`, entryExtra)), RoleAgent)
 }
 
 // TestLoad_LengthContinue_UnsetDisabled covers the default: an entry without
@@ -148,7 +148,7 @@ agents:
   confucius:
     name: Confucius
     system_prompt: "you are confucius"
-`))
+`), RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}

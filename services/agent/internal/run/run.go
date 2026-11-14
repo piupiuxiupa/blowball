@@ -1,6 +1,6 @@
 // Package run holds the blowball-agent service's serve lifecycle: the agent
 // role pinned, composed from pkg/boot (shared bootstrap) and the agentserver
-// assembly. It mirrors the monolith's agent-role path step for step.
+// assembly.
 package run
 
 import (
@@ -24,8 +24,8 @@ import (
 // Serve runs the blowball-agent service (the agent role pinned): the
 // streaming message endpoint, turn lifecycle, MCP tool list, and the
 // ScheduledRuntimeService on the internal gRPC listener, all on
-// server.agent_port. Shutdown ordering matches the monolith exactly:
-// admission gate → HTTP drain → internal RPC stop → Assembly.Finalize.
+// server.agent_port. Shutdown ordering: admission gate → HTTP drain →
+// internal RPC stop → Assembly.Finalize.
 func Serve(configPath, dataRoot string) error {
 	rt, err := boot.Setup(configPath, dataRoot, "agent")
 	if err != nil {

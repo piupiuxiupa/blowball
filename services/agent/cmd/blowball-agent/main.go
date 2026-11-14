@@ -1,8 +1,9 @@
 // Command blowball-agent is the standalone agent-role service binary: the
 // streaming message endpoint, turn lifecycle, MCP tool list, and the
 // ScheduledRuntimeService on the internal gRPC listener, all on
-// server.agent_port. It is role-pinned — there is no --role flag (passing one
-// exits non-zero via flag parsing).
+// server.agent_port. The role is pinned — there is no --role flag — and the
+// service runs bare (blowball-agent -f config.yaml), matching the
+// blowball-scheduler CLI shape; only version/help are subcommand-like words.
 package main
 
 import (
@@ -17,67 +18,67 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(1)
+	args := os.Args[1:]
+	if len(args) > 0 {
+		switch args[0] {
+		case "version":
+			fmt.Println(buildinfo.VersionString())
+			return
+		case "-h", "--help", "help":
+			usage()
+			return
+		}
 	}
 
-	var err error
-	switch os.Args[1] {
-	case "serve":
-		err = serveCmd(os.Args[2:])
-	case "version":
-		fmt.Println(buildinfo.VersionString())
-	case "-h", "--help", "help":
-		usage()
-	default:
-		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", os.Args[1])
-		usage()
-		os.Exit(1)
-	}
-
+	configPath, dataRoot, err := parseServeArgs(args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
-		// -h/--help on a subcommand: the flag package already printed usage.
+		// -h/--help: the flag package already printed usage.
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
+	default:
+		if err := agentrun.Serve(configPath, dataRoot); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 	}
 }
 
-func serveCmd(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	configPath, dataRoot := sharedFlags(fs)
+// parseServeArgs parses the bare-run flags. A bare non-flag word (or an
+// unknown flag such as --role) is an error so a mistyped invocation exits
+// non-zero instead of starting a misconfigured service.
+func parseServeArgs(args []string) (string, string, error) {
+	fs := flag.NewFlagSet("blowball-agent", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	configPath := fs.String("config", "config.yaml", "path to the agent service's config.yaml")
+	fs.StringVar(configPath, "f", "config.yaml", "shorthand for --config")
+	dataDir := fs.String("data-dir", ".", "runtime data root (holds data/, logs/, skills/)")
+	fs.StringVar(dataDir, "d", ".", "shorthand for --data-dir")
 	if err := fs.Parse(args); err != nil {
-		return err
+		return "", "", err
 	}
-	return agentrun.Serve(*configPath, *dataRoot)
+	if fs.NArg() > 0 {
+		return "", "", fmt.Errorf("unknown argument %q (blowball-agent runs bare; there is no serve subcommand — see blowball-agent -h)", fs.Arg(0))
+	}
+	return *configPath, *dataDir, nil
 }
 
 func usage() {
 	fmt.Fprint(os.Stderr, `blowball-agent is the standalone agent-role service of the blowball backend.
 
 Usage:
-  blowball-agent serve [flags]   Run the agent-role HTTP server
+  blowball-agent [flags]        Run the agent-role HTTP server (bare; no subcommand)
+  blowball-agent version        Print build version
 
-Shared flags:
-  -f, --config    path to config.yaml (default "config.yaml")
+Flags:
+  -f, --config    path to the agent service's config.yaml (default "config.yaml")
   -d, --data-dir  runtime data root holding data/, logs/, skills/ (default ".")
 
-The agent partition serves the streaming message endpoint, turn lifecycle,
-and MCP tool list on server.agent_port, and accepts scheduled executions
-over the internal gRPC link. There is no --role flag: the role is pinned
-to agent.
+The agent service serves the streaming message endpoint, turn lifecycle, and
+MCP tool list on server.agent_port, and accepts scheduled executions over the
+internal gRPC link. The role is pinned to agent; there is no --role flag.
 
-Run "blowball-agent serve -h" for flag details.
+Run "blowball-agent -h" for flag details.
 `)
-}
-
-// sharedFlags registers the -f/--config and -d/--data-dir flags.
-func sharedFlags(fs *flag.FlagSet) (configPath, dataDir *string) {
-	configPath = fs.String("config", "config.yaml", "path to config.yaml")
-	fs.StringVar(configPath, "f", "config.yaml", "shorthand for --config")
-	dataDir = fs.String("data-dir", ".", "runtime data root (holds data/, logs/, skills/)")
-	fs.StringVar(dataDir, "d", ".", "shorthand for --data-dir")
-	return configPath, dataDir
 }

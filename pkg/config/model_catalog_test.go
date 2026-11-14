@@ -28,7 +28,7 @@ agents:
 // config and loads it.
 func loadWithModels(t *testing.T, openaiExtra string) (*Config, error) {
 	t.Helper()
-	return Load(writeTempYAML(t, fmt.Sprintf(cataloglessBaseYAML, openaiExtra)))
+	return Load(writeTempYAML(t, fmt.Sprintf(cataloglessBaseYAML, openaiExtra)), RoleAgent)
 }
 
 const twoModelCatalog = `

@@ -164,19 +164,29 @@ func TestRegisterAgentRoutes_ExactRouteSet(t *testing.T) {
 	}
 }
 
-// TestRegisterRoutes_AllRoleIsUnion asserts the all-role registration is the
-// exact union of the two partitions plus a single health check — i.e. the
-// pre-split monolith route set, preserving back-compat.
-func TestRegisterRoutes_AllRoleIsUnion(t *testing.T) {
+// registerBoth mounts both route partitions plus healthz on one engine — the
+// in-process test-harness shape. The production union RegisterRoutes was
+// removed with the development monolith (split-service-configs); each service
+// registers only its own partition.
+func registerBoth(r *gin.Engine, deps RouteDeps) {
+	RegisterHealthz(r)
+	RegisterAPIRoutes(r, deps)
+	RegisterAgentRoutes(r, deps)
+}
+
+// TestBothPartitionsOnOneEngineIsUnion asserts that mounting both partitions
+// on one engine (the in-process test-harness shape; the production monolith
+// union RegisterRoutes was removed by split-service-configs) yields the exact
+// union of the two partitions plus a single health check.
+func TestBothPartitionsOnOneEngineIsUnion(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	RegisterRoutes(r, stubRouteDeps())
+	registerBoth(r, stubRouteDeps())
 
 	want := append([]string{}, expectedAPIRoutes...)
 	// Agent partition contributes its non-health routes (healthz already in
-	// the API set via RegisterRoutes' single RegisterHealthz call): the
-	// streaming endpoint, the turn-lifecycle endpoints (turn-detach-resume),
-	// and the MCP tool list.
+	// the API set): the streaming endpoint, the turn-lifecycle endpoints
+	// (turn-detach-resume), and the MCP tool list.
 	want = append(want,
 		"GET /api/v1/mcp/tools",
 		"POST /api/v1/sessions/:session_id/messages",
@@ -187,7 +197,7 @@ func TestRegisterRoutes_AllRoleIsUnion(t *testing.T) {
 
 	got := routeSet(r)
 	if !equalStringSlices(got, want) {
-		t.Errorf("all-role route set mismatch\ngot:  %v\nwant: %v", got, want)
+		t.Errorf("union route set mismatch\ngot:  %v\nwant: %v", got, want)
 	}
 }
 

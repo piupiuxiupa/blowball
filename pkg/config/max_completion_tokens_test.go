@@ -27,7 +27,7 @@ agents:
   confucius:
     name: Confucius
     system_prompt: "you are confucius"
-`, rawQuota)))
+`, rawQuota)), RoleAgent)
 }
 
 // TestLoad_MaxCompletionTokens_RequiredPositiveInteger: the entry quota is
@@ -92,7 +92,7 @@ agents:
   confucius:
     name: Confucius
     system_prompt: "you are confucius"
-`))
+`), RoleAgent)
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
@@ -133,7 +133,7 @@ mysql:
 jwt:
   secret: "super-secret"
   expire: 7d
-%s`, agentBlock(agentKey, line))))
+%s`, agentBlock(agentKey, line))), RoleAgent)
 		return err
 	}
 	for _, agent := range []string{"confucius", "chongzhi", "liang"} {

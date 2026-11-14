@@ -26,7 +26,7 @@ import (
 //
 // Components on the critical path:
 //   - gin engine + middleware.TraceMiddleware + middleware.AuthMiddleware
-//   - handler.RegisterRoutes + handler.SessionHandler.SendMessage
+//   - registerAllRoutes + handler.SessionHandler.SendMessage
 //   - service.SessionService (EnsureSession + SaveMessage/SaveMessagesBatch, three-tier write)
 //   - service.MessageService (RecoverMessages, Redis hit on the assistant turn)
 //   - real fs.Store, real redis.Store (miniredis), in-memory MySQL fake

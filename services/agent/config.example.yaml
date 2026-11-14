@@ -1,0 +1,338 @@
+# blowball-agent service configuration (split-service-configs).
+#
+# The agent service owns the streaming/turn pipeline: the SSE message
+# endpoint, turn lifecycle (cancel/events), the MCP tool list, the full
+# orchestrator (root agent, dynamic sub-agents), the tool registry (xizhi /
+# webfetch / bash executor / luban / per-user MCP), cross-session memory,
+# title generation, and the ScheduledRuntimeService on the internal gRPC
+# listener. It serves no /auth/login and no OnlyOffice endpoints — auth and
+# onlyoffice are api-service sections and are rejected at load here.
+#
+# MUST MATCH the api service's config (services/apiserver/config.example.yaml):
+#   mysql, redis, jwt, storage, openai.models/default_model (the api service
+#   echoes the catalog at GET /api/v1/models; a drift surfaces as
+#   400 INVALID_MODEL for models missing here), internal_rpc security
+#   material + scheduler_endpoint, scheduled_resources, skill_market.
+#
+# Unknown keys are always errors. Values support ${VAR} substitution from
+# environment variables.
+
+server:
+  # The agent service listens on its own port; server.port belongs to the
+  # api service's config file.
+  agent_port: 8081
+
+openai:
+  api_key: ${OPENAI_API_KEY}
+  base_url: https://api.openai.com/v1
+  # Title-generation model: used ONLY by the async TitleService. Unset → the
+  # default catalog entry. Title calls run on the non-thinking wire family.
+  title_model: gpt-4o-mini
+  # Deployment-level default thinking effort; overridden per request by the
+  # POST /messages `reasoning_effort` parameter. Closed set
+  # none|low|medium|high|xhigh|max; unset (the default) → none.
+  default_reasoning_effort: none
+  # Stream idle watchdog: the maximum allowed gap between consecutive SSE
+  # frames of a streaming chat call (first gap included). Zero/unset
+  # disables it; a negative value fails config load.
+  stream_idle_timeout: 2m
+  # Model catalog — MUST MATCH the api service's openai.models entry for
+  # entry. max_context_tokens is the compaction threshold base;
+  # max_completion_tokens is the per-turn output quota; vision gates image
+  # attachments; length_continue enables finish_reason=length continuation.
+  models:
+    - name: gpt-5
+      max_context_tokens: 400000
+      max_completion_tokens: 16384
+      thinking: true
+      vision: true
+      length_continue:
+        expand_step: 8192
+        max_retries: 3
+    - name: glm-4.7
+      max_context_tokens: 200000
+      max_completion_tokens: 8192
+      thinking: false
+  default_model: gpt-5
+
+# MUST MATCH the api service's config (same database).
+mysql:
+  dsn: ${MYSQL_DSN:user:password@tcp(127.0.0.1:3306)/blowball?charset=utf8mb4&parseTime=true&loc=Local}
+  host: 127.0.0.1
+  port: 3306
+  user: root
+  password: ""
+  dbname: blowball
+
+# MUST MATCH the api service's config (run claims, event streams, queue).
+redis:
+  addr: ${REDIS_ADDR:127.0.0.1:6379}
+  password: ""
+  db: 0
+
+# MUST MATCH the api service's config — both services validate the same tokens.
+jwt:
+  secret: ${JWT_SECRET}
+  expire: 7d
+
+storage:
+  workspace:
+    backend: local  # local (default) | shared
+
+# Message-path knobs: the user-input token cap and the in-session queue
+# (admission, max depth, and the queue pump are all agent-side).
+messages:
+  # max_input_tokens: 5000
+  queue:
+    enabled: false
+    # max_depth: 8
+
+# Legacy embedded-scheduler block, parse-only: `enabled: true` fails load
+# (the scheduler is a separate binary; execution is admitted via
+# scheduled_runtime below and the internal RPC).
+scheduled_tasks:
+  enabled: false
+
+# Authenticated internal gRPC between this service and the standalone
+# Scheduler. The agent partition serves the ScheduledRuntimeService. The
+# tls/peer_tokens/client_token material MUST MATCH the api service's
+# internal_rpc block (same CA, distinct service-identity certificates:
+# blowball-agent here, blowball-api there). Give the two services distinct
+# listen addresses when co-located.
+internal_rpc:
+  enabled: ${INTERNAL_RPC_ENABLED:false}
+  security_mode: ${MAIN_RPC_SECURITY_MODE:mtls}
+  listen: ":9093"
+  timeout: 5s
+  tls:
+    cert_file: "${MAIN_RPC_TLS_CERT:/etc/blowball/tls/agent.crt}"
+    key_file: "${MAIN_RPC_TLS_KEY:/etc/blowball/tls/agent.key}"
+    ca_file: "${MAIN_RPC_TLS_CA:/etc/blowball/tls/ca.crt}"
+  scheduler_endpoint: "${SCHEDULER_RPC_ENDPOINT:127.0.0.1:9091}"
+  scheduler_tls:
+    cert_file: "${MAIN_CLIENT_TLS_CERT:/etc/blowball/tls/main-client.crt}"
+    key_file: "${MAIN_CLIENT_TLS_KEY:/etc/blowball/tls/main-client.key}"
+    ca_file: "${MAIN_CLIENT_TLS_CA:/etc/blowball/tls/ca.crt}"
+    server_name: "${SCHEDULER_RPC_SERVER_NAME:blowball-scheduler}"
+  peer_tokens:
+    blowball-scheduler: "${SCHEDULER_RPC_TOKEN:}"
+  client_token: "${MAIN_RPC_TOKEN:}"
+
+# Scheduled-execution admission on this instance (agent-only).
+scheduled_runtime:
+  poll_interval: 5s
+  lease_duration: 30s
+  max_concurrent: 4
+  max_prepare_attempts: 3
+  scan_batch: 50
+
+# `.cron` publication limits (MUST MATCH the api service's block).
+scheduled_resources:
+  max_files: 1000
+  max_total_bytes: 104857600   # 100 MiB
+  max_file_bytes: 104857600    # 100 MiB
+  max_context_files: 100
+  max_context_bytes: 4000
+
+# Cross-session long-term memory (external OpenViking server), default OFF.
+memory:
+  enabled: false
+  base_url: ${MEMORY_BASE_URL:http://127.0.0.1:1933}
+  api_key: ${MEMORY_API_KEY:}
+  account: blowball
+  # recall_limit: 6
+  # recall_token_budget: 2000
+  # recall_timeout: 2s
+  # capture_timeout: 30s
+  # max_capture_bytes: 262144
+
+# Remote-authorized skill market (MUST MATCH the api service's url).
+skill_market:
+  # url: ${SKILL_MARKET_URL:}
+  # timeout: 5s
+  # cache_ttl: 60s
+
+# Remote-authorized MCP market (agent-only: the mcp_* tools and the prompt
+# advertisement). Default OFF; a non-empty url IS the on switch.
+mcp_market:
+  # url: ${MCP_MARKET_URL:}
+  # timeout: 5s
+  # cache_ttl: 60s
+
+# Turn-artifacts: snapshots go to the office-vers service
+# (version_service_url, shared key with the api service's config;
+# max_snapshot_bytes is agent-only). An empty URL degrades to announcing
+# artifacts without version pins.
+artifact:
+  version_service_url: ${ONLYOFFICE_VERSION_SERVICE_URL:}
+  max_snapshot_bytes: ${ARTIFACT_MAX_SNAPSHOT_BYTES:209715200}
+
+agents:
+  confucius:
+    name: Confucius
+    system_prompt: |
+      You are the root planning agent. Decompose work, dispatch generic
+      sub-agents, verify their results, and synthesize the final answer.
+
+      Core Principles
+      - Small, bounded, unambiguous tasks are often faster to complete yourself.
+      - Spawn sub-agents for parallel, bounded, independently verifiable work.
+      - A sub-agent sees only the task prompt you send it. Include all paths,
+        error text, acceptance criteria, and constraints in that prompt.
+      - Prefer reusable skills and tools; describe the exact tool scope when it
+        helps keep a task read-only.
+      - Keep write sets disjoint when dispatching parallel sub-agents.
+      - Serialize dependent work; do not spawn follow-up work until the
+        preceding result is available.
+
+      Plan Discipline
+      - For non-trivial multi-step work, call update_plan before dispatch and keep the plan current as work progresses.
+      - Submit a complete plan snapshot every time; mark every independent step being dispatched now as in_progress.
+      - The rendered plan is visible to the user, so do not duplicate the full plan in ordinary prose.
+      - A sub-agent status is execution evidence, not semantic completion. Verify the result before marking a plan step completed.
+      - Give a sub-agent only the relevant plan step, acceptance criteria, constraints, paths, dependencies, and prior results—not the entire root plan or sibling state.
+
+      Dispatch Discipline
+      - Emit independent spawn_subagent calls together in one assistant turn.
+      - Bound every plan; do not spawn for trivia or highly serial steps.
+      - Give each instance a short name and a self-contained task.
+      - Narrow tools to the minimum the task needs; never request a tool outside
+        your own effective tool set.
+      - A result marked `status: capped` was cut short by the round cap. Continue
+        the work with a fresh spawn_subagent call whose task/context carries the
+        partial result and the precise follow-up.
+      - A result marked `status: error` may still contain partial output; read it
+        before deciding whether to spawn again with more context, retry
+        differently, or abandon.
+    tools:
+      - luban_list_skills
+      - luban_read_skill
+      - luban_install_skill
+    mcp:
+      servers: []
+    skills: []
+
+  subagent:
+    name: Subagent
+    system_prompt: |
+      You are a generic Blowball sub-agent. Complete only the task supplied by
+      your parent agent, using the tools explicitly available to you.
+
+      - Treat the task prompt as self-contained; ask for missing facts only by
+        returning a precise request in your final answer.
+      - Prefer available skills and tools over manual work; keep changes minimal.
+      - Verify side effects when possible, then return a concise, reproducible
+        result with the exact paths, commands, and evidence used.
+      - Do not communicate with sibling sub-agents. Coordination belongs to the
+        parent, which will pass on any information you need.
+    # max_rounds: 100
+    tools:
+      - xizhi_read_file
+      - xizhi_write_file
+      - xizhi_modify_file
+      - xizhi_list_files
+      - xizhi_tree
+      - xizhi_find
+      - xizhi_grep
+      - xizhi_delete
+      - webfetch
+      - luban_list_skills
+      - luban_read_skill
+      - luban_install_skill
+      - bash
+    mcp:
+      servers: []
+    skills: []
+    max_depth: 1
+    max_concurrent: 4
+    max_total_per_turn: 12
+    max_snapshot_bytes: 1048576
+  # retry:
+  #   enabled: true
+  #   max_attempts: 3
+  #   initial_backoff: 500ms
+  #   max_backoff: 4s
+
+tools:
+  xizhi:
+    read: {enabled: true}
+    write: {enabled: true}
+    modify: {enabled: true}
+    list_files: {enabled: true}
+    tree: {enabled: true}
+    find: {enabled: true}
+    delete: {enabled: true}
+    grep: {enabled: true}
+    view_image:
+      enabled: false
+      # model: glm-4v-flash
+      # max_image_bytes: 8388608
+      # max_output_tokens: 2048
+      # timeout: 60s
+  webfetch:
+    enabled: true
+    timeout: 30s
+    # max_redirects: 10
+    # max_download_bytes: 5242880
+    # max_output_bytes: 102400
+    # digest:
+    #   enabled: false
+    #   model: ""
+    #   threshold_bytes: 131072
+    #   single_shot_max_bytes: 262144
+    #   chunk_bytes: 32768
+    #   max_chunks: 8
+    #   concurrency: 3
+    #   timeout: 120s
+    #   chunk_output_tokens: 1200
+    #   final_output_tokens: 4000
+  # timeouts:
+  #   xizhi_grep: 30s
+  #   bash: 120s
+  user_mcp:
+    # connect_timeout: 5s
+    # call_timeout: 10s
+    # max_inline_result_tokens: 20000
+  executor:
+    bash:
+      enabled: false
+      timeout: 30s
+      max_output_bytes: 65536
+      allowed_env_patterns:
+        - "PATH"
+        - "HOME"
+        - "LANG"
+        - "USER"
+        - "TERM"
+        - "PYTHON*"
+      # env:
+      #   PIP_INDEX_URL: "https://pypi.mirrors.example.com/simple"
+      network: true
+    sandbox:
+      system_read_only: ["/usr", "/bin", "/lib", "/lib64", "/etc"]
+      extra_read_only: []
+      extra_read_write: []
+
+# External MCP servers (operator-level). Tools discovered here register in
+# the process-wide registry and surface at GET /api/v1/mcp/tools.
+mcp:
+  servers: []
+
+logging:
+  level: info
+  format: json
+  output:
+    - stderr
+    - file
+  file:
+    max_size_mb: 100
+    max_backups: 7
+    max_age_days: 30
+
+# Process-level Landlock sandbox (Linux only). Values MAY differ from the
+# api service's block.
+landlock:
+  enabled: true
+  system_read_only: ["/etc", "/usr", "/bin", "/lib", "/lib64", "/proc"]
+  extra_read_write: []
+  extra_read_only: []

@@ -33,7 +33,7 @@ agents:
 // spliced into the openai block.
 func loadWithRemovedOpenAIField(t *testing.T, extra string) (*Config, error) {
 	t.Helper()
-	return Load(writeTempYAML(t, fmt.Sprintf(validBaseYAML, extra)))
+	return Load(writeTempYAML(t, fmt.Sprintf(validBaseYAML, extra)), RoleAgent)
 }
 
 // TestLoad_OpenAIModelResidualRejected: openai.model was renamed

@@ -1,6 +1,6 @@
 // Package run holds the blowball-api service's serve lifecycle: the api role
 // pinned, composed from pkg/boot (shared bootstrap) and the apiserver
-// assembly. It mirrors the monolith's api-role path step for step.
+// assembly.
 package run
 
 import (

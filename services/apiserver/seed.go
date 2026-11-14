@@ -84,7 +84,7 @@ Flags:
 		return nil
 	}
 
-	cfg, err := config.Load(*configPath)
+	cfg, err := config.Load(*configPath, config.RoleAPI)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}

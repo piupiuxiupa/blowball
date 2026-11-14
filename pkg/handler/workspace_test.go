@@ -681,7 +681,7 @@ func TestTokenDownload_ProductionRouting(t *testing.T) {
 		c.Set(middleware.TraceIDKey, "trace-prod")
 		c.Next()
 	})
-	RegisterRoutes(r, RouteDeps{
+	registerBoth(r, RouteDeps{
 		AuthMW: func(c *gin.Context) {
 			c.AbortWithStatusJSON(401, gin.H{"error": gin.H{"code": "UNAUTHORIZED", "message": "header auth required"}})
 		},
@@ -1007,7 +1007,7 @@ func TestAtomicWriteFile_OverwriteReplacesContent(t *testing.T) {
 	assert.Len(t, entries, 1, "no stale .ws-write-* temp should remain")
 }
 
-// newWorkspaceRoutingEngine builds a production-style engine via RegisterRoutes
+// newWorkspaceRoutingEngine builds a production-style engine via the route-registration helpers
 // with the REAL AuthMiddleware (not a stub), so routing and auth-gating tests
 // exercise the PUT catch-all dispatch and JWT enforcement exactly as deployed.
 // The authenticated user is "user-rt".
@@ -1021,7 +1021,7 @@ func newWorkspaceRoutingEngine(t *testing.T) (engine *gin.Engine, jwtSecret, wsR
 	h := NewWorkspaceHandler(fsSvc, testMaxUploadBytes, OnlyOfficeSettings{})
 	jwtSecret = "wc-routing-secret"
 	r := gin.New()
-	RegisterRoutes(r, RouteDeps{
+	registerBoth(r, RouteDeps{
 		AuthMW:                 middleware.AuthMiddleware(jwtSecret),
 		QueryTokenAuthMW:       middleware.QueryTokenAuthMiddleware(jwtSecret),
 		Login:                  func(*gin.Context) {},
@@ -3046,7 +3046,7 @@ func TestSearch_InvalidParams_400(t *testing.T) {
 }
 
 // TestSearch_MissingAuth_401 verifies the search route is gated by
-// AuthMiddleware, and — through the production RegisterRoutes wiring — that
+// AuthMiddleware, and — through the production route registration — that
 // the static /workspace/search fork is not swallowed by the /workspace/files
 // catch-all (an unregistered route would 404 before auth could 401).
 func TestSearch_MissingAuth_401(t *testing.T) {
@@ -3059,7 +3059,7 @@ func TestSearch_MissingAuth_401(t *testing.T) {
 }
 
 // TestSearch_ProductionRouting drives the search endpoint through the full
-// production route table (real auth middleware + RegisterRoutes) to prove the
+// production route table (real auth middleware + registerBoth) to prove the
 // static /workspace/{search,files} fork coexists with the files catch-all.
 func TestSearch_ProductionRouting(t *testing.T) {
 	engine, secret, wsRoot := newWorkspaceRoutingEngine(t)

@@ -18,6 +18,19 @@ import (
 	"github.com/lush/blowball/pkg/rpcx"
 )
 
+// Role identifies which main-service binary is loading the config
+// (split-service-configs): the role is pinned per binary and drives the
+// per-service config-file contract — each file may only carry the sections
+// (and, for shared sections, the sub-keys) its role actually consumes.
+type Role string
+
+const (
+	// RoleAPI is the blowball-api service (CRUD/history/task-management).
+	RoleAPI Role = "api"
+	// RoleAgent is the blowball-agent service (streaming/turn pipeline).
+	RoleAgent Role = "agent"
+)
+
 // Config is the root configuration tree mirroring config.yaml.
 type Config struct {
 	Server             ServerConfig             `yaml:"server"`
@@ -547,22 +560,20 @@ func isAbs(p string) bool {
 }
 
 // OnlyOfficeConfig holds the server-side OnlyOffice DocumentServer integration
-// settings. The editor-config signing endpoint signs DocEditor configs with
-// Secret (HS256); it must match the DocumentServer local.json secret. ServerURL
-// is the browser-facing origin the editor loads api.js from AND the host
-// allowlist base for callback result URLs. InternalBackend is the origin the
-// DocumentServer container uses to reach the blowball backend (for document.url
-// and callbackUrl). VersionServiceURL is the base URL of the external office-vers
-// service that the historical-version view config endpoint
-// (.../onlyoffice-version-config) points document.url at. All four expand ${VAR}
-// like every other config value; when Secret is empty the editor endpoints return
-// 503 instead of signing an unverifiable config, and the version-view endpoint
-// additionally requires VersionServiceURL.
+// settings (api service only). The editor-config signing endpoint signs
+// DocEditor configs with Secret (HS256); it must match the DocumentServer
+// local.json secret. ServerURL is the browser-facing origin the editor loads
+// api.js from AND the host allowlist base for callback result URLs.
+// InternalBackend is the origin the DocumentServer container uses to reach
+// the blowball backend (for document.url and callbackUrl). All expand ${VAR}
+// like every other config value; when Secret is empty the editor endpoints
+// return 503 instead of signing an unverifiable config. (The office-vers base
+// URL used to live here as version_service_url; it moved to
+// ArtifactConfig.VersionServiceURL — see artifact block.)
 type OnlyOfficeConfig struct {
-	Secret            string `yaml:"secret"`
-	ServerURL         string `yaml:"server_url"`
-	InternalBackend   string `yaml:"internal_backend"`
-	VersionServiceURL string `yaml:"version_service_url"`
+	Secret          string `yaml:"secret"`
+	ServerURL       string `yaml:"server_url"`
+	InternalBackend string `yaml:"internal_backend"`
 }
 
 // applyDefaults fills the OnlyOffice ServerURL default when omitted. The browser
@@ -582,12 +593,16 @@ const DefaultArtifactMaxSnapshotBytes int64 = 200 << 20
 
 // ArtifactConfig groups the turn-artifacts capability settings (see the
 // turn-artifacts spec). Version snapshots live in the office-vers service
-// (onlyoffice.version_service_url); when that URL is empty the capability
-// degrades to announcing artifacts without version pins.
+// (version_service_url); when that URL is empty the capability degrades to
+// announcing artifacts without version pins. The key moved here from
+// onlyoffice.version_service_url (split-service-configs) because BOTH
+// services consume it — the agent snapshots, the api serves version
+// content/view configs — while the rest of the onlyoffice block is api-only.
 // MaxSnapshotBytes caps per-file snapshot size; non-positive after defaults
 // is rejected.
 type ArtifactConfig struct {
-	MaxSnapshotBytes int64 `yaml:"max_snapshot_bytes"`
+	MaxSnapshotBytes  int64  `yaml:"max_snapshot_bytes"`
+	VersionServiceURL string `yaml:"version_service_url"`
 }
 
 // applyDefaults fills the MaxSnapshotBytes default when omitted. An explicit
@@ -812,9 +827,10 @@ const DefaultAgentPort = 8081
 
 // ServerConfig holds HTTP server settings.
 //
-// Port is the listener for the api role and the all role (the all role serves
-// the full route set on a single listener). AgentPort is the listener for the
-// agent role; it is ignored unless the process is started with --role agent.
+// Port is the listener of the api service (server.port lives only in the api
+// service's config file). AgentPort is the listener of the agent service
+// (server.agent_port lives only in the agent service's config file); the
+// per-file ownership is enforced at load (see validateRoleSections).
 type ServerConfig struct {
 	Port      int `yaml:"port"`
 	AgentPort int `yaml:"agent_port"`
@@ -1896,7 +1912,13 @@ func (l *LoggingConfig) applyDefaults() {
 // environment references, unmarshals it into a Config, and validates required
 // fields. It returns an error if the file cannot be read, parsed, or fails
 // validation.
-func Load(path string) (*Config, error) {
+// Load reads, expands, and validates the config file for the given service
+// role (split-service-configs). The file must match the per-service ownership
+// matrix: foreign sections/sub-keys and unknown keys are load errors.
+func Load(path string, role Role) (*Config, error) {
+	if role != RoleAPI && role != RoleAgent {
+		return nil, fmt.Errorf("config validation error: unknown service role %q (want %q or %q)", string(role), RoleAPI, RoleAgent)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config %q: %w", path, err)
@@ -1907,9 +1929,25 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
 	}
 
-	var cfg Config
-	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
+	// The office-vers base URL moved out of the onlyoffice block
+	// (split-service-configs); a stale onlyoffice.version_service_url would be
+	// silently dropped by the typed decode (the field no longer exists there),
+	// so probe the raw map and fail with a migration pointer.
+	var shadowOnlyOffice struct {
+		OnlyOffice map[string]any `yaml:"onlyoffice"`
+	}
+	if err := yaml.Unmarshal([]byte(expanded), &shadowOnlyOffice); err != nil {
 		return nil, fmt.Errorf("parse config %q: %w", path, err)
+	}
+	if _, ok := shadowOnlyOffice.OnlyOffice["version_service_url"]; ok {
+		return nil, fmt.Errorf("config validation error: onlyoffice.version_service_url was removed (split-service-configs): rename it to artifact.version_service_url (the api service serves version content/view configs from it, the agent service snapshots turn artifacts to it)")
+	}
+
+	// Per-service ownership check on the raw YAML, BEFORE the typed decode, so
+	// a foreign-but-schema-valid section gets a pointed "belongs to the other
+	// service" error rather than being silently accepted by the union struct.
+	if err := validateRoleSections(expanded, role); err != nil {
+		return nil, err
 	}
 
 	// Shadow decode of the raw YAML for the checks the typed Config cannot
@@ -2017,6 +2055,16 @@ func Load(path string) (*Config, error) {
 		}
 	}
 
+	// Typed decode with KnownFields: unknown keys (typos, stale sections) are
+	// load errors, never silently ignored. This runs AFTER the residual-key
+	// probes above so removed keys keep their pointed migration messages.
+	var cfg Config
+	dec := yaml.NewDecoder(strings.NewReader(expanded))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("parse config %q: %w", path, err)
+	}
+
 	cfg.OpenAI.applyDefaults()
 	cfg.Logging.applyDefaults()
 	cfg.OnlyOffice.applyDefaults()
@@ -2044,6 +2092,95 @@ func Load(path string) (*Config, error) {
 	}
 
 	return &cfg, nil
+}
+
+// validateRoleSections enforces the per-service config-file contract
+// (split-service-configs): a service's config file may only carry the
+// sections — and, for the shared sections, the sub-keys — that the service
+// actually consumes. Ownership matrix:
+//
+//	api only     server.port, auth, onlyoffice
+//	agent only   server.agent_port, openai credentials (api_key/base_url/
+//	             title_model/stream_idle_timeout), messages.max_input_tokens
+//	             and queue admission (queue.max_depth), agents, tools, mcp,
+//	             memory, scheduled_runtime, mcp_market, artifact.max_snapshot_bytes
+//	both         mysql, redis, jwt, storage, landlock, logging, internal_rpc,
+//	             scheduled_tasks (parse-only legacy), scheduled_resources,
+//	             skill_market, openai.models/default_model/
+//	             default_reasoning_effort, messages.queue.enabled,
+//	             artifact.version_service_url
+//
+// Presence in the raw YAML is the trigger: a foreign key fails load even when
+// its value is empty, so a misrouted knob surfaces at startup instead of
+// silently configuring nothing.
+func validateRoleSections(expanded string, role Role) error {
+	var raw map[string]any
+	if err := yaml.Unmarshal([]byte(expanded), &raw); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+	section := func(name string) map[string]any {
+		m, _ := raw[name].(map[string]any)
+		return m
+	}
+	api := role == RoleAPI
+
+	// Whole sections owned by exactly one service.
+	if api {
+		for _, name := range []string{"agents", "tools", "mcp", "memory", "scheduled_runtime", "mcp_market"} {
+			if _, ok := raw[name]; ok {
+				return fmt.Errorf("config validation error: %s is an agent-service (blowball-agent) config section; remove it from the api service's config file", name)
+			}
+		}
+	} else {
+		for _, name := range []string{"auth", "onlyoffice"} {
+			if _, ok := raw[name]; ok {
+				return fmt.Errorf("config validation error: %s is an api-service (blowball-api) config section; remove it from the agent service's config file", name)
+			}
+		}
+	}
+
+	// Listener keys: each config carries only its own port, so a port set on
+	// the wrong service fails load instead of listening nowhere.
+	if api {
+		if _, ok := section("server")["agent_port"]; ok {
+			return fmt.Errorf("config validation error: server.agent_port belongs to the agent service's config; the api service listens on server.port")
+		}
+	} else if _, ok := section("server")["port"]; ok {
+		return fmt.Errorf("config validation error: server.port belongs to the api service's config; the agent service listens on server.agent_port")
+	}
+
+	if api {
+		// openai: the api service echoes the catalog (/models, task defaults)
+		// but never calls the LLM, so it carries only the catalog keys.
+		for key := range section("openai") {
+			switch key {
+			case "models", "default_model", "default_reasoning_effort":
+			default:
+				return fmt.Errorf("config validation error: openai.%s is an agent-service (blowball-agent) config field; the api service consumes only openai.models/default_model/default_reasoning_effort", key)
+			}
+		}
+		// messages: the api service only toggles the queue-info list marker.
+		for key := range section("messages") {
+			if key != "queue" {
+				return fmt.Errorf("config validation error: messages.%s is an agent-service (blowball-agent) config field; the api service consumes only messages.queue.enabled", key)
+			}
+		}
+		if queue, ok := section("messages")["queue"].(map[string]any); ok {
+			for key := range queue {
+				if key != "enabled" {
+					return fmt.Errorf("config validation error: messages.queue.%s is an agent-service (blowball-agent) config field; the api service consumes only messages.queue.enabled", key)
+				}
+			}
+		}
+		// artifact: the api service resolves/serves versions but never
+		// snapshots, so max_snapshot_bytes stays with the agent.
+		for key := range section("artifact") {
+			if key != "version_service_url" {
+				return fmt.Errorf("config validation error: artifact.%s is an agent-service (blowball-agent) config field; the api service consumes only artifact.version_service_url", key)
+			}
+		}
+	}
+	return nil
 }
 
 // validate enforces required fields after loading.

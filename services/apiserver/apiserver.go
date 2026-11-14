@@ -2,9 +2,9 @@
 // CRUD, message-history read, workspace file CRUD, scheduled-task management,
 // the skills/model/llm-token endpoints, and the staged-attachment sweeper.
 //
-// It is consumed by the development monolith (cmd/blowball, --role all|api)
-// and the blowball-api service binary. Fault isolation: this assembly never
-// constructs the orchestrator, OpenAI client, tool registry, or MCP manager.
+// It is consumed by the blowball-api service binary. Fault isolation: this
+// assembly never constructs the orchestrator, OpenAI client, tool registry,
+// or MCP manager.
 package apiserver
 
 import (
@@ -64,7 +64,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService) handler.RouteDeps {
 		Secret:            cfg.OnlyOffice.Secret,
 		ServerURL:         cfg.OnlyOffice.ServerURL,
 		InternalBackend:   cfg.OnlyOffice.InternalBackend,
-		VersionServiceURL: cfg.OnlyOffice.VersionServiceURL,
+		VersionServiceURL: cfg.Artifact.VersionServiceURL,
 	}).WithResourceGuard(rt.ResourceGuard)
 	skillHandler := handler.NewSkillHandler(rt.FSStore, rt.Market)
 	modelListHandler := handler.NewModelListHandler(cfg.ModelCatalog(), cfg.DefaultModelName(), cfg.OpenAI.DefaultReasoningEffort)

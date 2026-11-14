@@ -17,7 +17,8 @@ CONTAINER_API="blowball-api"
 CONTAINER_AGENT="blowball-agent"
 
 COWORK="/opt/cowork"
-CONF="${COWORK}/config.yaml"
+CONF_API="${COWORK}/api.yaml"
+CONF_AGENT="${COWORK}/agent.yaml"
 DATA_ROOT="${COWORK}/meta-data"
 
 PORT_API=8080      # api 角色：server.port
@@ -33,7 +34,8 @@ REPO_ROOT="${REPO_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 log() { echo "==> $*"; }
 
 # ---- 0. 前置检查 ----
-[ -f "${CONF}" ]      || { echo "!! 缺少配置 ${CONF}"; exit 1; }
+[ -f "${CONF_API}" ]   || { echo "!! 缺少 api 服务配置 ${CONF_API}"; exit 1; }
+[ -f "${CONF_AGENT}" ] || { echo "!! 缺少 agent 服务配置 ${CONF_AGENT}"; exit 1; }
 [ -d "${DATA_ROOT}" ] || { echo "!! 缺少数据根 ${DATA_ROOT}"; exit 1; }
 
 # ---- 1. 构建镜像 ----
@@ -52,7 +54,7 @@ docker run -d \
   --restart unless-stopped \
   -p "${PORT_API}:8080" \
   -v "${COWORK}:${COWORK}" \
-  "${IMAGE}" serve --role api -f "${CONF}" -d "${DATA_ROOT}"
+  "${IMAGE}" -f "${CONF_API}" -d "${DATA_ROOT}"
 
 # ---- 4. 启动 agent 角色（--privileged：bwrap 要在容器内再建 user/mount/pid/net 命名空间）----
 log "starting ${CONTAINER_AGENT} on :${PORT_AGENT} (privileged)"
@@ -63,7 +65,7 @@ docker run -d \
   --restart unless-stopped \
   -p "${PORT_AGENT}:8081" \
   -v "${COWORK}:${COWORK}" \
-  "${IMAGE}" serve --role agent -f "${CONF}" -d "${DATA_ROOT}"
+  "${IMAGE}" -f "${CONF_AGENT}" -d "${DATA_ROOT}"
 
 # ---- 5. 健康检查：两个角色都暴露未鉴权的 /healthz ----
 wait_health() {

@@ -42,6 +42,16 @@ import (
 	"github.com/lush/blowball/pkg/tool/skill"
 )
 
+// registerAllRoutes mounts both route partitions plus the health check on one
+// engine — the in-process test-harness shape. The production union
+// handler.RegisterRoutes was removed with the development monolith
+// (split-service-configs); each service registers only its own partition.
+func registerAllRoutes(r *gin.Engine, deps handler.RouteDeps) {
+	handler.RegisterHealthz(r)
+	handler.RegisterAPIRoutes(r, deps)
+	handler.RegisterAgentRoutes(r, deps)
+}
+
 const (
 	integrationTestSecret = "integration-test-secret"
 	defaultUserID         = "user-int"
@@ -1062,7 +1072,7 @@ func newTestEnvWithAgents(t *testing.T, llm agent.LLMClient, agents config.Agent
 
 	r := gin.New()
 	r.Use(middleware.TraceMiddleware())
-	handler.RegisterRoutes(r, handler.RouteDeps{
+	registerAllRoutes(r, handler.RouteDeps{
 		AuthMW:                 middleware.AuthMiddleware(integrationTestSecret),
 		QueryTokenAuthMW:       middleware.QueryTokenAuthMiddleware(integrationTestSecret),
 		Login:                  func(*gin.Context) {},
@@ -1169,7 +1179,7 @@ func newTestEnvWithRegistry(t *testing.T, llm agent.LLMClient, baseReg *tool.Reg
 
 	r := gin.New()
 	r.Use(middleware.TraceMiddleware())
-	handler.RegisterRoutes(r, handler.RouteDeps{
+	registerAllRoutes(r, handler.RouteDeps{
 		AuthMW:                 middleware.AuthMiddleware(integrationTestSecret),
 		QueryTokenAuthMW:       middleware.QueryTokenAuthMiddleware(integrationTestSecret),
 		Login:                  func(*gin.Context) {},
@@ -1281,7 +1291,7 @@ func newTestEnvWithConfig(t *testing.T, llm agent.LLMClient, cfg *config.Config)
 
 	r := gin.New()
 	r.Use(middleware.TraceMiddleware())
-	handler.RegisterRoutes(r, handler.RouteDeps{
+	registerAllRoutes(r, handler.RouteDeps{
 		AuthMW:                 middleware.AuthMiddleware(integrationTestSecret),
 		QueryTokenAuthMW:       middleware.QueryTokenAuthMiddleware(integrationTestSecret),
 		Login:                  func(*gin.Context) {},

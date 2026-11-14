@@ -52,4 +52,4 @@ RUN mkdir -p /opt/cowork
 VOLUME ["/opt/cowork"]
 
 ENTRYPOINT ["blowball-api"]
-# serve 子命令与 -f/-d 由 `docker run` 传入。
+# 裸跑 CLI:-f/-d 由 `docker run` 传入(无 serve 子命令)。

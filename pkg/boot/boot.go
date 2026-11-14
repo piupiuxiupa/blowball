@@ -1,5 +1,4 @@
-// Package boot holds the process bootstrap shared by every blowball server
-// binary: the development monolith (cmd/blowball) and the per-role service
+// Package boot holds the process bootstrap shared by the blowball server
 // binaries (services/apiserver/cmd/blowball-api, services/agent/cmd/blowball-agent).
 //
 // Setup performs the role-agnostic startup — config, runtime directories,
@@ -84,8 +83,9 @@ func LogInternalRPCSecurity(log *zap.Logger, cfg config.InternalRPCConfig) {
 }
 
 // OpenAIKeyRequired reports whether the role needs a configured openai.api_key
-// at startup. The api role never drives the LLM, so it does not require one;
-// the all and agent roles construct the orchestrator and title service, which do.
+// at startup. The api service never drives the LLM (its config file cannot
+// even carry the key); the agent service constructs the orchestrator and
+// title service, which do.
 func OpenAIKeyRequired(role string) bool {
 	return role != "api"
 }
@@ -137,9 +137,9 @@ type Runtime struct {
 	// per-skill market mounts.
 	Market *skillmarket.Client
 	// MCPMarket is the MCP-market client (mcp-market capability), nil when
-	// the mcp_market config block is off. Both roles consume it: the api role
-	// for the MCP tools endpoint merge, the agent role for the mcp_* tools,
-	// the prompt advertisement, and manager connections.
+	// the mcp_market config block is off OR the role is api. Agent-only: the
+	// mcp_* tools, the prompt advertisement, and manager connections all live
+	// in the agent assembly; the api partition has no mcp_market consumer.
 	MCPMarket *mcpmarket.Client
 	// Standalone-scheduler integration (extract-scheduler-service). The
 	// client is nil when internal_rpc is disabled; the resource guard then
@@ -163,7 +163,11 @@ type Runtime struct {
 // Store-init failures use log.Fatal (as before) so a bad DSN or unreachable
 // Redis aborts startup with a clear message rather than a generic CLI error.
 func Setup(configPath, dataRoot, role string) (*Runtime, error) {
-	cfg, err := config.Load(configPath)
+	cfgRole := config.Role(role)
+	if cfgRole != config.RoleAPI && cfgRole != config.RoleAgent {
+		return nil, fmt.Errorf("unknown role %q (want %q or %q; the development monolith and its --role flag were removed by split-service-configs)", role, config.RoleAPI, config.RoleAgent)
+	}
+	cfg, err := config.Load(configPath, cfgRole)
 	if err != nil {
 		return nil, fmt.Errorf("load config %q: %w", configPath, err)
 	}
@@ -188,9 +192,10 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 		return nil, fmt.Errorf("init logger: %w", err)
 	}
 
-	// Role-aware openai.api_key requirement. The api role never drives the LLM,
-	// so a missing key is downgraded to a warning; the all and agent roles
-	// construct the orchestrator/title service and therefore require it.
+	// Role-aware openai.api_key requirement. The api service never drives the
+	// LLM — and its config file cannot even carry the key (per-service config
+	// contract) — so a missing key is unreachable there; the agent service
+	// constructs the orchestrator/title service and requires it.
 	if strings.TrimSpace(cfg.OpenAI.APIKey) == "" {
 		if OpenAIKeyRequired(role) {
 			log.Fatal("openai.api_key must be non-empty for this role",
@@ -213,12 +218,18 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 	}
 
 	// Skill-market client (skill-market capability): nil for a disabled
-	// config, constructed here in the shared setup because both roles consume
-	// it. Pure HTTP client holder — no store dependencies, no startup probe
-	// (failures degrade per call, never gate boot).
+	// config, constructed here in the shared setup because both services
+	// consume it (api: /skills list endpoint; agent: luban tools + sandbox
+	// mounts). Pure HTTP client holder — no store dependencies, no startup
+	// probe (failures degrade per call, never gate boot).
 	rt.Market = skillmarket.New(cfg.SkillMarket, marketDir)
-	// MCP-market client (mcp-market capability): the same shared-setup shape.
-	rt.MCPMarket = mcpmarket.New(cfg.MCPMarket, mcpMarketDir)
+	// MCP-market client (mcp-market capability): AGENT ONLY — the mcp_* tools,
+	// the prompt advertisement, and manager connections all live in the agent
+	// assembly; the api partition registers no mcp_market consumer (the
+	// /api/v1/mcp/tools endpoint belongs to the agent partition).
+	if cfgRole == config.RoleAgent {
+		rt.MCPMarket = mcpmarket.New(cfg.MCPMarket, mcpMarketDir)
+	}
 
 	log.Info("runtime layout",
 		zap.String("role", role),
@@ -230,9 +241,11 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 		zap.String("tools_dir", toolsDir),
 		zap.String("skills_market_dir", marketDir),
 		zap.Bool("skill_market_enabled", rt.Market.Enabled()))
-	log.Info("mcp market layout",
-		zap.String("mcp_market_dir", mcpMarketDir),
-		zap.Bool("mcp_market_enabled", rt.MCPMarket.Enabled()))
+	if rt.MCPMarket != nil {
+		log.Info("mcp market layout",
+			zap.String("mcp_market_dir", mcpMarketDir),
+			zap.Bool("mcp_market_enabled", rt.MCPMarket.Enabled()))
+	}
 
 	// MySQL. sqlx.Connect pings on construction so a bad DSN fails fast.
 	mysqlStore, err := mysql.New(cfg.MySQL.DSN)
@@ -314,6 +327,8 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 				zap.String("remediation", "mount JuiceFS onto {data-dir}/data (see docs/shared-storage.md) before starting blowball"))
 		}
 		if ExecutorConfigured(cfg) && role != "api" {
+			// (Executor tools are agent-only config; the api branch is
+			// defensive — its config cannot enable the executor.)
 			if err := executor.ProbeFUSEWorkspace(dataDir); err != nil {
 				log.Fatal("executor shared-workspace self-check failed; refusing to start", zap.Error(err))
 			}
@@ -401,12 +416,12 @@ func NewSessionService(rt *Runtime) *service.SessionService {
 }
 
 // NewArtifactService builds the turn-artifacts service: office-vers
-// (onlyoffice.version_service_url) as the version store plus the MySQL
+// (artifact.version_service_url) as the version store plus the MySQL
 // version index. An empty version_service_url leaves the store nil —
 // artifacts are then announced without version pins (degraded but live).
 func NewArtifactService(rt *Runtime) *artifact.Service {
 	var store artifact.VersionStore
-	if u := rt.Cfg.OnlyOffice.VersionServiceURL; u != "" {
+	if u := rt.Cfg.Artifact.VersionServiceURL; u != "" {
 		store = artifact.NewOfficeVersStore(u)
 	}
 	return artifact.NewService(store, rt.MySQLStore, rt.Cfg.Artifact.MaxSnapshotBytes)

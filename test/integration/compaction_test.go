@@ -192,7 +192,7 @@ func newCompactionTestEnv(
 
 	r := gin.New()
 	r.Use(middleware.TraceMiddleware())
-	handler.RegisterRoutes(r, handler.RouteDeps{
+	registerAllRoutes(r, handler.RouteDeps{
 		AuthMW:                 middleware.AuthMiddleware(integrationTestSecret),
 		QueryTokenAuthMW:       middleware.QueryTokenAuthMiddleware(integrationTestSecret),
 		Login:                  func(*gin.Context) {},
