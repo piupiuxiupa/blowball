@@ -40,4 +40,4 @@
 
 - [x] 6.1 CLAUDE.md：Commands（裸运行、seed、配置文件路径）、Architecture（删单体/--role 表述、配置分离段落）、约定处同步
 - [x] 6.2 AGENTS.md 与 `docs/`（scheduled-tasks.md 等提到主服务启动/配置的部分）sweep 更新
-- [ ] 6.3 提交并按 Conventional Commits 分批落盘；归档时同步主 specs（openspec archive 流程）
+- [x] 6.3 提交并按 Conventional Commits 分批落盘；归档时同步主 specs（openspec archive 流程）
