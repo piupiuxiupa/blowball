@@ -6,11 +6,11 @@
 
 ## 2. 实现共享配置来源包
 
-- [ ] 2.1 在根模块加入 `github.com/nacos-group/nacos-sdk-go/v2` v2.3.6 依赖，并创建只负责配置内容获取的 `pkg/configsource` 包结构。
-- [ ] 2.2 先编写 bootstrap 环境变量与本地来源测试，覆盖启用开关、无效布尔值、必填 server、scheme/timeout 校验、各默认值、Data ID 覆盖，以及未启用 Nacos 时不创建远程客户端。
-- [ ] 2.3 实现 bootstrap 解析和本地文件来源，达到 2.2 测试要求，并提供不含凭据的来源描述。
-- [ ] 2.4 使用窄 ConfigClient fake 编写 Nacos 获取测试，覆盖一次 `GetConfig`、客户端关闭、空内容、SDK/认证/超时错误、禁止本地回退、无 `ListenConfig` 调用及敏感内容不进入错误。
-- [ ] 2.5 实现基于官方 SDK 的一次性 Nacos 获取和超时配置，达到 2.4 测试要求；SDK 类型不得泄漏到业务配置包。
+- [x] 2.1 在根模块加入 `github.com/nacos-group/nacos-sdk-go/v2` v2.3.6 依赖，并创建只负责配置内容获取的 `pkg/configsource` 包结构。
+- [x] 2.2 先编写 bootstrap 环境变量与本地来源测试，覆盖启用开关、无效布尔值、必填 server、scheme/timeout 校验、各默认值、Data ID 覆盖，以及未启用 Nacos 时不创建远程客户端。
+- [x] 2.3 实现 bootstrap 解析和本地文件来源，达到 2.2 测试要求，并提供不含凭据的来源描述。
+- [x] 2.4 使用窄 ConfigClient fake 编写 Nacos 获取测试，覆盖一次 `GetConfig`、客户端关闭、空内容、SDK/认证/超时错误、禁止本地回退、无 `ListenConfig` 调用及敏感内容不进入错误。
+- [x] 2.5 实现基于官方 SDK 的一次性 Nacos 获取和超时配置，达到 2.4 测试要求；SDK 类型不得泄漏到业务配置包。
 
 ## 3. 接入三个服务及 seed
 
