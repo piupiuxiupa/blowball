@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"slices"
 	"strconv"
 	"sync"
@@ -37,18 +38,49 @@ type Server struct {
 	blockQueries bool
 	requests     []Request
 	address      string
+	authHandler  http.Handler
+	authRequests int
 }
 
 // NewServer starts a loopback fixture and closes it when the test completes.
 // Address reports the HTTP base port; the SDK connects to its gRPC port +1000.
 func NewServer(t *testing.T, content string) *Server {
 	t.Helper()
-	lis, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var lis, authLis net.Listener
+	for range 20 {
+		var err error
+		authLis, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := authLis.Addr().(*net.TCPAddr).Port + 1000
+		if port <= 65535 {
+			lis, err = net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+			if err == nil {
+				break
+			}
+		}
+		if err := authLis.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	port := lis.Addr().(*net.TCPAddr).Port
-	s := &Server{content: content, address: net.JoinHostPort("127.0.0.1", strconv.Itoa(port-1000))}
+	if lis == nil {
+		t.Fatal("could not reserve Nacos HTTP/gRPC port pair")
+	}
+	s := &Server{content: content, address: authLis.Addr().String()}
+	authServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.authRequests++
+		handler := s.authHandler
+		s.mu.Unlock()
+		if handler == nil {
+			http.Error(w, "authentication not configured in fixture", http.StatusForbidden)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})}
+	authDone := make(chan error, 1)
+	go func() { authDone <- authServer.Serve(authLis) }()
 	server := grpc.NewServer()
 	nacosgrpc.RegisterRequestServer(server, s)
 	nacosgrpc.RegisterBiRequestStreamServer(server, s)
@@ -56,6 +88,12 @@ func NewServer(t *testing.T, content string) *Server {
 	go func() { done <- server.Serve(lis) }()
 	t.Cleanup(func() {
 		server.Stop()
+		if err := authServer.Close(); err != nil {
+			t.Errorf("stop Nacos authentication fixture: %v", err)
+		}
+		if err := <-authDone; err != nil && !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve Nacos authentication fixture: %v", err)
+		}
 		if err := <-done; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			t.Errorf("stop Nacos fixture: %v", err)
 		}
@@ -65,6 +103,20 @@ func NewServer(t *testing.T, content string) *Server {
 
 // Address is the server address to pass to BLOWBALL_NACOS_SERVER_ADDR.
 func (s *Server) Address() string { return s.address }
+
+// SetAuthHandler controls the SDK HTTP authentication response.
+func (s *Server) SetAuthHandler(handler http.Handler) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authHandler = handler
+}
+
+// AuthenticationRequests returns the number of HTTP requests received.
+func (s *Server) AuthenticationRequests() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.authRequests
+}
 
 // SetContent changes the next fetched version; no push notification is sent.
 func (s *Server) SetContent(content string) {

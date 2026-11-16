@@ -63,6 +63,8 @@ export BLOWBALL_NACOS_TIMEOUT=10s
 - `SCHEME=https` 同时开启认证 HTTP 和配置 gRPC 的 TLS；Nacos HTTP 端口和 `+1000` gRPC 端口都必须支持 TLS。不会因 TLS 错误降级成 HTTP。
 - HTTP 与 gRPC 使用系统信任根并校验服务端证书/主机名。私有 CA 需加入服务进程/容器的信任根；Unix 可用部署方管理的 `SSL_CERT_FILE`/`SSL_CERT_DIR` 或 OS CA 安装流程。不要关闭证书校验。
 - 本阶段不提供 Nacos 客户端证书或独立 CA 路径的业务配置字段；不要把 `internal_rpc.tls` 当作 Nacos TLS 配置，两条链路互不关联。
+- 配置用户名后，先校验一次 HTTP 登录（状态码、响应 token 和 TTL），再构造 SDK 配置客户端；SDK 初始登录复用该成功响应，不重复向服务器登录。HTTP 拒绝、超时、TLS 错误或无效认证响应均阻止获取，即使 gRPC 后端允许匿名读取也不继续。
+- 认证 HTTP 禁止跟随重定向，包括同源重定向，防止 307/308 将用户名/密码重放到其他 origin 或从 HTTPS 降级到 HTTP。部署方必须提供直接可用的登录地址。
 - Nacos RBAC 应只授予各服务身份读取其 namespace/group/Data ID 的权限；发布权限单独授予操作员。用户名/密码不作为 server URL 的一部分。
 - SDK 原始日志被禁用，避免错误响应、token 或缓存写入失败泄漏配置内容。应用错误保留安全来源和分类（认证/授权、超时、SDK 获取错误），不携带不可信的原始响应或错误链。
 - SDK 快照回退被关闭，缓存/日志目录配置为不可写入配置文件的 null-device 路径，阻断 v2.3.6 的隐式快照写入和 failover 文件读取；不生成敏感临时 YAML 文件。

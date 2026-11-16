@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -227,6 +230,100 @@ func TestLoadNacosRealSDKRequestTimeout(t *testing.T) {
 	assert.Contains(t, err.Error(), "timed out")
 	assert.Less(t, time.Since(started), 3*time.Second)
 	assert.Len(t, server.Queries(), 1)
+}
+
+func TestLoadNacosRejectsHTTPAuthenticationFailure(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		status  int
+		body    string
+		timeout bool
+		want    string
+	}{
+		{name: "forbidden", status: http.StatusForbidden, body: "MAY_LEAK_PASSWORD rejected", want: "authentication"},
+		{name: "timeout", timeout: true, want: "timed out"},
+		{name: "invalid JSON", status: http.StatusOK, body: "MAY_LEAK_AUTH_BODY", want: "authentication"},
+		{name: "missing token", status: http.StatusOK, body: `{}`, want: "authentication"},
+		{name: "invalid token ttl", status: http.StatusOK, body: `{"accessToken":"MAY_LEAK_TOKEN","tokenTtl":"not-a-number"}`, want: "authentication"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearBootstrapEnv(t)
+			server := configsourcetest.NewServer(t, "otherwise accepted configuration")
+			server.SetAuthHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.timeout {
+					<-r.Context().Done()
+					return
+				}
+				w.WriteHeader(tt.status)
+				_, _ = w.Write([]byte(tt.body))
+			}))
+			t.Setenv("BLOWBALL_NACOS_ENABLED", "true")
+			t.Setenv("BLOWBALL_NACOS_SERVER_ADDR", server.Address())
+			t.Setenv("BLOWBALL_NACOS_USERNAME", "MAY_LEAK_USER")
+			t.Setenv("BLOWBALL_NACOS_PASSWORD", "MAY_LEAK_PASSWORD")
+			t.Setenv("BLOWBALL_NACOS_TIMEOUT", "50ms")
+			content, source, err := Load("unused.yaml", "blowball-api.yaml")
+			require.Error(t, err)
+			assert.Nil(t, content)
+			assert.Contains(t, err.Error(), source)
+			assert.Contains(t, err.Error(), tt.want)
+			assert.NotContains(t, fmt.Sprintf("%+v", err), "MAY_LEAK")
+			assert.Empty(t, server.Queries(), "a rejected HTTP login must prevent even a permissive gRPC query")
+			assert.Equal(t, 1, server.AuthenticationRequests())
+		})
+	}
+}
+
+func TestLoadNacosAuthenticatedSuccessUsesOneLogin(t *testing.T) {
+	clearBootstrapEnv(t)
+	server := configsourcetest.NewServer(t, "authenticated config")
+	server.SetAuthHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form", http.StatusBadRequest)
+			return
+		}
+		if r.Form.Get("username") != "user-test" || r.Form.Get("password") != "password-test" {
+			http.Error(w, "invalid credentials", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte(`{"accessToken":"test-token","tokenTtl":18000}`))
+	}))
+	t.Setenv("BLOWBALL_NACOS_ENABLED", "true")
+	t.Setenv("BLOWBALL_NACOS_SERVER_ADDR", server.Address())
+	t.Setenv("BLOWBALL_NACOS_USERNAME", "user-test")
+	t.Setenv("BLOWBALL_NACOS_PASSWORD", "password-test")
+	content, _, err := Load("unused.yaml", "blowball-api.yaml")
+	require.NoError(t, err)
+	assert.Equal(t, "authenticated config", string(content))
+	assert.Equal(t, 1, server.AuthenticationRequests())
+	assert.Len(t, server.Queries(), 1)
+}
+
+func TestLoadNacosRejectsAuthenticationRedirects(t *testing.T) {
+	for _, status := range []int{http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			clearBootstrapEnv(t)
+			var received atomic.Int32
+			sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				received.Add(1)
+				_, _ = w.Write([]byte(`{"accessToken":"MAY_LEAK_TOKEN","tokenTtl":18000}`))
+			}))
+			defer sink.Close()
+			server := configsourcetest.NewServer(t, "accepted configuration")
+			server.SetAuthHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, sink.URL+"/login", status)
+			}))
+			t.Setenv("BLOWBALL_NACOS_ENABLED", "true")
+			t.Setenv("BLOWBALL_NACOS_SERVER_ADDR", server.Address())
+			t.Setenv("BLOWBALL_NACOS_USERNAME", "MAY_LEAK_USER")
+			t.Setenv("BLOWBALL_NACOS_PASSWORD", "MAY_LEAK_PASSWORD")
+			content, _, err := Load("unused.yaml", "blowball-api.yaml")
+			assert.Error(t, err)
+			assert.Nil(t, content)
+			assert.Zero(t, received.Load(), "credentials must never be replayed to a redirect destination")
+			assert.Empty(t, server.Queries())
+		})
+	}
 }
 
 func TestNacosParamsBracketIPv6ForHTTPAuthentication(t *testing.T) {

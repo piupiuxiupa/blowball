@@ -10,7 +10,7 @@
 - [x] 2.2 先编写 bootstrap 环境变量与本地来源测试，覆盖启用开关、无效布尔值、必填 server、scheme/timeout 校验、各默认值、Data ID 覆盖，以及未启用 Nacos 时不创建远程客户端。
 - [x] 2.3 实现 bootstrap 解析和本地文件来源，达到 2.2 测试要求，并提供不含凭据的来源描述。
 - [x] 2.4 使用窄 ConfigClient fake 编写 Nacos 获取测试，覆盖一次 `GetConfig`、客户端关闭、空内容、SDK/认证/超时错误、禁止本地回退、无 `ListenConfig` 调用及敏感内容不进入错误。
-- [x] 2.5 实现基于官方 SDK 的一次性 Nacos 获取和超时配置，达到 2.4 测试要求；SDK 类型不得泄漏到业务配置包。
+- [ ] 2.5 实现基于官方 SDK 的一次性 Nacos 获取和超时配置，达到 2.4 测试要求；SDK 类型不得泄漏到业务配置包。
 
 ## 3. 接入三个服务及 seed
 
@@ -28,7 +28,7 @@
 
 ## 5. 完整验证
 
-- [ ] 5.1 对新增和修改的 Go 文件执行 `gofmt`，运行 `go mod tidy` 并检查依赖 diff，确认只有 Nacos SDK 及其必要传递依赖。
-- [ ] 5.2 运行配置来源、主服务配置、boot、apiserver 与 Scheduler 的聚焦测试和 race 检查，覆盖本地兼容、Nacos 成功、空内容、失败不回退、seed 一致性与敏感信息脱敏。
-- [ ] 5.3 运行 `make test`、`make lint` 与 `make build-all`，确认全量测试、vet 和三个服务构建通过，且未提交 `bin/`、真实配置或运行时产物。
+- [x] 5.1 对新增和修改的 Go 文件执行 `gofmt`，运行 `go mod tidy` 并检查依赖 diff，确认只有 Nacos SDK 及其必要传递依赖。
+- [x] 5.2 运行配置来源、主服务配置、boot、apiserver 与 Scheduler 的聚焦测试和 race 检查，覆盖本地兼容、Nacos 成功、空内容、失败不回退、seed 一致性与敏感信息脱敏。
+- [x] 5.3 运行 `make test`、`make lint` 与 `make build-all`，确认全量测试、vet 和三个服务构建通过，且未提交 `bin/`、真实配置或运行时产物。
 - [ ] 5.4 对照 `nacos-startup-config` 与 `per-service-config` 的每个场景核对实现和测试证据，确认未引入热更新、配置合并、HTTP/API/schema 变更或 `officevers` 行为变化。

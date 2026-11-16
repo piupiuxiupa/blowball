@@ -58,7 +58,7 @@ Nacos 模式下 `-f/--config` 不参与业务配置读取，也不作为故障�
 
 该包 SHALL NOT 导入 `pkg/config` 或 Scheduler 配置包，也不理解 YAML 字段。Nacos 调用使用 SDK client timeout 限定获取请求等待时间，不增加应用层后台重试或监听 goroutine；认证、初始 gRPC 建连和关闭使用 SDK 自身生命周期，client timeout 不是端到端墙钟时限。
 
-SDK v2.3.6 的 `DisableUseSnapShot` 只阻止故障时读取快照，仍会尝试写入快照，并优先探测 failover 文件。因此同时关闭快照回退并把 cache/log 路径指向不可作为配置目录的 null device，阻断配置落盘和旧 failover 读取；SDK 原始日志使用 no-op logger，避免写缓存失败时打印完整内容。HTTPS 认证使用标准 HTTP agent 的系统信任根，gRPC 显式启用 TLS 并保留证书验证；不使用无 CA 时跳过验证的 SDK HTTP TLS helper。gRPC 使用 server port +1000，部署方须同时提供认证 HTTP 与配置 gRPC 端口的 TLS 和系统 CA 信任。
+SDK v2.3.6 的 `DisableUseSnapShot` 只阻止故障时读取快照，仍会尝试写入快照，并优先探测 failover 文件。因此同时关闭快照回退并把 cache/log 路径指向不可作为配置目录的 null device，阻断配置落盘和旧 failover 读取；SDK 原始日志使用 no-op logger，避免写缓存失败时打印完整内容。HTTPS 认证使用系统信任根并拒绝所有重定向，gRPC 显式启用 TLS 并保留证书验证；不使用无 CA 时跳过验证的 SDK HTTP TLS helper。SDK 的 SecurityProxy 会忽略 HTTP 登录错误，因此配置用户名后在创建客户端前用受控 HTTP agent 校验一次登录，初始 SDK 登录复用该成功响应；后续认证失败同样必须传播，不能因 gRPC 放行而继续。gRPC 使用 server port +1000，部署方须同时提供认证 HTTP 与配置 gRPC 端口的 TLS 和系统 CA 信任。
 
 ### 3. 将现有 Load 拆为文件兼容包装与内容解析
 
