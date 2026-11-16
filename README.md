@@ -410,7 +410,17 @@ Prerequisites, migration, backup/restore, monitoring, and the rollback path are 
 
 Each service loads its own config file (`services/apiserver/config.example.yaml`
 and `services/agent/config.example.yaml`, heavily commented). A service rejects
-sections owned by the other service and unknown keys at load. Key sections:
+sections owned by the other service and unknown keys at load.
+
+API, Agent, Scheduler and `blowball-api seed` can opt into Nacos with
+`BLOWBALL_NACOS_ENABLED=true`. Each fetches its own complete role YAML once at
+startup, using the same environment expansion and validation. Updates require a
+restart; there is no hot listener, local snapshot, configuration merge or
+fallback to `-f` on failure. `officevers` is unchanged. See
+[Nacos startup configuration](docs/nacos-config.md) for bootstrap variables,
+HTTPS/authentication, coordinated API/Agent publication and rollback.
+
+Key sections:
 
 - `server.port` (api config) / `server.agent_port` (agent config) — HTTP listeners.
 - `openai` — the mandatory `models` catalog lives in BOTH files and must match;

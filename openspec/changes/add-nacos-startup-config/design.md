@@ -56,7 +56,9 @@ Nacos 模式下 `-f/--config` 不参与业务配置读取，也不作为故障�
 - 返回配置字节及可安全记录的来源描述，例如文件路径或 `nacos:<namespace>/<group>/<data_id>`。
 - 通过面向 SDK 的窄接口隔离外部客户端，以便单元测试伪造成功、空内容、超时与错误。
 
-该包 SHALL NOT 导入 `pkg/config` 或 Scheduler 配置包，也不理解 YAML 字段。Nacos 调用使用 SDK client timeout 限定等待时间，不增加应用层后台重试或监听 goroutine。
+该包 SHALL NOT 导入 `pkg/config` 或 Scheduler 配置包，也不理解 YAML 字段。Nacos 调用使用 SDK client timeout 限定获取请求等待时间，不增加应用层后台重试或监听 goroutine；认证、初始 gRPC 建连和关闭使用 SDK 自身生命周期，client timeout 不是端到端墙钟时限。
+
+SDK v2.3.6 的 `DisableUseSnapShot` 只阻止故障时读取快照，仍会尝试写入快照，并优先探测 failover 文件。因此同时关闭快照回退并把 cache/log 路径指向不可作为配置目录的 null device，阻断配置落盘和旧 failover 读取；SDK 原始日志使用 no-op logger，避免写缓存失败时打印完整内容。HTTPS 认证使用系统信任根并拒绝所有重定向，gRPC 显式启用 TLS 并保留证书验证；不使用无 CA 时跳过验证的 SDK HTTP TLS helper。SDK 的 SecurityProxy 会忽略 HTTP 登录错误，因此配置用户名后在创建客户端前用受控 HTTP agent 校验一次登录，初始 SDK 登录复用该成功响应；后续认证失败同样必须传播，不能因 gRPC 放行而继续。gRPC 使用 server port +1000，部署方须同时提供认证 HTTP 与配置 gRPC 端口的 TLS 和系统 CA 信任。
 
 ### 3. 将现有 Load 拆为文件兼容包装与内容解析
 
@@ -85,7 +87,7 @@ Nacos Data ID 中保存当前服务完整 YAML，而不是公共片段。`${ENV_
 - 远程内容为空（包括 Data ID 不存在时 SDK 返回的空字符串）；
 - 环境展开、YAML 解码或业务校验失败。
 
-错误包含来源描述和底层错误，但不包含用户名、密码、完整 Data ID 内容或展开后的 YAML。启动日志可以记录非敏感来源和 Data ID，便于确认重启后实际取得的配置。
+错误包含来源描述和可安全输出的底层错误原因，但不包含用户名、密码、完整 Data ID 内容或展开后的 YAML。SDK 原始响应和错误可能回显凭据或内容，因此将其归类为认证/授权失败、超时或 SDK 连接/获取失败，不保留不安全错误链；内容解析错误移除 YAML 类型错误和值引用片段。启动日志可以记录非敏感来源和 Data ID，便于确认重启后实际取得的配置。
 
 显式 fail-fast 比最近成功快照更简单，也避免操作员修改 Nacos 后，服务因回退而静默使用旧版本。需要回滚时由操作员显式关闭 Nacos 并重启到受控的本地文件版本。
 
@@ -95,7 +97,7 @@ Nacos Data ID 中保存当前服务完整 YAML，而不是公共片段。`${ENV_
 
 ### 7. 固定 SDK 版本并限制依赖边界
 
-直接依赖 `github.com/nacos-group/nacos-sdk-go/v2` v2.3.6，由根 `go.mod`/`go.sum` 管理。只有 `pkg/configsource` 导入 Nacos SDK；业务配置、服务装配和领域代码不接触 SDK 类型，便于测试、升级和将来替换来源实现。
+直接依赖 `github.com/nacos-group/nacos-sdk-go/v2` v2.3.6，由根 `go.mod`/`go.sum` 管理。独立审查发现的关闭/在途重连竞态经实际二进制及 RED→GREEN 回归验证；经用户选择，根模块显式 `replace` 到 `third_party/nacos-sdk-go` 的 v2.3.6 本地生命周期补丁。补丁仅同步 shutdown/连接安装、取消并等待在途 transport/worker、修复取消后的通知阻塞与 abandonment 标记竞态；来源与业务行为仍由 `pkg/configsource` 实现，详见本地模块的 `README.blowball.md`。只有 `pkg/configsource` 导入 Nacos SDK；业务配置、服务装配和领域代码不接触 SDK 类型。所有 Docker builder 依赖层需复制此本地模块，`officevers` 仅为解析共享 go.mod 而复制，运行时不导入或启用 Nacos。
 
 ## Risks / Trade-offs
 
@@ -117,4 +119,4 @@ Nacos Data ID 中保存当前服务完整 YAML，而不是公共片段。`${ENV_
 
 ## Open Questions
 
-无。第一阶段范围、失败语义、热更新排除项和服务边界均已确定。
+无。用户已选择维护显式 v2.3.6 本地 SDK 生命周期补丁，保持一次 GetConfig、无监听、无快照/回退及既有角色业务配置契约；用 held-reconnect 和 goroutine 清理回归验证 shutdown 后不复活连接。

@@ -1,5 +1,11 @@
 # blowball-agent service configuration (split-service-configs).
 #
+# Local -f/--config loading remains the default. BLOWBALL_NACOS_ENABLED=true
+# loads this complete YAML from blowball-agent.yaml. Restart after publishing;
+# no hot listener, local snapshot, merge or automatic file fallback. Coordinate
+# shared-field publication/restarts with the API. Bootstrap/authentication/HTTPS
+# and explicit rollback: docs/nacos-config.md.
+#
 # The agent service owns the streaming/turn pipeline: the SSE message
 # endpoint, turn lifecycle (cancel/events), the MCP tool list, the full
 # orchestrator (root agent, dynamic sub-agents), the tool registry (xizhi /

@@ -95,6 +95,13 @@ runs on a fresh volume.
 
 ## Configuration
 
+API/Agent/Scheduler may optionally fetch their complete YAML from Nacos at
+startup; local `-f` remains the default. See [nacos-config.md](nacos-config.md) for
+environment bootstrap and explicit rollback. Publishing does not update running
+processes: restart after changes, with no listener, snapshot or automatic local
+fallback. Coordinate API/Agent shared fields and restarts; `officevers` is not
+part of this configuration source.
+
 Main service (`config.yaml`):
 
 ```yaml

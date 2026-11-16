@@ -9,7 +9,7 @@ Prefer these sources over re-deriving from code:
 - `AGENTS.md` — contributor guide: package layout, style, Conventional Commits (commit after each completed feature), testing rules.
 - `api/openapi.yaml` — the authoritative HTTP contract (routes, schemas, error codes). When it changes, copy it into `blowball-frontend/` and run `npm run generate-api` there.
 - `openspec/specs/<capability>/spec.md` — authoritative behavior spec per capability (~60 specs: context-compaction, dynamic-subagents, turn-artifacts, scheduled-task-service, …). `openspec/changes/` holds in-flight proposals; keep specs synced when behavior changes.
-- `docs/` — runbooks: `scheduled-tasks.md` (scheduler deploy/migrate/rollback + internal RPC security), `shared-storage.md`, `redis-first-persistence.md` (historical).
+- `docs/` — runbooks: `nacos-config.md` (optional startup config, env bootstrap, HTTPS, rollout/rollback), `scheduled-tasks.md` (scheduler deploy/migrate/rollback + internal RPC security), `shared-storage.md`, `redis-first-persistence.md` (historical).
 
 ## Commands
 
@@ -35,6 +35,8 @@ cp services/agent/config.example.yaml agent-config.yaml  # then set openai.api_k
 ```
 
 Runtime root: `-d/--data-dir` (default `.`) holds `data/ logs/ skills/ tools/ skills-market/ mcp-market/`; config via `-f/--config` (default `config.yaml`). All config strings expand `${VAR}` / `${VAR:default}`.
+
+API/Agent/Scheduler and `blowball-api seed` opt into Nacos with `BLOWBALL_NACOS_ENABLED=true`; `pkg/configsource` fetches each complete role YAML once (`blowball-api.yaml`, `blowball-agent.yaml`, `blowball-scheduler.yaml`) before business initialization. Boot and seed share `boot.LoadConfig`, which calls `config.Parse`; Scheduler calls its private `config.Parse`. File-compatible `Load` remains. No `ListenConfig`, snapshots, merges or fallback to `-f`: acquisition/validation errors fail startup. Updates require coordinated restarts for duplicated API/Agent fields; `officevers` and `seed --dry-run` are unchanged. Only `pkg/configsource` imports the official Nacos SDK v2.3.6 (explicit root `replace` to the lifecycle-patched `third_party/nacos-sdk-go`; see its `README.blowball.md`); SDK logs/cache writes are suppressed and errors must not retain secrets. See `docs/nacos-config.md` for bootstrap, HTTPS/gRPC port +1000 and rollback.
 
 The `bash` executor tool is Linux-only (bubblewrap/`bwrap` + unprivileged user namespaces; skipped on macOS/Windows, `enabled: false` by default).
 

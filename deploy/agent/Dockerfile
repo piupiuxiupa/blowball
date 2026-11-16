@@ -16,6 +16,7 @@ WORKDIR /src
 
 # 依赖单独成层，利用缓存。
 COPY go.mod go.sum ./
+COPY third_party/nacos-sdk-go/ ./third_party/nacos-sdk-go/
 RUN go mod download
 
 COPY . .

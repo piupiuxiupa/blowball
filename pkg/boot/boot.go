@@ -27,6 +27,7 @@ import (
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
 	"github.com/lush/blowball/pkg/artifact"
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/configsource"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/mcpmarket"
 	"github.com/lush/blowball/pkg/middleware"
@@ -153,6 +154,20 @@ type Runtime struct {
 	ControlSvc        *scheduledcontrol.Service
 }
 
+// LoadConfig shares the startup source selection and role-aware parser with seed.
+// It completes before callers initialize any business dependencies.
+func LoadConfig(path string, role config.Role) (*config.Config, string, error) {
+	if role != config.RoleAPI && role != config.RoleAgent {
+		return nil, "", fmt.Errorf("unknown service role %q (want api or agent)", role)
+	}
+	data, source, err := configsource.Load(path, "blowball-"+string(role)+".yaml")
+	if err != nil {
+		return nil, source, err
+	}
+	cfg, err := config.Parse(data, source, role)
+	return cfg, source, err
+}
+
 // Setup performs the shared bootstrap that runs for every role: load
 // config, derive the six runtime directories, init the role-aware logger,
 // enforce the role-aware openai.api_key requirement, connect MySQL/Redis, open
@@ -167,9 +182,9 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 	if cfgRole != config.RoleAPI && cfgRole != config.RoleAgent {
 		return nil, fmt.Errorf("unknown role %q (want %q or %q; the development monolith and its --role flag were removed by split-service-configs)", role, config.RoleAPI, config.RoleAgent)
 	}
-	cfg, err := config.Load(configPath, cfgRole)
+	cfg, source, err := LoadConfig(configPath, cfgRole)
 	if err != nil {
-		return nil, fmt.Errorf("load config %q: %w", configPath, err)
+		return nil, fmt.Errorf("load config: %w", err)
 	}
 
 	// Derive the six runtime locations from the single -d root (D2/D3/D6): data, logs, skills, tools, skills-market, mcp-market.
@@ -233,7 +248,7 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 
 	log.Info("runtime layout",
 		zap.String("role", role),
-		zap.String("config", configPath),
+		zap.String("config", source),
 		zap.String("data_root", dataRoot),
 		zap.String("data_dir", dataDir),
 		zap.String("log_dir", logDir),

@@ -1924,9 +1924,26 @@ func Load(path string, role Role) (*Config, error) {
 		return nil, fmt.Errorf("read config %q: %w", path, err)
 	}
 
+	return parse(data, path, role)
+}
+
+// Parse expands and validates configuration content for the given service role.
+// source identifies the file or remote Data ID in errors; content is not logged.
+func Parse(data []byte, source string, role Role) (*Config, error) {
+	cfg, err := parse(data, source, role)
+	if err != nil {
+		return nil, fmt.Errorf("config %q: %w", source, RedactParseError(err))
+	}
+	return cfg, nil
+}
+
+func parse(data []byte, source string, role Role) (*Config, error) {
+	if role != RoleAPI && role != RoleAgent {
+		return nil, fmt.Errorf("config validation error: unknown service role %q (want %q or %q)", string(role), RoleAPI, RoleAgent)
+	}
 	expanded, err := expandRPCCredentialEnv(data)
 	if err != nil {
-		return nil, fmt.Errorf("parse config %q: %w", path, err)
+		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 
 	// The office-vers base URL moved out of the onlyoffice block
@@ -1937,7 +1954,7 @@ func Load(path string, role Role) (*Config, error) {
 		OnlyOffice map[string]any `yaml:"onlyoffice"`
 	}
 	if err := yaml.Unmarshal([]byte(expanded), &shadowOnlyOffice); err != nil {
-		return nil, fmt.Errorf("parse config %q: %w", path, err)
+		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 	if _, ok := shadowOnlyOffice.OnlyOffice["version_service_url"]; ok {
 		return nil, fmt.Errorf("config validation error: onlyoffice.version_service_url was removed (split-service-configs): rename it to artifact.version_service_url (the api service serves version content/view configs from it, the agent service snapshots turn artifacts to it)")
@@ -1968,7 +1985,7 @@ func Load(path string, role Role) (*Config, error) {
 		OpenAI map[string]any `yaml:"openai"`
 	}
 	if err := yaml.Unmarshal([]byte(expanded), &shadow); err != nil {
-		return nil, fmt.Errorf("parse config %q: %w", path, err)
+		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 	if _, ok := shadow.OpenAI["model"]; ok {
 		return nil, fmt.Errorf("config validation error: openai.model was removed (model-effort-v2): rename it to openai.title_model if it only served title generation; per-turn models now come from the openai.models catalog")
@@ -1983,7 +2000,7 @@ func Load(path string, role Role) (*Config, error) {
 		Agents map[string]map[string]any `yaml:"agents"`
 	}
 	if err := yaml.Unmarshal([]byte(expanded), &residualAgentFields); err != nil {
-		return nil, fmt.Errorf("parse config %q: %w", path, err)
+		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 	for agentName, fields := range residualAgentFields.Agents {
 		for _, removed := range []string{"model", "thinking", "reasoning_effort", "max_tokens"} {
@@ -2016,7 +2033,7 @@ func Load(path string, role Role) (*Config, error) {
 		} `yaml:"tools"`
 	}
 	if err := yaml.Unmarshal([]byte(expanded), &shadowTools); err != nil {
-		return nil, fmt.Errorf("parse config %q: %w", path, err)
+		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 	if _, ok := shadowTools.Tools.Xizhi["glob_files"]; ok {
 		return nil, fmt.Errorf("config validation error: tools.xizhi.glob_files was removed; use tools.xizhi.find (tool xizhi_find)")
@@ -2028,7 +2045,7 @@ func Load(path string, role Role) (*Config, error) {
 		Messages map[string]any `yaml:"messages"`
 	}
 	if err := yaml.Unmarshal([]byte(expanded), &shadowMessages); err != nil {
-		return nil, fmt.Errorf("parse config %q: %w", path, err)
+		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 	for _, removed := range []string{"flush_interval", "flush_batch_size"} {
 		if _, ok := shadowMessages.Messages[removed]; ok {
@@ -2062,7 +2079,7 @@ func Load(path string, role Role) (*Config, error) {
 	dec := yaml.NewDecoder(strings.NewReader(expanded))
 	dec.KnownFields(true)
 	if err := dec.Decode(&cfg); err != nil {
-		return nil, fmt.Errorf("parse config %q: %w", path, err)
+		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 
 	cfg.OpenAI.applyDefaults()

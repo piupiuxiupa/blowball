@@ -9,6 +9,7 @@ WORKDIR /src
 
 # 依赖单独成层，利用缓存。
 COPY go.mod go.sum ./
+COPY third_party/nacos-sdk-go/ ./third_party/nacos-sdk-go/
 RUN go mod download
 
 # 拷源码并构建静态二进制（Scheduler 只依赖任务/调度组件与传输契约，纯 Go）。

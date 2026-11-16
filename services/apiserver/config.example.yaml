@@ -1,5 +1,11 @@
 # blowball-api service configuration (split-service-configs).
 #
+# Local -f/--config loading remains the default. BLOWBALL_NACOS_ENABLED=true
+# loads this complete YAML from blowball-api.yaml (seed uses the same source).
+# Restart after publishing; no hot listener, local snapshot, merge or automatic
+# file fallback. Coordinate shared-field publication/restarts with the Agent.
+# Bootstrap/authentication/HTTPS/rollback: docs/nacos-config.md.
+#
 # The api service owns the CRUD/history/scheduled-task-management partition:
 # auth, session CRUD, message-history read, workspace file CRUD + OnlyOffice
 # editor signing, the skills/models/llm-token endpoints, task management over
