@@ -14,11 +14,11 @@
 
 ## 3. 接入三个服务及 seed
 
-- [ ] 3.1 为 `pkg/boot.Setup` 添加来源选择测试，验证 api/agent 默认 Data ID、Nacos 内容与现有解析的衔接，以及获取或校验失败时不初始化 MySQL、Redis、监听器等业务依赖。
-- [ ] 3.2 将 `pkg/boot.Setup` 接入 `pkg/configsource`，保持未启用 Nacos 时的启动行为不变，并记录仅含安全来源描述的启动信息。
-- [ ] 3.3 为 `blowball-api seed` 添加共享来源行为测试并接入同一加载路径，验证 Nacos 模式使用 api Data ID，本地模式继续使用原有 `-f`。
-- [ ] 3.4 为 Scheduler 启动添加来源选择与失败路径测试并接入 `pkg/configsource`，验证默认 Data ID、现有 YAML 校验及失败时不启动 RPC/调度组件。
-- [ ] 3.5 检查 api、agent、scheduler 的所有生产配置加载入口，确认没有 Nacos 模式下静默读取本地业务配置的遗漏，且 `officevers` 未发生改动。
+- [x] 3.1 为 `pkg/boot.Setup` 添加来源选择测试，验证 api/agent 默认 Data ID、Nacos 内容与现有解析的衔接，以及获取或校验失败时不初始化 MySQL、Redis、监听器等业务依赖。
+- [x] 3.2 将 `pkg/boot.Setup` 接入 `pkg/configsource`，保持未启用 Nacos 时的启动行为不变，并记录仅含安全来源描述的启动信息。
+- [x] 3.3 为 `blowball-api seed` 添加共享来源行为测试并接入同一加载路径，验证 Nacos 模式使用 api Data ID，本地模式继续使用原有 `-f`。
+- [x] 3.4 为 Scheduler 启动添加来源选择与失败路径测试并接入 `pkg/configsource`，验证默认 Data ID、现有 YAML 校验及失败时不启动 RPC/调度组件。
+- [x] 3.5 检查 api、agent、scheduler 的所有生产配置加载入口，确认没有 Nacos 模式下静默读取本地业务配置的遗漏，且 `officevers` 未发生改动。
 
 ## 4. 文档与部署说明
 

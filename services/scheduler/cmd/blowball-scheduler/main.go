@@ -23,6 +23,7 @@ import (
 	scheduledruntimev1 "github.com/lush/blowball/api/gen/go/scheduledruntime/v1"
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
 	"github.com/lush/blowball/pkg/buildinfo"
+	"github.com/lush/blowball/pkg/configsource"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/rpcx"
 	"github.com/lush/blowball/services/scheduler/internal/config"
@@ -81,7 +82,11 @@ func run() error {
 		}
 	}
 
-	cfg, err := config.Load(configPath)
+	data, source, err := configsource.Load(configPath, "blowball-scheduler.yaml")
+	if err != nil {
+		return err
+	}
+	cfg, err := config.Parse(data, source)
 	if err != nil {
 		return err
 	}
@@ -93,7 +98,7 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("scheduler: init logger: %w", err)
 	}
-	log.Info("scheduler starting", zap.String("role", "scheduler"), zap.String("listen", cfg.RPC.Listen))
+	log.Info("scheduler starting", zap.String("role", "scheduler"), zap.String("listen", cfg.RPC.Listen), zap.String("config", source))
 
 	st, err := store.New(cfg.MySQL.DSN)
 	if err != nil {

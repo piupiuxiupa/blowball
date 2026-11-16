@@ -13,6 +13,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/term"
 
+	"github.com/lush/blowball/pkg/boot"
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
 	mysqlstore "github.com/lush/blowball/pkg/store/mysql"
@@ -84,10 +85,11 @@ Flags:
 		return nil
 	}
 
-	cfg, err := config.Load(*configPath, config.RoleAPI)
+	cfg, source, err := boot.LoadConfig(*configPath, config.RoleAPI)
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
+	fmt.Fprintf(os.Stderr, "config   : %s\n", source)
 	store, err := mysqlstore.New(cfg.MySQL.DSN)
 	if err != nil {
 		return fmt.Errorf("connecting to MySQL: %w", err)
