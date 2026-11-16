@@ -31,7 +31,9 @@ Nacos 连接参数只来自服务进程的环境，不在业务 YAML 中增加 `
 | `blowball-agent` | `blowball-agent.yaml` | Agent 角色 YAML |
 | `blowball-scheduler` | `blowball-scheduler.yaml` | Scheduler 私有 YAML |
 
-SDK v2.3.6 的配置获取通过 Nacos v2 gRPC 完成，端口为 `SERVER_ADDR` 中端口 **+1000**（例如 8848 → 9848）。DNS、负载均衡或虚拟 IP 必须同时支持 HTTP 认证端口与该 gRPC 端口；单纯代理控制台 HTTP 不够。
+SDK 基线为 v2.3.6，根 `go.mod` 显式替换到 [`third_party/nacos-sdk-go`](../third_party/nacos-sdk-go/README.blowball.md) 的本地生命周期补丁，防止在途重连在 `CloseClient` 后复活连接。成功或失败获取结束都会取消并等待 SDK transport/worker；没有应用层监听或热更新。更新 SDK 时须保留并重跑关闭/重连回归，不能只删 replace。
+
+SDK 的配置获取通过 Nacos v2 gRPC 完成，端口为 `SERVER_ADDR` 中端口 **+1000**（例如 8848 → 9848）。DNS、负载均衡或虚拟 IP 必须同时支持 HTTP 认证端口与该 gRPC 端口；单纯代理控制台 HTTP 不够。
 
 `BLOWBALL_NACOS_TIMEOUT` 对应 SDK `TimeoutMs`，不是包含认证、初始 gRPC 建连和关闭的端到端墙钟时限；SDK 自己的建连尝试可能另耗时。本实现不增加应用层重试或后台获取任务。
 

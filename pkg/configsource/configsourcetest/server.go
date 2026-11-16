@@ -40,6 +40,12 @@ type Server struct {
 	address      string
 	authHandler  http.Handler
 	authRequests int
+	dropStream   chan struct{}
+	checkStarted chan struct{}
+	checkRelease chan struct{}
+	checkStopped chan struct{}
+	checks       int
+	streams      int
 }
 
 // NewServer starts a loopback fixture and closes it when the test completes.
@@ -118,6 +124,25 @@ func (s *Server) AuthenticationRequests() int {
 	return s.authRequests
 }
 
+// HoldReconnectDuringQuery drops the initial stream and holds the reconnect's
+// server check until shutdown cancels it or the test releases it.
+func (s *Server) HoldReconnectDuringQuery() (<-chan struct{}, func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropStream = make(chan struct{})
+	s.checkStarted = make(chan struct{})
+	s.checkRelease = make(chan struct{})
+	s.checkStopped = make(chan struct{})
+	return s.checkStopped, sync.OnceFunc(func() { close(s.checkRelease) })
+}
+
+// ActiveStreams counts fixture transports still owned by an SDK client.
+func (s *Server) ActiveStreams() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streams
+}
+
 // SetContent changes the next fetched version; no push notification is sent.
 func (s *Server) SetContent(content string) {
 	s.mu.Lock()
@@ -152,6 +177,19 @@ func (s *Server) Request(ctx context.Context, request *nacosgrpc.Payload) (*naco
 	body := map[string]any{"resultCode": 200, "errorCode": 0}
 	switch kind {
 	case "ServerCheckRequest":
+		s.mu.Lock()
+		s.checks++
+		hold := s.checkStarted != nil && s.checks > 1
+		s.mu.Unlock()
+		if hold {
+			close(s.checkStarted)
+			defer close(s.checkStopped)
+			select {
+			case <-s.checkRelease:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		body["connectionId"] = "startup-config-test"
 	case "ConfigQueryRequest":
 		var query Request
@@ -165,7 +203,16 @@ func (s *Server) Request(ctx context.Context, request *nacosgrpc.Payload) (*naco
 			body["resultCode"], body["errorCode"], body["message"] = 500, s.errorCode, s.message
 		}
 		block := s.blockQueries
+		dropStream, checkStarted := s.dropStream, s.checkStarted
 		s.mu.Unlock()
+		if checkStarted != nil {
+			close(dropStream)
+			select {
+			case <-checkStarted:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		if block {
 			<-ctx.Done()
 			return nil, ctx.Err()
@@ -186,6 +233,26 @@ func (s *Server) Request(ctx context.Context, request *nacosgrpc.Payload) (*naco
 
 // RequestBiStream receives the SDK connection setup without registering a listener.
 func (s *Server) RequestBiStream(stream grpc.BidiStreamingServer[nacosgrpc.Payload, nacosgrpc.Payload]) error {
+	s.mu.Lock()
+	s.streams++
+	drop := s.dropStream
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.streams--
+		s.mu.Unlock()
+	}()
+	if drop != nil {
+		if _, err := stream.Recv(); err != nil {
+			return err
+		}
+		select {
+		case <-drop:
+			return nil
+		case <-stream.Context().Done():
+			return stream.Context().Err()
+		}
+	}
 	for {
 		if _, err := stream.Recv(); err != nil {
 			if errors.Is(err, io.EOF) {

@@ -123,3 +123,6 @@ tool (
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc
 	google.golang.org/protobuf/cmd/protoc-gen-go
 )
+
+// Local v2.3.6 lifecycle fix; see third_party/nacos-sdk-go/README.blowball.md.
+replace github.com/nacos-group/nacos-sdk-go/v2 => ./third_party/nacos-sdk-go

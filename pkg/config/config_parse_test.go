@@ -96,12 +96,13 @@ func TestParseConfigAnchorErrorsDoNotEchoSecrets(t *testing.T) {
 		body string
 	}{
 		{name: "literal alias", body: strings.Replace(minimalAPIYAML, "\"super-secret\"", "*MAY_LEAK_ANCHOR_SECRET", 1)},
+		{name: "alias contains quote", body: strings.Replace(minimalAPIYAML, "\"super-secret\"", "*anchor'MAY_LEAK_ANCHOR_SECRET", 1)},
 		{name: "expanded unquoted secret", body: strings.Replace(minimalAPIYAML, "\"super-secret\"", "${PARSE_ANCHOR_SECRET}", 1)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Parse([]byte(tt.body), "nacos:public/BLOWBALL/test.yaml", RoleAPI)
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "unknown anchor")
+			assert.Contains(t, err.Error(), "yaml:")
 			assert.Contains(t, err.Error(), "nacos:public/BLOWBALL/test.yaml")
 			for cause := err; cause != nil; cause = errors.Unwrap(cause) {
 				assert.NotContains(t, cause.Error(), "MAY_LEAK")

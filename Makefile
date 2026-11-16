@@ -35,6 +35,7 @@ run-agent: build-agent
 
 test:
 	go test -race ./...
+	go test -race github.com/nacos-group/nacos-sdk-go/v2/common/remote/rpc
 
 migrate:
 	@echo "Apply migrations manually: mysql -u root -p blowball < migrations/001_users.sql"
@@ -48,6 +49,7 @@ seed:
 
 lint:
 	go vet ./...
+	go vet github.com/nacos-group/nacos-sdk-go/v2/common/remote/rpc github.com/nacos-group/nacos-sdk-go/v2/clients/config_client
 
 clean:
 	rm -rf bin/

@@ -13,6 +13,8 @@ WORKDIR /src
 
 # 先拷贝依赖，利用 Docker 层缓存（依赖不变则该层命中缓存）
 COPY go.mod go.sum ./
+# Shared go.mod resolves the local SDK patch; officevers never imports Nacos.
+COPY third_party/nacos-sdk-go/ ./third_party/nacos-sdk-go/
 RUN go mod download
 
 # 服务自包含（仅依赖 gin/minio 与标准库），拷贝自身目录即可。

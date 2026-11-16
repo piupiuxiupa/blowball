@@ -88,6 +88,7 @@ func TestParseAnchorErrorsDoNotEchoSecrets(t *testing.T) {
 		body string
 	}{
 		{name: "literal alias", body: strings.Replace(plaintextConfig, "\"user:pass@tcp(127.0.0.1:3306)/db\"", "*MAY_LEAK_ANCHOR_SECRET", 1)},
+		{name: "alias contains quote", body: strings.Replace(plaintextConfig, "\"user:pass@tcp(127.0.0.1:3306)/db\"", "*anchor'MAY_LEAK_ANCHOR_SECRET", 1)},
 		{name: "expanded unquoted secret", body: plaintextConfig + "  max_concurrent: ${SCHEDULER_ANCHOR_SECRET}\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

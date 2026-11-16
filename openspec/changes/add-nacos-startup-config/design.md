@@ -97,7 +97,7 @@ Nacos Data ID 中保存当前服务完整 YAML，而不是公共片段。`${ENV_
 
 ### 7. 固定 SDK 版本并限制依赖边界
 
-直接依赖 `github.com/nacos-group/nacos-sdk-go/v2` v2.3.6，由根 `go.mod`/`go.sum` 管理。只有 `pkg/configsource` 导入 Nacos SDK；业务配置、服务装配和领域代码不接触 SDK 类型，便于测试、升级和将来替换来源实现。
+直接依赖 `github.com/nacos-group/nacos-sdk-go/v2` v2.3.6，由根 `go.mod`/`go.sum` 管理。独立审查发现的关闭/在途重连竞态经实际二进制及 RED→GREEN 回归验证；经用户选择，根模块显式 `replace` 到 `third_party/nacos-sdk-go` 的 v2.3.6 本地生命周期补丁。补丁仅同步 shutdown/连接安装、取消并等待在途 transport/worker、修复取消后的通知阻塞与 abandonment 标记竞态；来源与业务行为仍由 `pkg/configsource` 实现，详见本地模块的 `README.blowball.md`。只有 `pkg/configsource` 导入 Nacos SDK；业务配置、服务装配和领域代码不接触 SDK 类型。所有 Docker builder 依赖层需复制此本地模块，`officevers` 仅为解析共享 go.mod 而复制，运行时不导入或启用 Nacos。
 
 ## Risks / Trade-offs
 
@@ -119,6 +119,4 @@ Nacos Data ID 中保存当前服务完整 YAML，而不是公共片段。`${ENV_
 
 ## Open Questions
 
-独立审查及实际二进制回归复现确认：SDK v2.3.6 的在途重连可在 `CloseClient` 完成后安装新连接并恢复 RUNNING，留下 transport/goroutine；当前上游 master（`v2.3.7-0.20261111025342-5ea972de16e3`）的相关生命周期代码相同。公共 ConfigClient 接口无法同步 SDK 内部的连接安装与 shutdown。
-
-尚需确定依赖/获取方式：在 v2.3.6 基础上维护显式本地 SDK 补丁（同步 shutdown 与连接安装、关闭晚到候选连接、使事件通知感知取消），或修改设计为不使用该后台 ConfigClient 的一次性获取方式。决定前不把 SDK 生命周期及最终场景验证标为完成；不使用 unsafe/reflection 或后台轮询关闭来掩盖竞态。
+无。用户已选择维护显式 v2.3.6 本地 SDK 生命周期补丁，保持一次 GetConfig、无监听、无快照/回退及既有角色业务配置契约；用 held-reconnect 和 goroutine 清理回归验证 shutdown 后不复活连接。
