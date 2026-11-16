@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,6 +77,26 @@ func TestParseErrorsDoNotEchoValues(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "nacos:public/BLOWBALL/test.yaml")
 			assert.NotContains(t, err.Error(), "MAY_LEA", "even truncated value excerpts are sensitive")
+		})
+	}
+}
+
+func TestParseAnchorErrorsDoNotEchoSecrets(t *testing.T) {
+	t.Setenv("SCHEDULER_ANCHOR_SECRET", "*MAY_LEAK_ANCHOR_SECRET")
+	for _, tt := range []struct {
+		name string
+		body string
+	}{
+		{name: "literal alias", body: strings.Replace(plaintextConfig, "\"user:pass@tcp(127.0.0.1:3306)/db\"", "*MAY_LEAK_ANCHOR_SECRET", 1)},
+		{name: "expanded unquoted secret", body: plaintextConfig + "  max_concurrent: ${SCHEDULER_ANCHOR_SECRET}\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Parse([]byte(tt.body), "nacos:public/BLOWBALL/test.yaml")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "nacos:public/BLOWBALL/test.yaml")
+			for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+				assert.NotContains(t, cause.Error(), "MAY_LEAK")
+			}
 		})
 	}
 }

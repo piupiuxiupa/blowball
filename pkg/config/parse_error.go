@@ -8,7 +8,7 @@ import (
 var (
 	yamlUnmarshalValue = regexp.MustCompile(`cannot unmarshal .+ into `)
 	yamlDecodeValue    = regexp.MustCompile(`cannot decode .+ as a `)
-	quotedErrorValue   = regexp.MustCompile("\"(?:\\\\.|[^\"\\\\])*\"|`[^`]*`")
+	quotedErrorValue   = regexp.MustCompile("\"(?:\\\\.|[^\"\\\\])*\"|`[^`]*`|'[^']*'")
 )
 
 // RedactParseError removes value excerpts from YAML and configuration validation
