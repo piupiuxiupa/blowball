@@ -116,6 +116,73 @@ func TestRenderSystemPrompt_FileOutputConvention(t *testing.T) {
 	assert.Contains(t, out, "A final deliverable without this link will NOT be included in artifact records.")
 }
 
+func TestRenderSystemPrompt_DocumentFormatSelection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		want []string
+	}{
+		{
+			name: "conditional current turn preference",
+			want: []string{
+				"FIRST decide whether a document is needed", "artifact_output_preference",
+				"scope: current_turn", "not a document-generation trigger",
+				"primary final artifact", "overrides conflicting format hints",
+			},
+		},
+		{
+			name: "concrete formats",
+			want: []string{"html -> .html", "docx -> .docx", "pdf -> .pdf", "xlsx -> .xlsx", "md -> .md"},
+		},
+		{
+			name: "auto",
+			want: []string{
+				"omitted, empty, or auto", "explicit natural-language format requests",
+				"content structure", "data shape", "available tools", "no fixed default format",
+				"Markdown may be chosen even when it is not explicitly requested",
+			},
+		},
+		{
+			name: "genuine format",
+			want: []string{
+				"genuine file in the selected format", "NEVER just rename",
+				"explain the limitation", "do not silently substitute another format",
+			},
+		},
+		{
+			name: "auxiliary scope",
+			want: []string{"not temporary scripts, intermediate files, data files, or other supporting files"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out, err := RenderSystemPrompt(RenderInput{BasePrompt: "answer the user"})
+			require.NoError(t, err)
+			for _, rule := range tc.want {
+				assert.Contains(t, out, rule)
+			}
+			assert.NotContains(t, out, "DEFAULT to HTML")
+			assert.NotContains(t, out, ".md ONLY IF")
+		})
+	}
+}
+
+func TestRenderSystemPrompt_DocumentGenerationAndQualityUnchanged(t *testing.T) {
+	t.Parallel()
+	out, err := RenderSystemPrompt(RenderInput{})
+	require.NoError(t, err)
+	for _, rule := range []string{
+		"The user EXPLICITLY REQUESTS an output", "EXPECTED TO EXCEED 1500 WORDS",
+		"REUSED, SHARED, ARCHIVED", "SAVE", "EXPORT", "ORGANIZE INTO A DOCUMENT",
+		"short Q&A, clarifications, casual chat, simple calculations",
+		"xizhi_write_file", "<topic>_<YYYY-MM-DD>.<extension>",
+		"TITLE, GENERATION DATE", "TABLE OF CONTENTS", "CONTENT SUMMARY", "DO NOT paste the entire document again",
+		"COMPLETE RENDERABLE STRUCTURE", "<!DOCTYPE html>", "Link every final deliverable in your reply",
+	} {
+		assert.Contains(t, out, rule)
+	}
+}
+
 func TestRenderSystemPrompt_Tools(t *testing.T) {
 	out, err := RenderSystemPrompt(RenderInput{
 		Workspace: "/data/u-1/workspace",

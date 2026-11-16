@@ -123,15 +123,16 @@ type RunMeta struct {
 // the standing fail-closed path — identical to a long turn whose request token
 // expired mid-flight.
 type QueueEntry struct {
-	RunID       string                       `json:"run_id"`
-	SessionID   string                       `json:"session_id"`
-	UserID      string                       `json:"user_id"`
-	Content     string                       `json:"content"`
-	Model       string                       `json:"model"`
-	Selection   QueueSelection               `json:"selection"`
-	Attachments []model.MessageAttachmentRef `json:"attachments,omitempty"`
-	RawToken    string                       `json:"raw_token,omitempty"`
-	EnqueuedAt  time.Time                    `json:"enqueued_at"`
+	RunID        string                       `json:"run_id"`
+	SessionID    string                       `json:"session_id"`
+	UserID       string                       `json:"user_id"`
+	Content      string                       `json:"content"`
+	OutputFormat string                       `json:"output_format,omitempty"`
+	Model        string                       `json:"model"`
+	Selection    QueueSelection               `json:"selection"`
+	Attachments  []model.MessageAttachmentRef `json:"attachments,omitempty"`
+	RawToken     string                       `json:"raw_token,omitempty"`
+	EnqueuedAt   time.Time                    `json:"enqueued_at"`
 }
 
 // QueueSelection is the queue-entry form of a turn's resolved model selection

@@ -46,6 +46,7 @@ type Request struct {
 	UserID           string
 	RunID            string
 	Content          string
+	OutputFormat     OutputFormat
 	Attachments      []model.MessageAttachmentRef
 	Selection        Selection
 	RawToken         string

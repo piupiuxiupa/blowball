@@ -584,6 +584,32 @@ components:
             `thinking: false` entry returns 400 `INVALID_EFFORT`; a
             non-`none` deployment default landing on such an entry is clamped
             to `none` (WARN) and the turn proceeds.
+        output_format:
+          type: string
+          enum: [auto, html, docx, pdf, xlsx, md, '']
+          default: auto
+          description: |
+            Conditional artifact format preference for this turn only:
+            `html` → `.html`, `docx` → `.docx`, `pdf` → `.pdf`, `xlsx` → `.xlsx`,
+            `md` → `.md`. Omitted, empty string, and `auto` are equivalent:
+            respect explicit format requests in `content`, otherwise let the
+            model choose from the content and available tools, with no fixed
+            HTML default. Only exact lowercase values are accepted; `excel`
+            and `markdown` are not aliases.
+            A concrete preference applies to the primary final artifact ONLY
+            if the existing Document Output Strategy otherwise calls for an
+            artifact. It does not force files for short Q&A, clarifications,
+            casual chat, or simple calculations, and does not constrain
+            temporary scripts or other supporting files. A concrete selection
+            overrides conflicting format hints in `content`; this is a model
+            instruction, not a backend format conversion or generation guarantee.
+            Each message may choose a different format; no selection is
+            inherited from previous turns or session defaults. The same semantic
+            value survives FIFO queue continuation and recovery, while old
+            queue entries without it mean `auto`. Stored user text, titles,
+            memory, and subsequent history remain the unmodified `content`.
+            Unsupported nonempty values return 400 `INVALID_OUTPUT_FORMAT`
+            before queue writes, attachment claims, turn execution, or LLM calls.
         attachment_ids:
           type: array
           maxItems: 4
@@ -2341,6 +2367,10 @@ paths:
       description: |
         The session must already exist and belong to the authenticated user.
         Sending to a non-existent session or another user's session returns 404.
+        `output_format` is resolved independently for each turn and preserved
+        through queue continuation. It chooses a format only when an artifact
+        is otherwise needed; omitted/empty/`auto` leaves format selection to
+        the model rather than defaulting to HTML.
       parameters:
         - name: session_id
           in: path
@@ -2395,7 +2425,10 @@ paths:
             (per-request-model-selection): `INVALID_MODEL` (unknown catalog
             name) or `INVALID_EFFORT` (invalid effort value, non-`none`
             effort explicitly requested on a `thinking: false` entry, or an
-            effort conflicting with a configured agent `output_schema`), or
+            effort conflicting with a configured agent `output_schema`),
+            `INVALID_OUTPUT_FORMAT` (unsupported nonempty `output_format`;
+            rejected before queue writes, attachment claims, turn execution,
+            or LLM calls), or
             `CONTENT_TOO_LONG` (add-input-token-limit): the `content`'s
             estimated token count exceeds `messages.max_input_tokens`
             (default 5000; CJK-aware heuristic estimate, message carries the

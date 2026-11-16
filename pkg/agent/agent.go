@@ -196,11 +196,15 @@ type Message struct {
 	// bytes exist only in memory for the duration of the turn and must never
 	// leak into persistence, logs, or cache payloads. History reconstruction
 	// renders deterministic text placeholders instead (K=1 inline window).
-	Images           []MessageImage `json:"-"`
-	ReasoningContent string         `json:"reasoning_content,omitempty"`
-	ToolCalls        []ToolCall     `json:"tool_calls,omitempty"`
-	ToolCallID       string         `json:"tool_call_id,omitempty"` // set on role="tool"
-	Name             string         `json:"name,omitempty"`         // optional, set on role="tool"
+	Images []MessageImage `json:"-"`
+	// CanonicalContent identifies the stored user text (including attachment
+	// placeholders) when the live message includes runtime-only instructions.
+	// Compaction uses it for alignment; it is never serialized or sent as a field.
+	CanonicalContent string     `json:"-"`
+	ReasoningContent string     `json:"reasoning_content,omitempty"`
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string     `json:"tool_call_id,omitempty"` // set on role="tool"
+	Name             string     `json:"name,omitempty"`         // optional, set on role="tool"
 	// RuntimeStatus marks a cache-only synthetic user message. It never
 	// participates in durable message JSON or provider conversion.
 	RuntimeStatus    string `json:"-"`

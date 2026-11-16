@@ -10,8 +10,9 @@ import (
 	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/run"
+	"github.com/lush/blowball/pkg/trace"
+	turnexec "github.com/lush/blowball/pkg/turn"
 )
 
 // pumpQueuedNext continues a session's queued head after a turn's terminal
@@ -135,6 +136,7 @@ func (h *MessageStreamHandler) turnRequestFromQueueEntry(ctx context.Context, en
 		userID:           entry.UserID,
 		traceID:          entry.RunID,
 		content:          entry.Content,
+		outputFormat:     turnexec.OutputFormat(entry.OutputFormat),
 		attachments:      entry.Attachments,
 		sel:              selectionFromQueue(entry.Selection),
 		rawToken:         entry.RawToken,
@@ -152,15 +154,16 @@ func (h *MessageStreamHandler) turnRequestFromQueueEntry(ctx context.Context, en
 // time, see turnRequestFromQueueEntry).
 func queueEntryFromRequest(req *turnRequest, enqueuedAt time.Time) run.QueueEntry {
 	return run.QueueEntry{
-		RunID:       req.traceID,
-		SessionID:   req.sessionID,
-		UserID:      req.userID,
-		Content:     req.content,
-		Model:       req.sel.Model,
-		Selection:   selectionToQueue(req.sel),
-		Attachments: req.attachments,
-		RawToken:    req.rawToken,
-		EnqueuedAt:  enqueuedAt,
+		RunID:        req.traceID,
+		SessionID:    req.sessionID,
+		UserID:       req.userID,
+		Content:      req.content,
+		OutputFormat: string(req.outputFormat),
+		Model:        req.sel.Model,
+		Selection:    selectionToQueue(req.sel),
+		Attachments:  req.attachments,
+		RawToken:     req.rawToken,
+		EnqueuedAt:   enqueuedAt,
 	}
 }
 

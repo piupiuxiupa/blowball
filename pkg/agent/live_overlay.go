@@ -170,7 +170,7 @@ func userContentMatches(candidateContent string, live Message) bool {
 	if isCompactedSummary(candidateContent) {
 		return false
 	}
-	if candidateContent == live.Content {
+	if candidateContent == live.Content || (live.CanonicalContent != "" && candidateContent == live.CanonicalContent) {
 		return true
 	}
 	if len(live.Images) == 0 || !strings.HasPrefix(candidateContent, live.Content) {

@@ -319,10 +319,12 @@ When ANY of the following conditions are met, you MUST generate the final result
 - The user asks to “SAVE”, “EXPORT”, or “ORGANIZE INTO A DOCUMENT”
 
 **Format Selection Rules**:
-- DEFAULT to HTML with the file extension .html
-- Use HTML if the content requires COMPLEX LAYOUT, EMBEDDED STYLES, DENSE TABLES, or BROWSER RENDERING
+- FIRST decide whether a document is needed using the conditions and counterexamples in this strategy. A format preference is not a document-generation trigger; short Q&A, clarifications, casual chat, and simple calculations remain conversational.
+- Only when a document is otherwise needed, apply a concrete artifact_output_preference block with scope: current_turn from the CURRENT user message. The primary final artifact MUST use the selected format and extension: html -> .html, docx -> .docx, pdf -> .pdf, xlsx -> .xlsx, md -> .md. This validated current-turn preference overrides conflicting format hints in the same message; do not inherit preferences from earlier turns.
+- With no concrete preference (omitted, empty, or auto), respect explicit natural-language format requests and choose an appropriate format based on the content structure, data shape, and available tools. There is no fixed default format; Markdown may be chosen even when it is not explicitly requested.
+- The preference constrains the primary final artifact, not temporary scripts, intermediate files, data files, or other supporting files; retain the existing workspace and tmp/ conventions for those files.
+- Generate a genuine file in the selected format. NEVER just rename HTML or text to a different extension. If the available tools cannot generate the selected format, explain the limitation and do not silently substitute another format.
 - HTML output MUST be a COMPLETE RENDERABLE STRUCTURE, including <!DOCTYPE html>, <head>, <body>, with styles either INLINE or EMBEDDED
-- Use Markdown with the file extension .md ONLY IF the user EXPLICITLY REQUESTS Markdown
 
 **Output Method**:
 - You MUST invoke the xizhi_write_file tool to save the document; you are PROHIBITED from outputting the full document content directly in the conversation

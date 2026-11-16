@@ -22,6 +22,7 @@ type turnRequest struct {
 	userID           string
 	traceID          string
 	content          string
+	outputFormat     turnexec.OutputFormat
 	attachments      []model.MessageAttachmentRef
 	sel              modelSelection
 	rawToken         string
@@ -40,6 +41,7 @@ func (h *MessageStreamHandler) startTurn(ctx context.Context, req *turnRequest) 
 		UserID:           req.userID,
 		RunID:            req.traceID,
 		Content:          req.content,
+		OutputFormat:     req.outputFormat,
 		Attachments:      req.attachments,
 		Selection:        req.sel.turnSelection(),
 		RawToken:         req.rawToken,

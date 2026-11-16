@@ -406,6 +406,9 @@ type sendMessageRequest struct {
 	// value on thinking entries (B2 wire family) rather than meaning "omit
 	// the parameter".
 	ReasoningEffort string `json:"reasoning_effort"`
+	// OutputFormat is a conditional, current-turn artifact preference; empty
+	// or auto leaves format selection to the model.
+	OutputFormat string `json:"output_format"`
 	// AttachmentIDs references images uploaded to the session's attachment
 	// endpoint (add-image-attachments). Each id must resolve against the
 	// attachments registry's (id, user, session) ownership triple, and the
@@ -511,6 +514,12 @@ func (h *MessageStreamHandler) SendMessage(c *gin.Context) {
 					h.maxInputTokens, est)))
 			return
 		}
+	}
+
+	outputFormat, formatErr := turnexec.ParseOutputFormat(req.OutputFormat)
+	if formatErr != nil {
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_OUTPUT_FORMAT", formatErr.Error()))
+		return
 	}
 
 	// Per-request model selection (model-effort-v2 dual axes): resolve
@@ -657,6 +666,7 @@ func (h *MessageStreamHandler) SendMessage(c *gin.Context) {
 		userID:           userID,
 		traceID:          tid,
 		content:          req.Content,
+		outputFormat:     outputFormat,
 		attachments:      userAttachments,
 		sel:              sel,
 		rawToken:         rawToken,

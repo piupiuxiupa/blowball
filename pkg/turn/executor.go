@@ -168,6 +168,14 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	if len(req.Attachments) > 0 {
 		current.Images, current.Content = e.loadCurrentTurnImages(ctx, userID, sessionID, llmContent, req.Attachments)
 	}
+	// Keep the controlled block last so bounded live replay retains it even
+	// when missing images add long placeholder lines.
+	if preference := req.OutputFormat.preferenceBlock(); preference != "" {
+		current.Content += "\n\n" + preference
+	}
+	if req.LLMContextPrefix != "" || req.OutputFormat.Extension() != "" {
+		current.CanonicalContent = RenderAttachmentPlaceholders(content, attachmentFilenames(req.Attachments))
+	}
 	messages := append(agentMsgs, current)
 
 	// Turn-scoped persistence bookkeeping shared by the send-time user-row

@@ -2,12 +2,51 @@ package run
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lush/blowball/pkg/stream"
 )
+
+func TestQueueEntry_OutputFormatJSON(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "concrete", raw: `{"content":"report","output_format":"xlsx"}`, want: "xlsx"},
+		{name: "legacy", raw: `{"content":"report"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var entry QueueEntry
+			if err := json.Unmarshal([]byte(tc.raw), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if entry.OutputFormat != tc.want {
+				t.Fatalf("output format = %q, want %q", entry.OutputFormat, tc.want)
+			}
+			raw, err := json.Marshal(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if _, present := fields["output_format"]; present {
+					t.Fatal("auto output format must be omitted")
+				}
+			} else if fields["output_format"] != tc.want {
+				t.Fatalf("serialized format = %v, want %s", fields["output_format"], tc.want)
+			}
+		})
+	}
+}
 
 func TestRegistry_RegisterCancelUnregister(t *testing.T) {
 	reg := NewRegistry()

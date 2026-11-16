@@ -48,7 +48,7 @@ apply_only_when_an_artifact_is_otherwise_needed: true
 </artifact_output_preference>
 ```
 
-`auto`/空值不追加格式块，避免为所有请求增加固定 token 开销。格式块由受控枚举渲染，不接受客户端提供的原始指令文本。现有图片内联继续处理完整 `llmContent`，预算估算也自然包含非空格式块。
+`auto`/空值不追加格式块，避免为所有请求增加固定 token 开销。格式块由受控枚举渲染，不接受客户端提供的原始指令文本。现有图片内联先处理 prefix/content，缺失图片的占位符附于原文之后，格式块始终在最终模型用户文本末尾渲染，避免长附件名占位符将格式块挤入 bounded replay 丢弃的中段；预算估算自然包含非空格式块。模型消息在带运行时指令时同时保留不序列化的 canonical content（含历史附件占位符），供既有 live-overlay compaction 按原始用户行精确对齐；保留或摘要当前用户消息时格式块不会丢失、重复追加或移动到工具结果之后。
 
 持久化继续消费 `content`，因此 MySQL、`msgs:{session_id}`、SSE 用户记录、标题、memory recall/capture 和后续历史重建只看到用户原文。相比在 handler 预先拼接 content，这一方式不会污染 canonical history；相比新增 synthetic 消息，它不需要扩展 runtime-status 回放协议。
 
