@@ -119,4 +119,6 @@ Nacos Data ID 中保存当前服务完整 YAML，而不是公共片段。`${ENV_
 
 ## Open Questions
 
-无。第一阶段范围、失败语义、热更新排除项和服务边界均已确定。
+独立审查及实际二进制回归复现确认：SDK v2.3.6 的在途重连可在 `CloseClient` 完成后安装新连接并恢复 RUNNING，留下 transport/goroutine；当前上游 master（`v2.3.7-0.20261111025342-5ea972de16e3`）的相关生命周期代码相同。公共 ConfigClient 接口无法同步 SDK 内部的连接安装与 shutdown。
+
+尚需确定依赖/获取方式：在 v2.3.6 基础上维护显式本地 SDK 补丁（同步 shutdown 与连接安装、关闭晚到候选连接、使事件通知感知取消），或修改设计为不使用该后台 ConfigClient 的一次性获取方式。决定前不把 SDK 生命周期及最终场景验证标为完成；不使用 unsafe/reflection 或后台轮询关闭来掩盖竞态。

@@ -11,6 +11,7 @@
 - [x] 2.3 实现 bootstrap 解析和本地文件来源，达到 2.2 测试要求，并提供不含凭据的来源描述。
 - [x] 2.4 使用窄 ConfigClient fake 编写 Nacos 获取测试，覆盖一次 `GetConfig`、客户端关闭、空内容、SDK/认证/超时错误、禁止本地回退、无 `ListenConfig` 调用及敏感内容不进入错误。
 - [ ] 2.5 实现基于官方 SDK 的一次性 Nacos 获取和超时配置，达到 2.4 测试要求；SDK 类型不得泄漏到业务配置包。
+  - 阻塞：SDK v2.3.6 的晚到重连可在 `CloseClient` 后恢复连接；实际二进制已复现，当前上游同样存在。需先确定是否允许本地 SDK 生命周期补丁或调整获取方式（见 design.md Open Questions）。
 
 ## 3. 接入三个服务及 seed
 
