@@ -14,6 +14,8 @@ Keep durable canonical history (MySQL and `msgs:{session_id}`) separate from the
 
 Compaction Tool Activity keeps the parent `mcp_call` count and nested per-`(server, tool)` call/success/error counts. Merge nested activity deterministically without double-counting children in top-level totals. Legacy or malformed calls stay in an unattributed residual; never invent old server/tool details or drop high-cardinality pairs with a Top-N cap.
 
+The api-only session context-usage endpoint reads exactly the newest MySQL `turn_usage` row by id, never Redis or the current model catalog. Done usage and `usage_json` share the turn's positive `max_context_tokens`/`input_budget_tokens` metadata; `context_tokens` remains the last-round provider prompt+completion, not cumulative cost. Incomplete latest rows return `available:false` without older-row fallback; available snapshots always serialize `remaining_tokens`, including zero.
+
 The message request's `output_format` is a conditional current-turn preference (`auto|html|docx|pdf|xlsx|md`; empty/omitted = auto), never a document-generation trigger or session default. Validate before queue writes/attachment claims, snapshot the semantic value in the queue, and render only in the current model user message. Canonical storage, history, titles, and memory use raw `content`; compaction aligns live-only instructions with nonserialized canonical message content. Artifact links and version finalization are unchanged, and auto has no fixed HTML default.
 
 ## Build, Test, and Development Commands

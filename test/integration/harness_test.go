@@ -850,8 +850,20 @@ func (m *memoryMySQL) SaveTurnUsage(_ context.Context, tu model.TurnUsage) error
 	}
 	m.nextID++
 	tu.ID = m.nextID
+	tu.CreatedAt = time.Now().UTC()
 	m.turnUsages[tu.SessionID] = append(m.turnUsages[tu.SessionID], tu)
 	return nil
+}
+
+func (m *memoryMySQL) LatestTurnUsage(_ context.Context, sessionID string) (*model.TurnUsage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.turnUsages[sessionID]
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	row := rows[len(rows)-1]
+	return &row, nil
 }
 
 // turnUsagesFor returns the recorded turn_usage rows for sessionID. Test helper.
@@ -1079,6 +1091,7 @@ func newTestEnvWithAgents(t *testing.T, llm agent.LLMClient, agents config.Agent
 		SessionList:            sessH.ListSessions,
 		SessionCreate:          sessH.CreateSession,
 		SessionGet:             sessH.GetSession,
+		SessionContextUsage:    sessH.GetContextUsage,
 		SessionQueue:           handler.NewQueueHandler(sessSvc, run.NewManager(redisSvc.RunStore(), nil)).ListQueue,
 		SessionMessages:        sessH.GetSessionMessages,
 		SubAgentRuns:           handler.NewSubAgentHandler(service.NewSubAgentService(mysqlFake)).ListRuns,
@@ -1186,6 +1199,7 @@ func newTestEnvWithRegistry(t *testing.T, llm agent.LLMClient, baseReg *tool.Reg
 		SessionList:            sessH.ListSessions,
 		SessionCreate:          sessH.CreateSession,
 		SessionGet:             sessH.GetSession,
+		SessionContextUsage:    sessH.GetContextUsage,
 		SessionQueue:           handler.NewQueueHandler(sessSvc, run.NewManager(redisSvc.RunStore(), nil)).ListQueue,
 		SessionMessages:        sessH.GetSessionMessages,
 		SubAgentRuns:           handler.NewSubAgentHandler(service.NewSubAgentService(mysqlFake)).ListRuns,
@@ -1298,6 +1312,7 @@ func newTestEnvWithConfig(t *testing.T, llm agent.LLMClient, cfg *config.Config)
 		SessionList:            sessH.ListSessions,
 		SessionCreate:          sessH.CreateSession,
 		SessionGet:             sessH.GetSession,
+		SessionContextUsage:    sessH.GetContextUsage,
 		SessionQueue:           handler.NewQueueHandler(sessSvc, run.NewManager(redisSvc.RunStore(), nil)).ListQueue,
 		SessionMessages:        sessH.GetSessionMessages,
 		SubAgentRuns:           handler.NewSubAgentHandler(service.NewSubAgentService(mysqlFake)).ListRuns,

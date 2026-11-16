@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/lush/blowball/pkg/model"
 	"github.com/stretchr/testify/assert"
@@ -43,7 +44,7 @@ func setupTurnUsageTestStore(t *testing.T) (*Store, func()) {
 			total_tokens   INT          NOT NULL DEFAULT 0,
 			model          VARCHAR(64)  NULL,
 			context_tokens INT          NOT NULL DEFAULT 0,
-			create_time    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			created_at     TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 			PRIMARY KEY (id),
 			CONSTRAINT fk_turn_usage_session FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
@@ -123,4 +124,73 @@ func TestSaveTurnUsage_ModelColumn(t *testing.T) {
 	empty := got["trace-2"]
 	assert.Nil(t, empty.model, "empty model string must persist as NULL")
 	assert.True(t, empty.isNull)
+}
+
+func TestLatestTurnUsage(t *testing.T) {
+	store, cleanup := setupTurnUsageTestStore(t)
+	defer cleanup()
+	ctx := t.Context()
+	const sessionID = "turn-usage-latest-test"
+	const otherSessionID = "turn-usage-other-test"
+	for _, id := range []string{sessionID, otherSessionID} {
+		_, err := store.db.ExecContext(ctx, `INSERT INTO sessions (session_id, user_id, trace_id) VALUES (?, ?, ?)`, id, "user-1", "trace-0")
+		require.NoError(t, err)
+	}
+
+	t.Run("no usage", func(t *testing.T) {
+		got, err := store.LatestTurnUsage(ctx, sessionID)
+		require.NoError(t, err)
+		assert.Nil(t, got)
+	})
+
+	for _, row := range []model.TurnUsage{
+		{SessionID: sessionID, TraceID: "older-run", UserID: "user-1", Model: "older-model",
+			UsageJSON: `{"meta":{"context_tokens":11}}`, ContextTokens: 11, TotalTokens: 12},
+		{SessionID: sessionID, TraceID: "latest-run", UserID: "user-1", Model: "latest-model",
+			UsageJSON:     `{"meta":{"context_tokens":90000,"max_context_tokens":200000,"input_budget_tokens":159904}}`,
+			ContextTokens: 90000, TotalTokens: 145000},
+		{SessionID: otherSessionID, TraceID: "other-run", UserID: "user-2", Model: "other-model", UsageJSON: `{}`, TotalTokens: 1},
+	} {
+		require.NoError(t, store.SaveTurnUsage(ctx, row))
+	}
+	// Deliberately make the earlier id's timestamp newer: id, not time, defines latest.
+	_, err := store.db.ExecContext(ctx, `UPDATE turn_usage SET created_at = ? WHERE trace_id = ?`, "2026-11-17 12:00:00.000", "older-run")
+	require.NoError(t, err)
+	_, err = store.db.ExecContext(ctx, `UPDATE turn_usage SET created_at = ? WHERE trace_id = ?`, "2026-11-16 12:00:00.123", "latest-run")
+	require.NoError(t, err)
+
+	t.Run("latest id for requested session", func(t *testing.T) {
+		got, err := store.ForSource(model.SessionSourceInteractive).LatestTurnUsage(ctx, sessionID)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, sessionID, got.SessionID)
+		assert.Equal(t, "latest-run", got.TraceID)
+		assert.Equal(t, "user-1", got.UserID)
+		assert.Equal(t, "latest-model", got.Model)
+		assert.Equal(t, 90000, got.ContextTokens)
+		assert.Equal(t, 145000, got.TotalTokens)
+		assert.JSONEq(t, `{"meta":{"context_tokens":90000,"max_context_tokens":200000,"input_budget_tokens":159904}}`, got.UsageJSON)
+		assert.Equal(t, time.Date(2026, 11, 16, 12, 0, 0, 123000000, time.UTC), got.CreatedAt.UTC())
+	})
+
+	t.Run("latest incomplete legacy row is not skipped", func(t *testing.T) {
+		require.NoError(t, store.SaveTurnUsage(ctx, model.TurnUsage{
+			SessionID: sessionID, TraceID: "legacy-run", UserID: "user-1", UsageJSON: `{}`, TotalTokens: 0,
+		}))
+		got, err := store.LatestTurnUsage(ctx, sessionID)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		assert.Equal(t, "legacy-run", got.TraceID)
+		assert.Empty(t, got.Model, "NULL model must decode as a missing model, not a scan error")
+		assert.Zero(t, got.ContextTokens)
+		assert.JSONEq(t, `{}`, got.UsageJSON)
+	})
+
+	t.Run("storage failure", func(t *testing.T) {
+		_, err := store.db.ExecContext(ctx, `DROP TABLE turn_usage`)
+		require.NoError(t, err)
+		got, err := store.LatestTurnUsage(ctx, sessionID)
+		require.Error(t, err)
+		assert.Nil(t, got)
+	})
 }

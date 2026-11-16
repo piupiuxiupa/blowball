@@ -498,10 +498,10 @@ func (o *Orchestrator) handleWithSeams(ctx context.Context, workspaceRoot, userI
 	}
 	content, usage, breakdown, err := confucius.Run(ctx, messages, hub)
 	if err != nil {
-		emitDone(hub, ctx, doneUsage{confucius: usage, breakdown: breakdown, content: content, err: err})
+		emitDone(hub, ctx, doneUsage{confucius: usage, breakdown: breakdown, override: override, content: content, err: err})
 		return fmt.Errorf("orchestrator: confucius run: %w", err)
 	}
-	emitDone(hub, ctx, doneUsage{confucius: usage, breakdown: breakdown, content: content})
+	emitDone(hub, ctx, doneUsage{confucius: usage, breakdown: breakdown, override: override, content: content})
 	return nil
 }
 
@@ -602,13 +602,14 @@ func (o *Orchestrator) Handle(ctx context.Context, workspaceRoot, userID string,
 		emitDone(hub, ctx, doneUsage{
 			confucius: usage,
 			breakdown: breakdown,
+			override:  override,
 			content:   content,
 			err:       err,
 		})
 		return fmt.Errorf("orchestrator: confucius run: %w", err)
 	}
 
-	emitDone(hub, ctx, doneUsage{confucius: usage, breakdown: breakdown, content: content})
+	emitDone(hub, ctx, doneUsage{confucius: usage, breakdown: breakdown, override: override, content: content})
 	return nil
 }
 
@@ -622,6 +623,7 @@ func (o *Orchestrator) Handle(ctx context.Context, workspaceRoot, userID string,
 type doneUsage struct {
 	confucius Usage
 	breakdown *TurnBreakdown
+	override  ModelOverride
 	content   string
 	err       error
 }
@@ -633,7 +635,7 @@ type doneUsage struct {
 //	{
 //	  "total":     {prompt_tokens, completion_tokens, total_tokens, reasoning_tokens?},
 //	  "by_agent":  {<agent display name>: {prompt_tokens, ...}},
-//	  "meta":      {sub_agent_invocations: [...], parallel: bool},
+//	  "meta":      {sub_agent_invocations: [...], parallel: bool, context_tokens?, max_context_tokens?, input_budget_tokens?},
 //	}
 //
 // `total` is the aggregate turn usage. `by_agent` carries the per-agent
@@ -643,10 +645,17 @@ type doneUsage struct {
 // (sub_agent_invocations, deduplicated, dispatch order). On error, an `error`
 // field is added at the top level describing the failure.
 func emitDone(hub *stream.Hub, ctx context.Context, u doneUsage) {
+	meta := buildMetaObject(u.breakdown)
+	if u.override.MaxContextTokens > 0 {
+		meta["max_context_tokens"] = u.override.MaxContextTokens
+	}
+	if budget := NewRequestBudget(u.override.MaxContextTokens, u.override.MaxCompletionTokens); budget.InputTokens > 0 {
+		meta["input_budget_tokens"] = budget.InputTokens
+	}
 	usage := map[string]any{
 		"total":    usageObject(u.confucius),
 		"by_agent": buildByAgentObject(u.breakdown),
-		"meta":     buildMetaObject(u.breakdown),
+		"meta":     meta,
 	}
 	if u.err != nil {
 		usage["error"] = u.err.Error()

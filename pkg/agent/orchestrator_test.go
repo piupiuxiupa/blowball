@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -224,6 +225,163 @@ consumer:
 	assert.Contains(t, req.Messages[1].Content, "<current_status>")
 	assert.Equal(t, "user", req.Messages[2].Role)
 	assert.Equal(t, "hi", req.Messages[2].Content)
+}
+
+func TestOrchestrator_DoneContextBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		override    ModelOverride
+		usage       Usage
+		err         error
+		wantWindow  int
+		wantBudget  int
+		wantContext int
+	}{
+		{
+			name: "resolved turn budget",
+			override: ModelOverride{Model: "gpt-test", MaxContextTokens: 200000,
+				MaxCompletionTokens: 36000},
+			usage:      Usage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12, ReasoningTokens: 1},
+			wantWindow: 200000, wantBudget: 159904, wantContext: 12,
+		},
+		{
+			name: "different turn budget",
+			override: ModelOverride{Model: "gpt-test", MaxContextTokens: 128000,
+				MaxCompletionTokens: 512},
+			usage:      Usage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12},
+			wantWindow: 128000, wantBudget: 123392, wantContext: 12,
+		},
+		{
+			name: "provider did not report context",
+			override: ModelOverride{Model: "gpt-test", MaxContextTokens: 200000,
+				MaxCompletionTokens: 36000},
+			wantWindow: 200000, wantBudget: 159904,
+		},
+		{
+			name: "failed turn without provider context",
+			override: ModelOverride{Model: "gpt-test", MaxContextTokens: 200000,
+				MaxCompletionTokens: 36000},
+			err: errors.New("provider failed"), wantWindow: 200000, wantBudget: 159904,
+		},
+		{
+			name:     "disabled budget",
+			override: ModelOverride{Model: "gpt-test", MaxCompletionTokens: 512},
+			usage:    Usage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12}, wantContext: 12,
+		},
+		{
+			name:     "non-positive window",
+			override: ModelOverride{Model: "gpt-test", MaxContextTokens: -1, MaxCompletionTokens: 512},
+			usage:    Usage{PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12}, wantContext: 12,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, entry := range []string{"Handle", "HandleWithSeams"} {
+				t.Run(entry, func(t *testing.T) {
+					client := newFake(fakeResponse{content: "answer", finishReason: "stop", usage: tc.usage, err: tc.err})
+					o := newTestOrchestrator(t, client)
+					hub := stream.NewHub(0)
+					t.Cleanup(hub.Close)
+					messages := []Message{{Role: "user", Content: "hi"}}
+					var err error
+					if entry == "Handle" {
+						err = o.Handle(t.Context(), t.TempDir(), "user-1", messages, hub, nil, tc.override)
+					} else {
+						err = o.HandleWithSeams(t.Context(), t.TempDir(), "user-1", messages, hub, nil, nil, nil, tc.override)
+					}
+					if tc.err != nil {
+						require.ErrorIs(t, err, tc.err)
+					} else {
+						require.NoError(t, err)
+					}
+
+					var usage map[string]any
+				drain:
+					for {
+						select {
+						case event := <-hub.Events():
+							if event.Type == stream.EventDone {
+								usage, _ = event.Meta[stream.MetaUsage].(map[string]any)
+							}
+						default:
+							break drain
+						}
+					}
+					require.NotNil(t, usage)
+					total, ok := usage["total"].(map[string]any)
+					require.True(t, ok)
+					assert.Equal(t, tc.usage.PromptTokens, total["prompt_tokens"])
+					assert.Equal(t, tc.usage.CompletionTokens, total["completion_tokens"])
+					assert.Equal(t, tc.usage.TotalTokens, total["total_tokens"])
+					byAgent, ok := usage["by_agent"].(map[string]any)
+					require.True(t, ok)
+					if tc.err == nil {
+						assert.Equal(t, total, byAgent[stream.AgentConfucius])
+					} else {
+						assert.Empty(t, byAgent)
+					}
+					meta, ok := usage["meta"].(map[string]any)
+					require.True(t, ok)
+					assert.Equal(t, false, meta["parallel"])
+					if tc.wantWindow > 0 {
+						assert.Equal(t, tc.wantWindow, meta["max_context_tokens"])
+					} else {
+						assert.NotContains(t, meta, "max_context_tokens")
+					}
+					if tc.wantBudget > 0 {
+						assert.Equal(t, tc.wantBudget, meta["input_budget_tokens"])
+					} else {
+						assert.NotContains(t, meta, "input_budget_tokens")
+					}
+					if tc.wantContext > 0 {
+						assert.Equal(t, tc.wantContext, meta["context_tokens"])
+					} else {
+						assert.NotContains(t, meta, "context_tokens")
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestOrchestrator_DoneContextBudgetLastRound(t *testing.T) {
+	client := newFake(
+		fakeResponse{
+			finishReason: "tool_calls",
+			toolCalls: []ToolCall{{ID: "plan-1", Function: ToolCallFunction{
+				Name: UpdatePlanTool, Arguments: `{"steps":[{"step":"answer","status":"in_progress"}]}`,
+			}}},
+			usage: Usage{PromptTokens: 50000, CompletionTokens: 5000, TotalTokens: 55000},
+		},
+		fakeResponse{content: "answer", finishReason: "stop",
+			usage: Usage{PromptTokens: 88000, CompletionTokens: 2000, TotalTokens: 90000}},
+	)
+	o := newTestOrchestrator(t, client)
+	hub := stream.NewHub(0)
+	t.Cleanup(hub.Close)
+	require.NoError(t, o.Handle(t.Context(), t.TempDir(), "user-1", []Message{{Role: "user", Content: "hi"}},
+		hub, nil, ModelOverride{Model: "gpt-test", MaxContextTokens: 200000, MaxCompletionTokens: 36000}))
+
+	var usage map[string]any
+drain:
+	for {
+		select {
+		case event := <-hub.Events():
+			if event.Type == stream.EventDone {
+				usage, _ = event.Meta[stream.MetaUsage].(map[string]any)
+			}
+		default:
+			break drain
+		}
+	}
+	require.NotNil(t, usage)
+	total, ok := usage["total"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, 145000, total["total_tokens"])
+	meta, ok := usage["meta"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, 90000, meta["context_tokens"], "context is the last round, not cumulative spend")
+	assert.Equal(t, 200000, meta["max_context_tokens"])
+	assert.Equal(t, 159904, meta["input_budget_tokens"])
 }
 
 func TestOrchestrator_ExternalMCPTool(t *testing.T) {

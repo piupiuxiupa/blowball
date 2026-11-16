@@ -167,6 +167,10 @@ type handlerFakeMySQL struct {
 	saveTurnUsageCalls                int
 	saveTurnUsageArg                  model.TurnUsage
 	saveTurnUsageErr                  error
+	latestTurnUsageFound              *model.TurnUsage
+	latestTurnUsageErr                error
+	latestTurnUsageCalls              int
+	latestTurnUsageSessionID          string
 
 	// Compaction-storage recording (context-compaction capability).
 	compactions                 []model.ContextCompaction
@@ -421,6 +425,21 @@ func (m *handlerFakeMySQL) SaveTurnUsage(_ context.Context, tu model.TurnUsage) 
 	m.saveTurnUsageCalls++
 	m.saveTurnUsageArg = tu
 	return m.saveTurnUsageErr
+}
+
+func (m *handlerFakeMySQL) LatestTurnUsage(_ context.Context, sessionID string) (*model.TurnUsage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.latestTurnUsageCalls++
+	m.latestTurnUsageSessionID = sessionID
+	if m.latestTurnUsageErr != nil {
+		return nil, m.latestTurnUsageErr
+	}
+	if m.latestTurnUsageFound == nil {
+		return nil, nil
+	}
+	row := *m.latestTurnUsageFound
+	return &row, nil
 }
 
 // Compaction-storage members (context-compaction capability). compactions is

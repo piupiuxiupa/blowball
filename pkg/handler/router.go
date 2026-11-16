@@ -52,6 +52,9 @@ type RouteDeps struct {
 	// run_id active-turn markers). Required.
 	SessionGet gin.HandlerFunc
 
+	// SessionContextUsage handles the latest durable turn context snapshot (api only).
+	SessionContextUsage gin.HandlerFunc
+
 	// SessionQueue handles GET /api/v1/sessions/:session_id/queue — the
 	// queued-message list (session-message-queue; api partition, read-only
 	// over the run Store's queue primitives). Required.
@@ -242,6 +245,7 @@ func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 	authed.GET("/sessions", deps.SessionList)
 	authed.POST("/sessions", deps.SessionCreate)
 	authed.GET("/sessions/:session_id", deps.SessionGet)
+	authed.GET("/sessions/:session_id/context-usage", deps.SessionContextUsage)
 	authed.GET("/sessions/:session_id/queue", deps.SessionQueue)
 	authed.GET("/sessions/:session_id/messages", deps.SessionMessages)
 	authed.POST("/sessions/:session_id/attachments", deps.AttachmentUpload)

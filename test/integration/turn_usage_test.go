@@ -66,6 +66,22 @@ func TestTurnUsage_PersistedOnSuccess(t *testing.T) {
 	meta, ok := doc["meta"].(map[string]any)
 	require.True(t, ok, "usage_json.meta must be an object")
 	assert.Equal(t, false, meta["parallel"])
+	assert.Equal(t, float64(12), meta["context_tokens"])
+	assert.Equal(t, float64(128000), meta["max_context_tokens"])
+	assert.Equal(t, float64(123392), meta["input_budget_tokens"])
+	assert.Equal(t, 12, row.ContextTokens)
+
+	types, payloads := parseSSEBody(t, w.Body.String())
+	var doneUsage map[string]any
+	for i, typ := range types {
+		if typ == "done" {
+			wireMeta, ok := payloads[i]["meta"].(map[string]any)
+			require.True(t, ok)
+			doneUsage, _ = wireMeta["usage"].(map[string]any)
+		}
+	}
+	require.NotNil(t, doneUsage)
+	assert.Equal(t, doneUsage, doc, "persisted usage must match the done event exactly")
 }
 
 // TestTurnUsage_UsageWriteFailureDoesNotRollbackMessages verifies the

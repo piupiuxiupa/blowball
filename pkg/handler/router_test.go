@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lush/blowball/pkg/middleware"
+	"github.com/lush/blowball/pkg/service"
+	"github.com/stretchr/testify/assert"
 )
 
 // noopHandler is a stand-in gin.HandlerFunc used to populate RouteDeps for
@@ -25,6 +28,7 @@ func stubRouteDeps() RouteDeps {
 		SessionList:                 noop,
 		SessionCreate:               noop,
 		SessionGet:                  noop,
+		SessionContextUsage:         noop,
 		SessionMessages:             noop,
 		SubAgentRuns:                noop,
 		SubAgentRunDetail:           noop,
@@ -94,6 +98,7 @@ var expectedAPIRoutes = []string{
 	"GET /api/v1/sessions",
 	"GET /api/v1/sessions/:session_id",
 	"GET /api/v1/sessions/:session_id/attachments/:attachment_id/content",
+	"GET /api/v1/sessions/:session_id/context-usage",
 	"GET /api/v1/sessions/:session_id/messages",
 	"GET /api/v1/sessions/:session_id/queue",
 	"GET /api/v1/sessions/:session_id/subagents/:agent_instance_id/runs",
@@ -247,6 +252,7 @@ func TestAgentPartition_CRUDRoutesReturn404(t *testing.T) {
 		{http.MethodGet, "/api/v1/sessions"},
 		{http.MethodPost, "/api/v1/sessions"},
 		{http.MethodGet, "/api/v1/sessions/sess-1"},
+		{http.MethodGet, "/api/v1/sessions/sess-1/context-usage"},
 		{http.MethodGet, "/api/v1/sessions/sess-1/messages"},
 		{http.MethodGet, "/api/v1/sessions/sess-1/subagents/inst-1/runs"},
 		{http.MethodGet, "/api/v1/sessions/sess-1/subagents/inst-1/runs/run-1"},
@@ -274,6 +280,20 @@ func TestAgentPartition_CRUDRoutesReturn404(t *testing.T) {
 			t.Errorf("agent engine: %s %s = %d, want 404 (route must not be registered)", tc.method, tc.path, w.Code)
 		}
 	}
+}
+
+func TestAPIPartition_ContextUsageRequiresAuth(t *testing.T) {
+	mysql := &handlerFakeMySQL{}
+	h := NewSessionHandler(service.NewSessionService(service.SessionDeps{MySQL: mysql}), nil, nil)
+	deps := stubRouteDeps()
+	deps.AuthMW = middleware.AuthMiddleware("context-usage-test-secret")
+	deps.SessionContextUsage = h.GetContextUsage
+	r := gin.New()
+	RegisterAPIRoutes(r, deps)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1/context-usage", nil))
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Zero(t, mysql.latestTurnUsageCalls)
 }
 
 func equalStringSlices(a, b []string) bool {

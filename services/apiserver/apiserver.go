@@ -92,6 +92,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService) handler.RouteDeps {
 		SessionList:                      sessionHandler.ListSessions,
 		SessionCreate:                    sessionHandler.CreateSession,
 		SessionGet:                       sessionHandler.GetSession,
+		SessionContextUsage:              sessionHandler.GetContextUsage,
 		SessionQueue:                     queueHandler.ListQueue,
 		SessionMessages:                  sessionHandler.GetSessionMessages,
 		AttachmentUpload:                 attachmentHandler.Upload,

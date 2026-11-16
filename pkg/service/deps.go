@@ -42,6 +42,7 @@ type MySQLStore interface {
 	// view is filtered before pagination inside the store.
 	ListMessagesPaged(ctx context.Context, sessionID, cursor string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
 	SaveTurnUsage(ctx context.Context, tu model.TurnUsage) error
+	LatestTurnUsage(ctx context.Context, sessionID string) (*model.TurnUsage, error)
 	// Compaction storage (context-compaction capability): append-only
 	// compaction records, the sessions.context_compacted stitching gate, and
 	// the latest turn's end-of-turn context size for the turn-start

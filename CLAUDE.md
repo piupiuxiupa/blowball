@@ -73,6 +73,7 @@ MySQL is authoritative; Redis `msgs:{sid}` is a read cache with best-effort appe
 - Reconstruction (`pkg/turn/message_reconstruct.go`, shared with the handler layer via `pkg/handler/turn_compat.go`) rebuilds wire-format history and joins tool placeholders to `tool_calls` payloads. Except for explicit compaction rewrites, the already-sent prefix must stay **byte-identical** turn-over-turn (provider prefix-cache stability). The display/history path never sees compaction — no summary rows, no gaps.
 - Migrations are sequential (`migrations/NNN_description.sql`); the initdb mount runs them only on a fresh volume — existing databases apply new ones manually.
 - Other main tables: `turn_usage` (the `done` event's usage object; `context_tokens` = last-round size, what turn-start compaction checks), `llm_raw_log` (raw LLM request/response capture; deliberately no FK to sessions and no cleanup job), `context_compactions`, `subagent_instances`/`subagent_runs`, `attachments`. Session deletion is a single-transaction archive+purge into `*_deleted` mirrors.
+- Session context snapshots: api-only `GET /api/v1/sessions/:session_id/context-usage` reads the latest MySQL usage row by id. `usage.meta` persists the turn's `max_context_tokens` and `input_budget_tokens` alongside the last-round provider `context_tokens`; remaining = max(input budget − context, 0). No Redis/catalog fallback: incomplete latest rows return `available:false`, and running turns show the preceding durable run/time.
 
 ### Agent layer (`pkg/agent/`)
 

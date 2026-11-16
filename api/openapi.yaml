@@ -201,6 +201,54 @@ components:
             The session's queued-message count (session-message-queue),
             mirroring the list entry: present only when
             `messages.queue.enabled` is true AND the depth is > 0.
+    SessionContextUsageUnavailable:
+      type: object
+      additionalProperties: false
+      required: [available, session_id]
+      description: No usage row or the latest row lacks complete, positive context/window/budget metadata; older rows and the current model catalog are never used to fill gaps.
+      properties:
+        available: {type: boolean, enum: [false]}
+        session_id: {type: string}
+    SessionContextUsageSnapshot:
+      type: object
+      required: [available, session_id, run_id, model, context_tokens, max_context_tokens, input_budget_tokens, remaining_tokens, measurement_basis, measured_at]
+      description: The latest persisted turn's last LLM round provider observation, not a live rendered estimate of the next request.
+      properties:
+        available: {type: boolean, enum: [true]}
+        session_id: {type: string}
+        run_id:
+          type: string
+          description: The persisted turn_usage.trace_id, which may still belong to the preceding turn while a new turn runs or its usage write is pending.
+        model:
+          type: string
+          description: Model resolved for this persisted turn, not the currently selected catalog entry.
+        context_tokens:
+          type: integer
+          minimum: 1
+          description: Last LLM round provider prompt_tokens + completion_tokens; never the turn's cumulative total_tokens.
+        max_context_tokens:
+          type: integer
+          minimum: 1
+          description: Model hard context window recorded by this turn.
+        input_budget_tokens:
+          type: integer
+          minimum: 1
+          description: This turn's max_context_tokens minus its reserved max_completion_tokens and 4096-token safety margin. Use this budget, not the hard window, for input-space ratios.
+        remaining_tokens:
+          type: integer
+          minimum: 0
+          description: max(input_budget_tokens - context_tokens, 0); explicitly present even when zero.
+        measurement_basis:
+          type: string
+          enum: [last_turn_provider_usage]
+        measured_at:
+          type: string
+          format: date-time
+          description: UTC RFC3339 timestamp from this turn_usage row's created_at (millisecond precision).
+    SessionContextUsageResponse:
+      oneOf:
+        - $ref: '#/components/schemas/SessionContextUsageUnavailable'
+        - $ref: '#/components/schemas/SessionContextUsageSnapshot'
     CreateSessionResponse:
       type: object
       required: [session_id]
@@ -891,7 +939,11 @@ components:
                 same label/key). `meta` records turn-level orchestration facts:
                 `parallel` (true when any assistant round dispatched >=2 tool_calls)
                 and `sub_agent_invocations` (objects carrying stable instance id,
-                parent instance id, and dispatch order).
+                parent instance id, and dispatch order). Its additive
+                `context_tokens`, `max_context_tokens`, and `input_budget_tokens`
+                fields carry the last-round provider observation and the model
+                budgets resolved for this turn. The entire usage object is
+                persisted unchanged in `turn_usage.usage_json`.
 
                 Legacy flat top-level fields (`prompt_tokens`, `completion_tokens`,
                 `total_tokens`, `reasoning_tokens`) have been MOVED under `total`;
@@ -919,6 +971,18 @@ components:
                     parallel:
                       type: boolean
                       description: True when any assistant round dispatched >=2 tool_calls.
+                    context_tokens:
+                      type: integer
+                      minimum: 1
+                      description: Last LLM round provider prompt_tokens + completion_tokens, not cumulative spend; omitted without a positive observation.
+                    max_context_tokens:
+                      type: integer
+                      minimum: 1
+                      description: This turn's resolved model hard window; omitted when non-positive.
+                    input_budget_tokens:
+                      type: integer
+                      minimum: 1
+                      description: NewRequestBudget(max_context_tokens, max_completion_tokens).InputTokens for this turn (hard window minus output reserve and 4096 safety margin); omitted when non-positive.
                 error:
                   type: string
                   description: Present only when the turn completed with an error; the failure message.
@@ -2062,6 +2126,62 @@ paths:
               schema: {$ref: '#/components/schemas/UpdateTitleResponse'}
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/v1/sessions/{session_id}/context-usage:
+    get:
+      tags: [Session]
+      summary: Read the latest durable context-usage snapshot for an owned session.
+      description: |
+        API-partition-only endpoint. After JWT and session ownership checks,
+        reads exactly the latest MySQL turn_usage row by descending id. It
+        never reads Redis runtime status, invokes the agent, reconstructs
+        active context, or fills historical budgets from the current catalog.
+        Scheduled sessions are not exposed through this ordinary-session route.
+
+        Returns available:true only when the same row has positive provider
+        context_tokens, max_context_tokens, input_budget_tokens and complete
+        model/run/time metadata. With no row, legacy rows missing budget
+        metadata, or an incomplete/zero-context latest row, returns only
+        available:false and session_id; never falls back to an older valid row.
+
+        This is the last persisted turn's provider observation, not a live
+        next-request estimate or cumulative turn cost. During a running turn,
+        run_id/measured_at still identify the previous persisted turn. The done
+        SSE and best-effort usage write are not atomic: an immediate query
+        after done may briefly return the preceding row. Clients can compare
+        run_id to the just-completed run and retry using their refresh policy.
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: {type: string}
+          description: ID of the ordinary session to read.
+      responses:
+        '200':
+          description: Latest persisted context snapshot, or unavailable without snapshot fields.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionContextUsageResponse'}
+              examples:
+                available:
+                  value:
+                    available: true
+                    session_id: sess_1
+                    run_id: run_1
+                    model: historical-model
+                    context_tokens: 90000
+                    max_context_tokens: 200000
+                    input_budget_tokens: 159904
+                    remaining_tokens: 69904
+                    measurement_basis: last_turn_provider_usage
+                    measured_at: "2026-11-16T12:00:00.123Z"
+                unavailable:
+                  value: {available: false, session_id: sess_1}
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
