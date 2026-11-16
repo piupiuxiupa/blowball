@@ -56,7 +56,9 @@ Nacos 模式下 `-f/--config` 不参与业务配置读取，也不作为故障�
 - 返回配置字节及可安全记录的来源描述，例如文件路径或 `nacos:<namespace>/<group>/<data_id>`。
 - 通过面向 SDK 的窄接口隔离外部客户端，以便单元测试伪造成功、空内容、超时与错误。
 
-该包 SHALL NOT 导入 `pkg/config` 或 Scheduler 配置包，也不理解 YAML 字段。Nacos 调用使用 SDK client timeout 限定等待时间，不增加应用层后台重试或监听 goroutine。
+该包 SHALL NOT 导入 `pkg/config` 或 Scheduler 配置包，也不理解 YAML 字段。Nacos 调用使用 SDK client timeout 限定获取请求等待时间，不增加应用层后台重试或监听 goroutine；认证、初始 gRPC 建连和关闭使用 SDK 自身生命周期，client timeout 不是端到端墙钟时限。
+
+SDK v2.3.6 的 `DisableUseSnapShot` 只阻止故障时读取快照，仍会尝试写入快照，并优先探测 failover 文件。因此同时关闭快照回退并把 cache/log 路径指向不可作为配置目录的 null device，阻断配置落盘和旧 failover 读取；SDK 原始日志使用 no-op logger，避免写缓存失败时打印完整内容。HTTPS 认证使用标准 HTTP agent 的系统信任根，gRPC 显式启用 TLS 并保留证书验证；不使用无 CA 时跳过验证的 SDK HTTP TLS helper。gRPC 使用 server port +1000，部署方须同时提供认证 HTTP 与配置 gRPC 端口的 TLS 和系统 CA 信任。
 
 ### 3. 将现有 Load 拆为文件兼容包装与内容解析
 
@@ -85,7 +87,7 @@ Nacos Data ID 中保存当前服务完整 YAML，而不是公共片段。`${ENV_
 - 远程内容为空（包括 Data ID 不存在时 SDK 返回的空字符串）；
 - 环境展开、YAML 解码或业务校验失败。
 
-错误包含来源描述和底层错误，但不包含用户名、密码、完整 Data ID 内容或展开后的 YAML。启动日志可以记录非敏感来源和 Data ID，便于确认重启后实际取得的配置。
+错误包含来源描述和可安全输出的底层错误原因，但不包含用户名、密码、完整 Data ID 内容或展开后的 YAML。SDK 原始响应和错误可能回显凭据或内容，因此将其归类为认证/授权失败、超时或 SDK 连接/获取失败，不保留不安全错误链；内容解析错误移除 YAML 类型错误和值引用片段。启动日志可以记录非敏感来源和 Data ID，便于确认重启后实际取得的配置。
 
 显式 fail-fast 比最近成功快照更简单，也避免操作员修改 Nacos 后，服务因回退而静默使用旧版本。需要回滚时由操作员显式关闭 Nacos 并重启到受控的本地文件版本。
 

@@ -1,5 +1,10 @@
 # Standalone blowball Scheduler configuration (extract-scheduler-service).
 #
+# Local -f/--config loading remains the default. BLOWBALL_NACOS_ENABLED=true
+# loads this complete YAML from blowball-scheduler.yaml. Restart after publishing;
+# no hot listener, local snapshot, merge or automatic file fallback. Unknown keys
+# fail startup. Bootstrap/authentication/HTTPS/rollback: docs/nacos-config.md.
+#
 # The Scheduler owns `scheduled_tasks` / `scheduled_task_runs` only. It talks to
 # the main service over authenticated gRPC (mTLS by default): the API validates
 # owner/model/resource bindings, the Agent runtime endpoint accepts and reports
