@@ -53,7 +53,7 @@
 - **THEN** 该文件按产物规则处理；若已有逐字节相同的最新版本，则复用该 `version_id`
 
 ### Requirement: 产物版本快照
-系统 SHALL 在 turn 结束时为本轮每个产物创建版本快照：将文件内容上传至 office-vers 服务（`POST /documents/{user_id}/{path}`，位于用户工作空间之外），记录其返回的 `version_id`，并在版本索引中记录 `(user_id, path, version_id, size, mime, created_at)`。同一 `path` 的新快照内容与该 path 最新版本完全一致时 SHALL 复用既有 `version_id` 而不上传（去重在本服务侧完成）。未配置版本服务时 SHALL 降级为仅发产物事件、不携带 version_id。
+系统 SHALL 在 turn 结束时为本轮每个产物创建版本快照：将文件内容上传至 office-vers 服务（`POST /documents/{user_id}/{path}`，位于用户工作空间之外），记录其返回的 `version_id`，并在版本索引中记录 `(user_id, path, version_id, size, mime, created_at)`。同一 `path` 的新快照内容与该 path 最新版本完全一致时 SHALL 复用既有 `version_id` 而不上传（去重在本服务侧完成）。版本服务地址由 `artifact.version_service_url` 配置（由 `onlyoffice.version_service_url` 迁移而来，旧 key 在配置加载时以迁移指引拒绝）；未配置时 SHALL 降级为仅发产物事件、不携带 version_id。
 
 #### Scenario: Snapshot created for new artifact
 - **WHEN** turn 结束且产物 `reports/a.docx` 是首次产出
@@ -72,7 +72,7 @@
 - **THEN** 快照内容存储于 office-vers 服务（不在用户工作空间目录树内），agent 无法通过 `xizhi_*` 或 bash 沙箱读写版本库
 
 #### Scenario: Version store unconfigured degrades gracefully
-- **WHEN** `onlyoffice.version_service_url` 未配置且 turn 产出了文件
+- **WHEN** `artifact.version_service_url` 未配置且 turn 产出了文件
 - **THEN** artifact 事件照常发出但不携带 version_id，不产生快照
 
 ### Requirement: artifact 流事件

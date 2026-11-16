@@ -1,0 +1,81 @@
+# per-service-config Specification
+
+## Purpose
+
+定义 `blowball-api` 与 `blowball-agent` 的分服务配置文件契约：各自加载仅属于本服务的配置模板、角色独占段落与未知 key 在加载时 fail-fast、已迁移 key 以迁移指引拒绝，以及双份共享字段保持一致的跨服务契约。
+## Requirements
+### Requirement: Per-service configuration files
+
+`blowball-api` 与 `blowball-agent` SHALL 各自加载**仅属于本服务**的配置文件（`-f/--config`，默认 `config.yaml`）。仓库 SHALL 在 `services/apiserver/config.example.yaml` 与 `services/agent/config.example.yaml` 提供两个服务的配置模板（对齐 `services/scheduler/config.example.yaml` 先例），SHALL NOT 再提供根级统一 `config.example.yaml`。每份模板 SHALL 只含该服务真正用到的段落，并在双份必一致字段处显式标注。
+
+#### Scenario: api 服务加载自身配置文件
+- **WHEN** `blowball-api -f /etc/blowball/api.yaml` 启动
+- **THEN** 系统以 api 角色校验并加载该文件，不读取 agent 配置
+
+#### Scenario: agent 服务加载自身配置文件
+- **WHEN** `blowball-agent -f /etc/blowball/agent.yaml` 启动
+- **THEN** 系统以 agent 角色校验并加载该文件，不读取 api 配置
+
+#### Scenario: 仓库不再提供根级统一 example
+- **WHEN** 检查仓库根目录
+- **THEN** 不存在 `config.example.yaml`；两个服务的模板分别位于 `services/apiserver/` 与 `services/agent/`
+
+### Requirement: Role-exclusive configuration sections
+
+每个服务的配置文件 SHALL NOT 含有对方角色独占的段落或子 key。违反时配置加载 SHALL fail-fast，错误信息指明该段落/子 key 属于哪个服务。归属矩阵（子 key 级，详见 design）：
+
+- **仅 api 配置**：`server.port`、`auth`、`onlyoffice`（全段）、`artifact.max_snapshot_bytes`（api 仅允许 `artifact.version_service_url`）。
+- **仅 agent 配置**：`server.agent_port`、`openai.api_key`/`base_url`/`title_model`/`stream_idle_timeout`、`messages.max_input_tokens` 与队列准入字段（`queue` 除 `enabled` 外）、`agents`、`tools`、`mcp`、`memory`、`scheduled_runtime`、`mcp_market`。
+- **双份允许**：`mysql`、`redis`、`jwt`、`storage`、`landlock`、`logging`、`internal_rpc`、`scheduled_tasks`（解析性遗留，`enabled: true` 双方均拒绝）、`scheduled_resources`、`skill_market`、`openai.models`/`default_model`/`default_reasoning_effort`、`messages.queue.enabled`、`artifact.version_service_url`。
+
+#### Scenario: api 配置出现 agent 独占段落被拒绝
+- **WHEN** api 服务的配置文件包含 `agents:` 段
+- **THEN** 启动失败，错误信息指明 `agents` 属于 agent 服务配置
+
+#### Scenario: agent 配置出现 api 独占段落被拒绝
+- **WHEN** agent 服务的配置文件包含 `onlyoffice:` 段或 `auth:` 段
+- **THEN** 启动失败，错误信息指明该段属于 api 服务配置
+
+#### Scenario: 端口 key 各归各文件
+- **WHEN** agent 配置包含 `server.port`，或 api 配置包含 `server.agent_port`
+- **THEN** 启动失败，错误信息说明本服务监听的端口 key 与监听行为
+
+#### Scenario: api 配置不携带 LLM 凭据
+- **WHEN** api 服务的配置文件包含 `openai.api_key`
+- **THEN** 启动失败，错误信息指明该字段属于 agent 服务配置
+
+### Requirement: Strict unknown-key rejection
+
+任一服务的配置文件中出现配置 schema 之外的 key（包括拼写错误的段落名或子 key）SHALL 在加载时失败，错误信息包含该 key 的位置。未知 key SHALL NOT 被静默忽略。
+
+#### Scenario: 拼错的段落名被拒绝
+- **WHEN** 配置文件包含拼错的顶层段落（如 `mysqll:`）
+- **THEN** 启动失败，错误信息指出未知 key `mysqll`
+
+#### Scenario: 拼错的子 key 被拒绝
+- **WHEN** 配置文件在合法段落下包含 schema 外子 key（如 `jwt.secrett`）
+- **THEN** 启动失败，错误信息指出 `jwt.secrett` 为未知字段
+
+### Requirement: Removed configuration keys fail with migration guidance
+
+已迁移/移除的配置 key 出现在任一服务的配置文件中 SHALL fail-fast 并给出迁移指引。`onlyoffice.version_service_url`（已迁移至 `artifact.version_service_url`）SHALL 按此规则拒绝。
+
+#### Scenario: 旧 version_service_url 报错带迁移指引
+- **WHEN** 任一服务的配置文件在 `onlyoffice:` 段内包含 `version_service_url`
+- **THEN** 启动失败，错误信息指引改用 `artifact.version_service_url`
+
+### Requirement: Cross-service duplicated configuration contract
+
+两份配置共同携带的字段（`mysql`、`redis`、`jwt`、`storage`、`openai.models` 目录、`internal_rpc` 安全材料与 `scheduler_endpoint`、`scheduled_resources`、`skill_market`）SHALL 保持一致；两份 example 模板 SHALL 在这些字段处标注"必须与另一服务一致"。系统 SHALL NOT 在运行时做跨文件一致性校验（单服务加载时不可见对方文件）；不一致 SHALL 以既有显性失败暴露，而非静默行为分叉。
+
+#### Scenario: jwt.secret 不一致时令牌被对端拒绝
+- **WHEN** 两份配置的 `jwt.secret` 不一致，用户经 api 登录取得 token 后向 agent 发送流式消息请求
+- **THEN** agent 返回 401，token 无法跨服务使用
+
+#### Scenario: openai.models 目录不一致时发送被拒
+- **WHEN** api 配置的模型目录含 `foo` 而 agent 配置不含，用户在 `/api/v1/models` 选中 `foo` 后发送消息
+- **THEN** 发送请求返回 400 INVALID_MODEL（agent 侧执行目录为准）
+
+#### Scenario: example 模板标注必一致字段
+- **WHEN** 检查两份 example 模板中 `mysql`、`redis`、`jwt`、`openai.models` 等双份字段
+- **THEN** 模板注释显式标注这些字段必须与另一服务的配置保持一致

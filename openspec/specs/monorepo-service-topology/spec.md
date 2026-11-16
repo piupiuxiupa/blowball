@@ -39,18 +39,6 @@
 - **WHEN** 检查被 apiserver 与 agent(或 scheduler)共同导入的包位置
 - **THEN** 这些包位于根 pkg/ 下,而非任一服务的 internal/
 
-### Requirement: Development monolith retained
-
-根 `cmd/blowball` SHALL 保留为开发用单体:`serve` 子命令维持 `--role all|api|agent` 角色(默认 all)与 `seed` 子命令,flag 与配置格式与重组前完全一致。单体 SHALL 通过组合各服务的导出装配包实现,SHALL NOT 复制服务 wiring。
-
-#### Scenario: 单体行为与重组前一致
-- **WHEN** 运行根 cmd/blowball serve(默认角色)
-- **THEN** 在 server.port 注册完整 API+Agent 路由,行为与重组前 --role all 逐项一致
-
-#### Scenario: 单体复用服务装配包
-- **WHEN** 检查 cmd/blowball 的依赖
-- **THEN** 它导入 services/apiserver 与 services/agent 的导出装配包,不直接导入服务 internal 包,不持有独立 wiring 副本
-
 ### Requirement: office-vers incorporated
 
 office-vers 服务源码 SHALL 迁入 `services/officevers/`,import 路径 SHALL 重写为主 module 路径,其 openspec specs SHALL 原名义并入根 `openspec/specs/`。其运行时部署形态(URL、端口、容器)SHALL 不因迁入而改变。
