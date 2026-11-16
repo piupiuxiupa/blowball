@@ -5,6 +5,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"regexp"
@@ -99,9 +100,23 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scheduler config: read %s: %w", path, err)
 	}
+	return parse(raw, path)
+}
+
+// Parse expands and validates Scheduler configuration content. source identifies
+// the local file or remote Data ID in errors without logging the content.
+func Parse(raw []byte, source string) (*Config, error) {
+	cfg, err := parse(raw, source)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler config %q: %w", source, mainconfig.RedactParseError(err))
+	}
+	return cfg, nil
+}
+
+func parse(raw []byte, source string) (*Config, error) {
 	var tree map[string]any
 	if err := yaml.Unmarshal(raw, &tree); err != nil {
-		return nil, fmt.Errorf("scheduler config: parse %s: %w", path, err)
+		return nil, fmt.Errorf("scheduler config: parse %s: %w", source, err)
 	}
 	expanded := expandTree(tree)
 	data, err := yaml.Marshal(expanded)
@@ -109,7 +124,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("scheduler config: re-encode: %w", err)
 	}
 	var cfg Config
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("scheduler config: decode: %w", err)
 	}
 	cfg.applyDefaults()
