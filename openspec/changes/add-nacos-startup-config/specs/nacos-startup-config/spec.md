@@ -98,6 +98,10 @@ Nacos 模式下，bootstrap 错误、连接或认证失败、获取超时、SDK 
 - **WHEN** 含数据库密码或 JWT secret 的 Nacos YAML 校验失败
 - **THEN** 返回错误包含远程来源和具体校验原因，但不包含密码、secret 或完整配置内容
 
+#### Scenario: 多行类型错误不泄漏展开后的密钥
+- **WHEN** api、agent 或 scheduler 解析含内嵌反引号的多行 YAML 值时发生类型错误
+- **THEN** 返回错误保留来源和类型错误原因，但不包含原始值、环境展开后的密钥或未脱敏的错误链
+
 #### Scenario: Nacos 认证失败不泄漏凭据
 - **WHEN** Nacos 用户名或密码错误导致获取失败
 - **THEN** 错误指出获取或认证失败及目标来源，但不记录密码

@@ -89,6 +89,22 @@ func TestParseConfigErrorsDoNotEchoValues(t *testing.T) {
 	}
 }
 
+func TestParseConfigMultilineErrorsDoNotEchoSecrets(t *testing.T) {
+	t.Setenv("PARSE_MULTILINE_SECRET", "MAY_LEAK_SECRET_expanded_value")
+	const body = "mysql:\n  dsn: !!int |-\n    prefix`${PARSE_MULTILINE_SECRET}\n    suffix\n"
+	for _, role := range []Role{RoleAPI, RoleAgent} {
+		t.Run(string(role), func(t *testing.T) {
+			_, err := Parse([]byte(body), "nacos:public/BLOWBALL/test.yaml", role)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "nacos:public/BLOWBALL/test.yaml")
+			assert.Contains(t, err.Error(), "yaml:")
+			for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+				assert.NotContains(t, cause.Error(), "MAY_LEA")
+			}
+		})
+	}
+}
+
 func TestParseConfigAnchorErrorsDoNotEchoSecrets(t *testing.T) {
 	t.Setenv("PARSE_ANCHOR_SECRET", "*MAY_LEAK_ANCHOR_SECRET")
 	for _, tt := range []struct {

@@ -6,8 +6,8 @@ import (
 )
 
 var (
-	yamlUnmarshalValue = regexp.MustCompile(`cannot unmarshal .+ into `)
-	yamlDecodeValue    = regexp.MustCompile(`cannot decode .+ as a `)
+	yamlUnmarshalValue = regexp.MustCompile(`(?s)cannot unmarshal .+ into `)
+	yamlDecodeValue    = regexp.MustCompile(`(?s)cannot decode .+ as a `)
 	quotedErrorValue   = regexp.MustCompile("\"(?:\\\\.|[^\"\\\\])*\"|`[^`]*`|'[^']*'")
 )
 

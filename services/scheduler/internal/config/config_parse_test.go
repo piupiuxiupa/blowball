@@ -71,6 +71,7 @@ func TestParseErrorsDoNotEchoValues(t *testing.T) {
 		{name: "wrong mysql shape", body: strings.Replace(plaintextConfig, "mysql:\n  dsn: \"user:pass@tcp(127.0.0.1:3306)/db\"", "mysql: MAY_LEAK_SECRET_raw_value", 1)},
 		{name: "expanded invalid bound", body: plaintextConfig + "  max_concurrent: ${SCHEDULER_PARSE_SECRET}\n"},
 		{name: "explicit invalid YAML tag", body: strings.Replace(plaintextConfig, "\"user:pass@tcp(127.0.0.1:3306)/db\"", "!!int MAY_LEAK_SECRET_raw_value", 1)},
+		{name: "multiline value with embedded backtick", body: "mysql:\n  dsn: !!int |-\n    prefix`MAY_LEAK_SECRET_raw_value\n    suffix\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Parse([]byte(tt.body), "nacos:public/BLOWBALL/test.yaml")
