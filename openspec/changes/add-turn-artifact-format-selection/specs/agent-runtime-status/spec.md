@@ -128,3 +128,8 @@ Redis miss、状态锚点校验失败、旧 before-user 锚点格式和 compacti
 - **WHEN** 当前真实用户消息带图片且其后存在 current_status
 - **THEN** `collectLiveMessages`、附件内联和 durable/live 匹配仍选择真实用户消息
 - **AND** 最新状态及其格式偏好不被误当作 live canonical 用户内容
+
+#### Scenario: 未标记压缩 hook 的回退对齐排除状态
+- **WHEN** 压缩 hook 返回保留当前 canonical 用户行的投影，但尚未恢复 live 字段，原 active transcript 包含 current_status 或 tool_budget
+- **THEN** 回退对齐仅使用排除 synthetic 状态的 source，当前用户只恢复一次，图片与 runtime prefix 保留在原 retained slot，工具单元顺序不变
+- **AND** preflight 压缩后的真实当前用户之后仍追加携带当轮格式偏好的最新 current_status

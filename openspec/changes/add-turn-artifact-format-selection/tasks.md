@@ -19,6 +19,7 @@
 - [x] 3.2 扩展回放协议校验：after-user 与 after-tool 锚点互斥、角色/位置/序号有效且每项恰好插入一次；`tool_budget` 行为不变，active transcript 继续满足 append-only 和工具配对约束。
 - [x] 3.3 将旧 `before_client_msg_id` current-status 日志视为旧格式并作废整份日志、best-effort 清理后开启新缓存纪元；覆盖升级、混部/回滚形状和清理失败不影响 durable history 或 turn 的测试。
 - [x] 3.4 更新 current-status 后的 live overlay、terminal response、SubAgent snapshot 与 compaction 投影测试，确认 synthetic 状态仍被排除且当前真实用户图片可准确恢复。
+- [x] 3.5 补充未标记 hook 的 preflight 与 after-tool 回退对齐回归：排除 source 状态，当前用户不重复，图片、runtime prefix、工具单元及最新格式偏好保持原语义。
 
 ## 4. 契约与回归验证
 

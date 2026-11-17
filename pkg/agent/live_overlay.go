@@ -270,7 +270,7 @@ func collectLiveMessages(original []Message) []Message {
 // restoreLiveMessages is the fallback for a hook that returned a projection
 // without explicitly marking its live overlay as applied.
 func restoreLiveMessages(source, projected, live []Message) []Message {
-	return ApplyLiveOverlay(source, projected, live)
+	return ApplyLiveOverlay(durableMessages(source), projected, live)
 }
 
 // callCompactionHook gives one hook invocation an explicit "durable overlay

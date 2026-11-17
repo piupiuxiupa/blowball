@@ -71,6 +71,8 @@ user（cache-only，RuntimeStatus=current_status）
 
 compaction 清理旧状态并重建最新 `current_status` 时，必须继续使用同一个 turn 的已解析选择，不能因 synthetic 状态被排除出 compaction 输入而丢失偏好。`newCurrentStatusForRequest` 的保守测量消息和 compaction 的状态开销预留均包含实际格式块，估算候选使用与最终请求相同的消息顺序。
 
+未设置 live-overlay-applied 标记的压缩 hook 走 source-alignment 回退时，先按 `RuntimeStatus` 类型标记排除 mutable round 中的 synthetic 状态，再与 canonical retained tail 对齐；不能让 after-user 状态或尾部 tool_budget 把仍保留的当前用户误判为已被压缩并重复追加。
+
 持久化继续消费原始 `content`，因此 MySQL、`msgs:{session_id}`、SSE 用户记录、标题、memory recall/capture 和 durable 历史重建只看到用户原文。格式块只进入 cache-only runtime-status 内容及实际 LLM 请求捕获。
 
 ### D3: current_status 使用 after-user canonical 锚点

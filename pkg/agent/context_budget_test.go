@@ -181,6 +181,55 @@ func TestConfucius_PreflightCompactionPreservesLiveCurrentMessage(t *testing.T) 
 	assert.True(t, found, "preflight compaction must retain live inline images for the current turn")
 }
 
+func TestConfucius_PreflightCompactionDoesNotDuplicateRetainedCurrentMessage(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		images bool
+		prefix bool
+	}{
+		{name: "plain"},
+		{name: "inline image", images: true},
+		{name: "runtime prefix", prefix: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newFake(fakeResponse{content: "answer", finishReason: "stop"})
+			c := newTestConfucius(t, client, nil)
+			c.maxRounds = 1
+			c.turn.MaxContextTokens = 8000
+			c.turn.MaxCompletionTokens = 100
+			anchor := Message{Role: "user", Content: "anchor"}
+			canonical := Message{Role: "user", Content: "current question"}
+			current := canonical
+			if tt.images {
+				current.Images = []MessageImage{{AttachmentID: "att-current", MIMEType: "image/png", Data: []byte{1, 2, 3}}}
+			}
+			if tt.prefix {
+				current.Content = "resource manifest\n\n" + canonical.Content
+				current.CanonicalContent = canonical.Content
+			}
+			compacted := false
+			c.SetRoundHook(func(context.Context, Usage) []Message {
+				compacted = true
+				return []Message{anchor, {Role: "user", Content: FrameCompactedSummary("checkpoint")}, canonical}
+			})
+			ctx := WithArtifactOutputPreference(t.Context(), ArtifactOutputPreference{Format: "pdf", Extension: ".pdf"})
+			_, _, _, _, err := runConfuciusAndCollectContext(t, c, []Message{
+				anchor,
+				{Role: "assistant", Content: strings.Repeat("x", 30000)},
+				current,
+			}, ctx)
+			require.NoError(t, err)
+			require.True(t, compacted)
+			require.Equal(t, 1, client.requestCount())
+			messages := client.calls[0].Messages
+			require.Len(t, messages, 5, "system, anchor, checkpoint, one current user and one fresh status")
+			assert.Equal(t, current, messages[3], "restore the live fields in the retained user slot")
+			assert.Equal(t, RuntimeStatusCurrent, messages[4].RuntimeStatus)
+			assert.Contains(t, messages[4].Content, "format: pdf")
+		})
+	}
+}
+
 func TestRestoreLiveMessages_UsesUniqueAttachmentPlaceholders(t *testing.T) {
 	live := Message{
 		Role:    "user",

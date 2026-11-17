@@ -256,6 +256,40 @@ func TestCallCompactionHook_UnmarkedFallbackKeepsCurrentDuplicate(t *testing.T) 
 		"without the marker, source alignment must preserve the current occurrence despite an older same-content message")
 }
 
+func TestCallCompactionHook_UnmarkedFallbackExcludesRuntimeStatus(t *testing.T) {
+	anchor := Message{Role: "user", Content: "anchor"}
+	canonical := Message{Role: "user", Content: "current question"}
+	current := canonical
+	current.Images = []MessageImage{{AttachmentID: "att-current", MIMEType: "image/png", Data: []byte{1, 2, 3}}}
+	assistant := Message{Role: "assistant", ToolCalls: []ToolCall{{
+		ID: "call-1", Function: ToolCallFunction{Name: "lookup", Arguments: `{}`},
+	}}}
+	result := Message{Role: "tool", ToolCallID: "call-1", Name: "lookup", Content: "result"}
+	source := []Message{
+		anchor,
+		{Role: "assistant", Content: "older answer"},
+		current,
+		{Role: "user", Content: "status", RuntimeStatus: RuntimeStatusCurrent},
+		assistant,
+		result,
+		{Role: "user", Content: "budget", RuntimeStatus: RuntimeStatusToolBudget},
+	}
+	original := append([]Message(nil), source...)
+	projected := []Message{anchor, {Role: "user", Content: FrameCompactedSummary("checkpoint")}, canonical, assistant, result}
+
+	got := callCompactionHook(t.Context(), source, []Message{current}, func(context.Context) []Message {
+		return projected
+	})
+
+	require.Len(t, got, 5)
+	assert.Equal(t, current, got[2])
+	assert.Equal(t, []Message{assistant, result}, got[3:], "keep the tool unit after the current user")
+	assert.Equal(t, original, source, "filtering must not mutate the active transcript")
+	for _, message := range got {
+		assert.Empty(t, message.RuntimeStatus)
+	}
+}
+
 func TestCollectLiveMessages_UsesCurrentUserAfterToolRound(t *testing.T) {
 	original := []Message{
 		{Role: "user", Content: "anchor"},
