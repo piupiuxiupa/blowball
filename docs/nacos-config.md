@@ -212,6 +212,8 @@ Scheduler 当前对两个 main-service 连接使用同一 TLS 配置；根据现
 
 角色独占段、未知 key、移除字段迁移提示、默认值和必填校验对远程内容同样生效。Scheduler 现在也拒绝未知 key：以前被静默忽略的拼写错误会阻止启动，应先修正。解析错误包含来源及字段/原因，省略配置值片段（YAML 类型错误也可能回显截断密钥，因此不能原样转发）。
 
+复合映射键的 `invalid map key` 错误同样移除完整值表示，包括未加引号的数值和布尔值。启动认证 HTTP 连接禁用 keep-alive，避免异常代理或服务端在 `Content-Length` 之外发送的 token 字节进入标准库日志；这一保护不依赖 SDK 静默日志，也不关闭进程全局日志。
+
 ### 结构化输出共享校验标志
 
 `openai.any_output_schema` 是 API/Agent 必须一致的布尔标志，默认 `false`；实际 `agents.confucius.output_schema` 和 `agents.subagent.output_schema` 仍只放在 Agent 配置中。任一 schema 非空时，两份配置都须设为 `true`，并保持 `default_reasoning_effort: none`。API 据此在保存定时任务前拒绝非 `none` effort，与 Agent 执行准入保持一致。

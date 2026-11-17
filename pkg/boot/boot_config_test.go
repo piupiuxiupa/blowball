@@ -61,6 +61,38 @@ func TestLoadConfigUsesSharedSource(t *testing.T) {
 	}
 }
 
+func TestLoadConfigRedactsExpandedCompositeMapKey(t *testing.T) {
+	for _, role := range []config.Role{config.RoleAPI, config.RoleAgent} {
+		t.Run(string(role), func(t *testing.T) {
+			for _, name := range []string{
+				"BLOWBALL_NACOS_ENABLED", "BLOWBALL_NACOS_SERVER_ADDR",
+				"BLOWBALL_NACOS_SCHEME", "BLOWBALL_NACOS_CONTEXT_PATH",
+				"BLOWBALL_NACOS_NAMESPACE_ID", "BLOWBALL_NACOS_GROUP",
+				"BLOWBALL_NACOS_DATA_ID", "BLOWBALL_NACOS_USERNAME",
+				"BLOWBALL_NACOS_PASSWORD", "BLOWBALL_NACOS_TIMEOUT",
+			} {
+				t.Setenv(name, "")
+			}
+			const secret = "1234567890123456"
+			t.Setenv("STARTUP_TEST_NUMERIC_SECRET", secret)
+			server := configsourcetest.NewServer(t, "mysql:\n  dsn:\n    ? [${STARTUP_TEST_NUMERIC_SECRET}]\n    : ignored\n")
+			t.Setenv("BLOWBALL_NACOS_ENABLED", "true")
+			t.Setenv("BLOWBALL_NACOS_SERVER_ADDR", server.Address())
+			t.Setenv("BLOWBALL_NACOS_TIMEOUT", "1s")
+
+			cfg, source, err := LoadConfig("missing-local.yaml", role)
+			require.Error(t, err)
+			assert.Nil(t, cfg)
+			assert.Contains(t, err.Error(), source)
+			assert.Contains(t, err.Error(), "invalid map key: [redacted]")
+			assert.NotContains(t, err.Error(), secret)
+			assert.NotContains(t, err.Error(), "STARTUP_TEST_NUMERIC_SECRET")
+			assert.Len(t, server.Queries(), 1)
+			assert.Zero(t, server.ActiveStreams())
+		})
+	}
+}
+
 func TestLoadConfigLocalCompatibility(t *testing.T) {
 	disableNacos(t)
 	t.Setenv("STARTUP_TEST_JWT", "test-jwt")

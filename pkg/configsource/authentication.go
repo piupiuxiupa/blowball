@@ -35,7 +35,11 @@ func newAuthenticationAgent() *authenticationAgent {
 		ctx: ctx, cancel: cancel,
 		cache: true,
 		client: http.Client{
-			Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true},
+			Transport: &http.Transport{
+				Proxy:             http.ProxyFromEnvironment,
+				ForceAttemptHTTP2: true,
+				DisableKeepAlives: true,
+			},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return errors.New("authentication redirects are not allowed")
 			},

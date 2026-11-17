@@ -31,3 +31,21 @@ func TestRedactParseError_MultilineValues(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactParseError_CompositeMapKeys(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body string
+	}{
+		{name: "numeric sequence", body: "yaml: invalid map key: []interface {}{1234567890123456}"},
+		{name: "boolean sequence", body: "yaml: invalid map key: []interface {}{true}"},
+		{name: "mixed mapping", body: `yaml: invalid map key: map[interface {}]interface {}{"MAY_LEAK_SECRET":1234567890123456}`},
+		{name: "multiline", body: "yaml: invalid map key: []interface {}{\n1234567890123456,\ntrue}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := RedactParseError(errors.New(tt.body))
+			assert.EqualError(t, err, "yaml: invalid map key: [redacted]")
+			assert.Nil(t, errors.Unwrap(err), "the sensitive cause must not be retained")
+		})
+	}
+}

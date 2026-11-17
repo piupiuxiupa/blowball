@@ -112,6 +112,14 @@ Nacos 模式下，bootstrap 错误、连接或认证失败、获取超时、SDK 
 - **WHEN** Nacos 用户名或密码错误导致获取失败
 - **THEN** 错误指出获取或认证失败及目标来源，但不记录密码
 
+#### Scenario: 复合映射键错误不泄漏未加引号的值
+- **WHEN** Nacos YAML 的复合映射键包含环境展开后的数值或布尔值并导致 `invalid map key` 错误
+- **THEN** 返回错误保留来源及错误类别，但不包含复合键的原始值表示或未脱敏的错误链
+
+#### Scenario: 认证响应的额外 token 字节不进入标准日志
+- **WHEN** HTTP/1.1 认证服务端或代理在声明的 `Content-Length` 之外发送含 token 的额外字节
+- **THEN** 启动认证连接不进入空闲复用状态，额外字节不通过标准库日志输出，且不改变进程全局日志设置
+
 ### Requirement: Scope limited to YAML-configured services
 
 本能力 SHALL 仅覆盖 `blowball-api`、`blowball-agent` 与 `blowball-scheduler`。`officevers` SHALL 保持现有 flags/env 配置方式，本变更 SHALL NOT 为其增加 Nacos 启动依赖。

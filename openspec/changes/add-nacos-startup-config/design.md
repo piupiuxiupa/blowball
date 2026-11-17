@@ -60,6 +60,8 @@ Nacos 模式下 `-f/--config` 不参与业务配置读取，也不作为故障�
 
 SDK v2.3.6 的 `DisableUseSnapShot` 只阻止故障时读取快照，仍会尝试写入快照，并优先探测 failover 文件。因此同时关闭快照回退并把 cache/log 路径指向不可作为配置目录的 null device，阻断配置落盘和旧 failover 读取；SDK 原始日志使用 no-op logger，避免写缓存失败时打印完整内容。HTTPS 认证使用系统信任根并拒绝所有重定向，gRPC 显式启用 TLS 并保留证书验证；不使用无 CA 时跳过验证的 SDK HTTP TLS helper。SDK 的 SecurityProxy 会忽略 HTTP 登录错误，因此配置用户名后在创建客户端前用受控 HTTP agent 校验一次登录，初始 SDK 登录复用该成功响应；后续认证失败同样必须传播，不能因 gRPC 放行而继续。gRPC 使用 server port +1000，部署方须同时提供认证 HTTP 与配置 gRPC 端口的 TLS 和系统 CA 信任。
 
+启动认证 HTTP Transport 禁用 keep-alive，防止异常 HTTP/1.1 响应在声明的 `Content-Length` 之后发送的 token 字节被标准库空闲连接读取循环记录。此边界不依赖 SDK no-op logger，不关闭或修改进程的全局日志输出。
+
 ### 3. 将现有 Load 拆为文件兼容包装与内容解析
 
 `pkg/config` 增加面向字节内容的解析入口，参数包含内容、来源描述和 api/agent 角色。原 `Load(path, role)` 保留为“读文件 + 调用解析入口”的兼容包装，现有测试和文件模式调用不需要改变语义。
@@ -88,6 +90,8 @@ Nacos Data ID 中保存当前服务完整 YAML，而不是公共片段。`${ENV_
 - 环境展开、YAML 解码或业务校验失败。
 
 错误包含来源描述和可安全输出的底层错误原因，但不包含用户名、密码、完整 Data ID 内容或展开后的 YAML。SDK 原始响应和错误可能回显凭据或内容，因此将其归类为认证/授权失败、超时或 SDK 连接/获取失败，不保留不安全错误链；内容解析错误移除 YAML 类型错误和值引用片段，覆盖多行值与内嵌反引号，不能仅依赖引号扫描。启动日志可以记录非敏感来源和 Data ID，便于确认重启后实际取得的配置。
+
+YAML 的 `invalid map key:` 诊断包含复合键的完整值表示，其中数字和布尔值没有引号；共享脱敏函数移除该诊断后的完整值表示，只保留错误类别和外层来源描述。
 
 显式 fail-fast 比最近成功快照更简单，也避免操作员修改 Nacos 后，服务因回退而静默使用旧版本。需要回滚时由操作员显式关闭 Nacos 并重启到受控的本地文件版本。
 

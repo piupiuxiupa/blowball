@@ -34,3 +34,10 @@
 - [x] 5.2 运行配置来源、主服务配置、boot、apiserver 与 Scheduler 的聚焦测试和 race 检查，覆盖本地兼容、Nacos 成功、空内容、失败不回退、seed 一致性与敏感信息脱敏。
 - [x] 5.3 运行 `make test`、`make lint` 与 `make build-all`，确认全量测试、vet 和三个服务构建通过，且未提交 `bin/`、真实配置或运行时产物。
 - [x] 5.4 对照 `nacos-startup-config` 与 `per-service-config` 的每个场景核对实现和测试证据，确认未引入热更新、配置合并、HTTP/API/schema 变更或 `officevers` 行为变化。
+
+## 6. 启动敏感信息边界修复
+
+- [x] 6.1 在 `pkg/config/parse_error.go` 对 `invalid map key:` 的完整值表示脱敏；在 `pkg/config/parse_error_test.go` 和 `pkg/boot/boot_config_test.go` 覆盖未加引号的数值、布尔值和 Nacos 环境展开，保留错误类别并确认单次获取及客户端关闭。
+- [x] 6.2 在 `pkg/configsource/authentication.go` 禁用启动认证 HTTP keep-alive；在 `pkg/configsource/authentication_test.go` 覆盖超出 `Content-Length` 的 token 字节，确认请求关闭连接、不输出原始 token，且仍只登录及获取一次。
+- [x] 6.3 完成两项代码、回归测试及设计/规格/运行文档后，执行 `gofmt`、聚焦 race 测试、原边界复现、`make test`、`make lint` 和 OpenSpec 校验；创建限定范围的修复提交，保留已有 Makefile 修改。
+  - 相关 change/spec 的严格校验通过；全量规格校验的 `agent-mcp-configuration`、`interrupted-turn-persistence`、`xizhi-list-files`、`xizhi-tree` 四项既有失败未修改。
