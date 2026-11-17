@@ -17,7 +17,7 @@ func TestRuntimeStatus_AppendListIsIdempotentAndTTLBound(t *testing.T) {
 	ctx := context.Background()
 	first := model.RuntimeStatus{
 		StatusID: "trace-1:0:current", Kind: agent.RuntimeStatusCurrent,
-		Content: "original", Seq: 1, BeforeClientMsgID: "trace-1:0",
+		Content: "original", Seq: 1, AfterClientMsgID: "trace-1:0",
 	}
 	second := model.RuntimeStatus{
 		StatusID: "trace-1:1:tool", Kind: agent.RuntimeStatusToolBudget,
@@ -48,7 +48,7 @@ func TestDelSessionCache_ClearsRuntimeStatus(t *testing.T) {
 	ctx := context.Background()
 	entry := model.RuntimeStatus{
 		StatusID: "trace-1:0:current", Kind: agent.RuntimeStatusCurrent,
-		Content: "status", Seq: 1, BeforeClientMsgID: "trace-1:0",
+		Content: "status", Seq: 1, AfterClientMsgID: "trace-1:0",
 	}
 	require.NoError(t, store.AppendRuntimeStatus(ctx, "s-1", entry))
 	require.NoError(t, store.DelSessionCache(ctx, "s-1"))
@@ -65,7 +65,7 @@ func TestRuntimeStatus_ClearDeletesEntriesAndIDRegistry(t *testing.T) {
 	ctx := context.Background()
 	entry := model.RuntimeStatus{
 		StatusID: "trace-1:0:current", Kind: agent.RuntimeStatusCurrent,
-		Content: "status", Seq: 1, BeforeClientMsgID: "trace-1:0",
+		Content: "status", Seq: 1, AfterClientMsgID: "trace-1:0",
 	}
 	require.NoError(t, store.AppendRuntimeStatus(ctx, "s-1", entry))
 	require.NoError(t, store.ClearRuntimeStatus(ctx, "s-1"))

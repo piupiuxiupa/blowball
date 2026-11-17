@@ -222,9 +222,9 @@ consumer:
 	assert.Equal(t, "system", req.Messages[0].Role)
 	assert.Contains(t, req.Messages[0].Content, "confucius")
 	assert.Equal(t, "user", req.Messages[1].Role)
-	assert.Contains(t, req.Messages[1].Content, "<current_status>")
+	assert.Equal(t, "hi", req.Messages[1].Content)
 	assert.Equal(t, "user", req.Messages[2].Role)
-	assert.Equal(t, "hi", req.Messages[2].Content)
+	assert.Contains(t, req.Messages[2].Content, "<current_status>")
 }
 
 func TestOrchestrator_DoneContextBudget(t *testing.T) {

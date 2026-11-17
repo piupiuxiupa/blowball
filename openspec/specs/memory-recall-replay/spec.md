@@ -11,7 +11,7 @@ When a memory-enabled turn's recall produces at least one new entry, the system 
 
 #### Scenario: First turn persists and replays the pair
 - **WHEN** the first memory-enabled turn of a session recalls entries
-- **THEN** the sent context ends with `tool(recall_memories)` result, then the user message, and the persisted rows for the session contain the placeholder, tool-call, and user rows in that order
+- **THEN** the durable canonical context ends with `tool(recall_memories)` result and the user message, the persisted rows contain the placeholder, tool-call, and user rows in that order, and cache-only current status follows the user message
 
 #### Scenario: The pair is not offered as a callable tool
 - **WHEN** a turn with recall injection builds the model request
@@ -22,7 +22,7 @@ History recovery SHALL reconstruct every persisted `recall_memories` pair byte-i
 
 Each synthetic recall pair SHALL remain an independent assistant message containing exactly its synthetic call followed by its matching tool result. Recovery SHALL NOT merge it into a previous turn's assistant tool_calls array or attach the previous turn's content/reasoning to its assistant message, including when the previous turn ends at completed tool results without subsequent assistant text.
 
-Cache-only runtime status SHALL follow `agent-runtime-status` independently of durable recall rows. When the status log is valid, replay SHALL preserve the previous full live prefix and original legal anchors; a previous turn's budget SHALL remain after that turn's complete tool unit and before the next turn's synthetic recall unit. The current status SHALL precede the real current user message without splitting the recall assistant/tool pair. A status cache miss or invalid log SHALL begin a new cache epoch without modifying or partially replaying the durable recall pair.
+Cache-only runtime status SHALL follow `agent-runtime-status` independently of durable recall rows. When the status log is valid, replay SHALL preserve the previous full live prefix and original legal anchors; a previous turn's budget SHALL remain after that turn's complete tool unit and before the next turn's synthetic recall unit. The current status SHALL follow the real current user message without splitting the recall assistant/tool pair. A status cache miss or invalid log SHALL begin a new cache epoch without modifying or partially replaying the durable recall pair.
 
 #### Scenario: Third turn reuses the first two turns verbatim
 - **WHEN** a session with two completed memory-enabled turns sends a third message and no compaction has triggered
@@ -39,13 +39,13 @@ Cache-only runtime status SHALL follow `agent-runtime-status` independently of d
 
 #### Scenario: Runtime budget replay does not split a new recall pair
 - **WHEN** recovery contains a previous completed tool unit, the next turn's recall pair, and a valid status log anchored after the previous unit's final result
-- **THEN** the active transcript is `assistant[A] → tool[A] → budget[A] → assistant[recall-B] → tool[recall-B] → current_status → user`
+- **THEN** the active transcript is `assistant[A] → tool[A] → budget[A] → assistant[recall-B] → tool[recall-B] → user → current_status`
 - **AND THEN** no synthetic user status occurs between either assistant tool_calls message and its complete matching results
 
 #### Scenario: Invalid runtime status does not change durable recall
 - **WHEN** the cache-only status log is missing or rejected for an invalid anchor
 - **THEN** the recall pair is still recovered byte-identically and independently from the previous tool unit
-- **AND THEN** a fresh current status is added before the real user under the new cache epoch, without moving or rewriting canonical recall rows
+- **AND THEN** a fresh current status is added after the real user under the new cache epoch, without moving or rewriting canonical recall rows
 
 ### Requirement: Session-scoped incremental dedupe
 The system SHALL dedupe recall hits within a session: an entry whose key was already injected in a prior turn's `recall_memories` result SHALL be excluded from rendering. The key SHALL be the hit's memory URI when non-empty, otherwise a hash of the rendered entry text. The injected key set SHALL be derived from the `entries` list in the arguments of `recall_memories` calls present in the recovered history, requiring no separately stored session state. A session with no prior recall calls starts with an empty set.

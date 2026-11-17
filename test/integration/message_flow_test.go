@@ -443,7 +443,7 @@ func TestMessageFlow_TwoTurns_PromptContainsHistory(t *testing.T) {
 	var secondTurn *agent.LLMRequest
 	for i := range client.calls {
 		msgs := client.calls[i].Messages
-		if len(msgs) > 0 && msgs[len(msgs)-1].Role == "user" && strings.Contains(msgs[len(msgs)-1].Content, "second message") {
+		if len(msgs) > 1 && msgs[len(msgs)-2].Role == "user" && msgs[len(msgs)-1].RuntimeStatus == agent.RuntimeStatusCurrent && strings.Contains(msgs[len(msgs)-2].Content, "second message") {
 			req := client.calls[i]
 			secondTurn = &req
 			break
@@ -529,7 +529,7 @@ func TestMessageFlow_ToolCallMemory(t *testing.T) {
 	var secondTurn *agent.LLMRequest
 	for i := range client.calls {
 		msgs := client.calls[i].Messages
-		if len(msgs) > 0 && msgs[len(msgs)-1].Role == "user" && strings.Contains(msgs[len(msgs)-1].Content, "what did I ask") {
+		if len(msgs) > 1 && msgs[len(msgs)-2].Role == "user" && msgs[len(msgs)-1].RuntimeStatus == agent.RuntimeStatusCurrent && strings.Contains(msgs[len(msgs)-2].Content, "what did I ask") {
 			req := client.calls[i]
 			secondTurn = &req
 			break

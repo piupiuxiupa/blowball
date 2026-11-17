@@ -547,7 +547,7 @@ func TestBudgetedRoundHook_ReturnsDurableLiveProjection(t *testing.T) {
 	require.NotNil(t, replaced)
 	require.Len(t, env.mysql.compactions, 1)
 	assert.Equal(t, env.mysql.compactions[0].PostCompactionTokens,
-		agent.EstimateRenderedRequest("", replaced, nil).Tokens+agent.EstimateCurrentStatusOverhead(time.Now()),
+		agent.EstimateRenderedRequest("", replaced, nil).Tokens+agent.EstimateCurrentStatusOverhead(context.Background(), time.Now()),
 		"the measured projection must include both durable live data and the reserved fresh status")
 	found := false
 	for _, msg := range replaced {

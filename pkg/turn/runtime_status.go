@@ -59,8 +59,8 @@ func replayRuntimeStatus(
 		return nil, false
 	}
 
-	before := make(map[string][]model.RuntimeStatus)
-	after := make(map[string][]model.RuntimeStatus)
+	afterUser := make(map[string][]model.RuntimeStatus)
+	afterTool := make(map[string][]model.RuntimeStatus)
 	seen := make(map[string]struct{}, len(statuses))
 	var previousSeq int64
 	for _, status := range statuses {
@@ -76,17 +76,17 @@ func replayRuntimeStatus(
 		seen[status.StatusID] = struct{}{}
 		previousSeq = status.Seq
 
-		hasBefore := status.BeforeClientMsgID != ""
-		hasAfter := status.AfterToolCallID != ""
-		if hasBefore == hasAfter ||
-			(status.Kind == agent.RuntimeStatusCurrent && !hasBefore) ||
-			(status.Kind == agent.RuntimeStatusToolBudget && !hasAfter) {
+		hasAfterUser := status.AfterClientMsgID != ""
+		hasAfterTool := status.AfterToolCallID != ""
+		if status.BeforeClientMsgID != "" || hasAfterUser == hasAfterTool ||
+			(status.Kind == agent.RuntimeStatusCurrent && !hasAfterUser) ||
+			(status.Kind == agent.RuntimeStatusToolBudget && !hasAfterTool) {
 			return nil, false
 		}
-		if hasBefore {
-			before[status.BeforeClientMsgID] = append(before[status.BeforeClientMsgID], status)
+		if hasAfterUser {
+			afterUser[status.AfterClientMsgID] = append(afterUser[status.AfterClientMsgID], status)
 		} else {
-			after[status.AfterToolCallID] = append(after[status.AfterToolCallID], status)
+			afterTool[status.AfterToolCallID] = append(afterTool[status.AfterToolCallID], status)
 		}
 	}
 
@@ -116,10 +116,11 @@ func replayRuntimeStatus(
 			return nil, false
 		}
 
+		out = append(out, message)
 		rowIndex := lastRow[i]
 		if rowIndex >= 0 && rowIndex < len(rows) {
 			clientMsgID := rows[rowIndex].ClientMsgID
-			for _, status := range before[clientMsgID] {
+			for _, status := range afterUser[clientMsgID] {
 				if message.Role != "user" || message.RuntimeStatus != "" ||
 					rows[rowIndex].Role != model.RoleUser || status.Seq <= lastInsertedSeq {
 					return nil, false
@@ -129,9 +130,8 @@ func replayRuntimeStatus(
 				lastInsertedSeq = status.Seq
 			}
 		}
-		out = append(out, message)
 		if message.Role == "tool" {
-			for _, status := range after[message.ToolCallID] {
+			for _, status := range afterTool[message.ToolCallID] {
 				if len(pending) > 0 || status.Seq <= lastInsertedSeq {
 					return nil, false
 				}

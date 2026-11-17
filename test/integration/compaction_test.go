@@ -507,7 +507,8 @@ func TestCompaction_SubsequentTurnStitches(t *testing.T) {
 		assert.NotEqual(t, "seed user 3", m.Content, "shadowed middle must not be sent")
 		assert.NotEqual(t, "seed reply 3", m.Content, "shadowed middle must not be sent")
 	}
-	assert.Contains(t, turn2.Messages[len(turn2.Messages)-1].Content, "follow up")
+	assert.Contains(t, turn2.Messages[len(turn2.Messages)-2].Content, "follow up")
+	assert.Equal(t, agent.RuntimeStatusCurrent, turn2.Messages[len(turn2.Messages)-1].RuntimeStatus)
 
 	// Display path still complete.
 	display := getMessages(t, env, token)
@@ -658,12 +659,12 @@ func TestCompaction_DisabledByDefault(t *testing.T) {
 	// The tool round's request carried the full history.
 	var toolRound *agent.LLMRequest
 	for _, req := range llm.requests() {
-		if len(req.Messages) > 0 && strings.Contains(req.Messages[len(req.Messages)-1].Content, "current task") {
+		if len(req.Messages) > 1 && strings.Contains(req.Messages[len(req.Messages)-2].Content, "current task") {
 			toolRound = &req
 		}
 	}
 	require.NotNil(t, toolRound)
 	assert.Equal(t, "seed user 0", toolRound.Messages[1].Content)
 	assert.Equal(t, "seed reply 7", toolRound.Messages[len(toolRound.Messages)-3].Content,
-		"current_status precedes the current user without replacing durable history")
+		"the current user precedes current_status without replacing durable history")
 }

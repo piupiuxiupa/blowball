@@ -449,7 +449,7 @@ func TestChooseTailForReservedBudget_ReservesFreshCurrentStatus(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 15, withoutStatus, "the candidate without status overhead is exactly at budget")
 
-	in.RequestOverheadTokens = agent.EstimateCurrentStatusOverhead(time.Now())
+	in.RequestOverheadTokens = agent.EstimateCurrentStatusOverhead(context.Background(), time.Now())
 	withStatus, ok := chooseTailForReservedBudget(in, msgs[0], 1, 15, nil)
 	require.True(t, ok)
 	assert.Greater(t, withStatus, withoutStatus,

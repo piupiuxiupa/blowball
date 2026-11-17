@@ -36,9 +36,9 @@ func TestRuntimeStatus_CrossTurnReplayAndCacheMiss(t *testing.T) {
 	entries, err := env.redisSvc.ListRuntimeStatus(context.Background(), defaultSessionID)
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
-	firstStatus := first[1].Content
-	secondStatus := second[len(second)-2].Content
-	require.Equal(t, agent.RuntimeStatusCurrent, second[len(second)-2].RuntimeStatus)
+	firstStatus := first[2].Content
+	secondStatus := second[len(second)-1].Content
+	require.Equal(t, agent.RuntimeStatusCurrent, second[len(second)-1].RuntimeStatus)
 
 	require.NoError(t, env.redisSvc.ClearRuntimeStatus(context.Background(), defaultSessionID))
 	require.Equal(t, http.StatusOK, env.postMessage(`{"content":"question three"}`, token).Code)
@@ -75,13 +75,14 @@ func TestRuntimeStatus_InvalidAnchorStartsFreshEpoch(t *testing.T) {
 	rowsAfterFirst, err := env.mysqlFake.ListMessages(context.Background(), defaultSessionID)
 	require.NoError(t, err)
 	require.NotEmpty(t, rowsAfterFirst)
-	assert.Equal(t, rowsAfterFirst[0].ClientMsgID, afterFirst[0].BeforeClientMsgID)
+	assert.Equal(t, rowsAfterFirst[0].ClientMsgID, afterFirst[0].AfterClientMsgID)
+	assert.Empty(t, afterFirst[0].BeforeClientMsgID)
 	first := nonTitleRequests(llm.requests())[0].Messages
-	oldStatus := first[1].Content
+	oldStatus := first[2].Content
 
 	require.NoError(t, env.redisSvc.AppendRuntimeStatus(context.Background(), defaultSessionID, model.RuntimeStatus{
 		StatusID: "orphan", Kind: agent.RuntimeStatusCurrent, Content: "orphan", Seq: 99,
-		BeforeClientMsgID: "missing-user",
+		AfterClientMsgID: "missing-user",
 	}))
 	require.Equal(t, http.StatusOK, env.postMessage(`{"content":"question two"}`, token).Code)
 	second := nonTitleRequests(llm.requests())[1].Messages
@@ -92,7 +93,8 @@ func TestRuntimeStatus_InvalidAnchorStartsFreshEpoch(t *testing.T) {
 	entries, err := env.redisSvc.ListRuntimeStatus(context.Background(), defaultSessionID)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "the fresh epoch contains only the new current status")
-	assert.Equal(t, "question two", second[len(second)-1].Content)
+	assert.Equal(t, "question two", second[len(second)-2].Content)
+	assert.Equal(t, agent.RuntimeStatusCurrent, second[len(second)-1].RuntimeStatus)
 }
 
 func TestRuntimeStatus_CompactionSequenceContinuesAcrossTurns(t *testing.T) {

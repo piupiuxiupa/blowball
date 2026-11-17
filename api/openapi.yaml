@@ -634,16 +634,16 @@ components:
             to `none` (WARN) and the turn proceeds.
         output_format:
           type: string
-          enum: [auto, html, docx, pdf, xlsx, md, '']
+          enum: [auto, html, docx, pptx, pdf, xlsx, md, '']
           default: auto
           description: |
             Conditional artifact format preference for this turn only:
-            `html` → `.html`, `docx` → `.docx`, `pdf` → `.pdf`, `xlsx` → `.xlsx`,
-            `md` → `.md`. Omitted, empty string, and `auto` are equivalent:
+            `html` → `.html`, `docx` → `.docx`, `pptx` → `.pptx`, `pdf` → `.pdf`,
+            `xlsx` → `.xlsx`, `md` → `.md`. Omitted, empty string, and `auto` are equivalent:
             respect explicit format requests in `content`, otherwise let the
             model choose from the content and available tools, with no fixed
-            HTML default. Only exact lowercase values are accepted; `excel`
-            and `markdown` are not aliases.
+            HTML default. Only exact lowercase values are accepted; `excel`,
+            `markdown`, `ppt`, and `powerpoint` are not aliases.
             A concrete preference applies to the primary final artifact ONLY
             if the existing Document Output Strategy otherwise calls for an
             artifact. It does not force files for short Q&A, clarifications,

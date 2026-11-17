@@ -128,16 +128,18 @@ func TestRenderSystemPrompt_DocumentFormatSelection(t *testing.T) {
 				"FIRST decide whether a document is needed", "artifact_output_preference",
 				"scope: current_turn", "not a document-generation trigger",
 				"primary final artifact", "overrides conflicting format hints",
+				"LATEST current_status", "no concrete preference, the turn is auto",
+				"earlier status preferences MUST NOT be inherited",
 			},
 		},
 		{
 			name: "concrete formats",
-			want: []string{"html -> .html", "docx -> .docx", "pdf -> .pdf", "xlsx -> .xlsx", "md -> .md"},
+			want: []string{"html -> .html", "docx -> .docx", "pptx -> .pptx", "pdf -> .pdf", "xlsx -> .xlsx", "md -> .md"},
 		},
 		{
 			name: "auto",
 			want: []string{
-				"omitted, empty, or auto", "explicit natural-language format requests",
+				"In auto mode", "explicit natural-language format requests",
 				"content structure", "data shape", "available tools", "no fixed default format",
 				"Markdown may be chosen even when it is not explicitly requested",
 			},

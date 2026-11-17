@@ -2178,6 +2178,28 @@ func TestOnlyOfficeConfig_SignedConfig(t *testing.T) {
 	assert.NotEqual(t, resp.Edit.Token, resp.View.Token, "edit and view tokens must differ")
 }
 
+func TestOnlyOfficeConfig_PowerPoint(t *testing.T) {
+	env := newOnlyOfficeTestEnv(t)
+	ws := env.wsRoot()
+	require.NoError(t, os.WriteFile(filepath.Join(ws, "slides.pptx"), []byte("pptx"), 0o644))
+
+	target := "/api/v1/workspace/files/" + url.PathEscape("slides.pptx") + onlyOfficeConfigSuffix
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req.Header.Set("Authorization", "Bearer "+env.userJWT(t))
+	w := httptest.NewRecorder()
+	env.engine.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp onlyOfficeConfigBody
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "slide", resp.Edit.Config["documentType"])
+	assert.Equal(t, "slide", resp.View.Config["documentType"])
+	doc := resp.View.Config["document"].(map[string]any)
+	assert.Equal(t, "pptx", doc["fileType"])
+	assert.Equal(t, "slides.pptx", doc["title"])
+	assert.Contains(t, doc["url"], "/api/v1/workspace/files/download/slides.pptx")
+}
+
 // TestOnlyOfficeConfig_DocURLStrictEscaping pins the document.url escaping for
 // the characters that break the DocumentServer download when left literal:
 // url.PathEscape (the previous escaper) keeps "+" and the other sub-delims

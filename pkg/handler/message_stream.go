@@ -1034,7 +1034,7 @@ func (h *MessageStreamHandler) compactMidTurn(ctx context.Context, tap *TurnEven
 	if env, ok := agent.RequestEnvelopeFromContext(ctx); ok {
 		requestOverhead = agent.EstimateRenderedRequest(env.System, nil, env.Tools).Tokens
 	}
-	requestOverhead += agent.EstimateCurrentStatusOverhead(time.Now())
+	requestOverhead += agent.EstimateCurrentStatusOverhead(ctx, time.Now())
 	liveMessages := agent.LiveMessagesFromContext(ctx)
 
 	// ③ Compact the middle into a checkpoint.

@@ -252,7 +252,7 @@ func equalToolCalls(a, b []ToolCall) bool {
 func collectLiveMessages(original []Message) []Message {
 	currentUser := -1
 	for i, o := range slices.Backward(original) {
-		if o.Role == "user" && !isCompactedSummary(o.Content) {
+		if o.Role == "user" && o.RuntimeStatus == "" && !isCompactedSummary(o.Content) {
 			currentUser = i
 			break
 		}

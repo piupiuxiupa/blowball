@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/run"
 )
 
@@ -20,6 +21,7 @@ func TestQueueEntry_OutputFormatSnapshot(t *testing.T) {
 	}{
 		{name: "html", requested: "html", canonical: "html"},
 		{name: "docx", requested: "docx", canonical: "docx"},
+		{name: "pptx", requested: "pptx", canonical: "pptx"},
 		{name: "pdf", requested: "pdf", canonical: "pdf"},
 		{name: "xlsx", requested: "xlsx", canonical: "xlsx"},
 		{name: "md", requested: "md", canonical: "md"},
@@ -79,8 +81,8 @@ func TestQueuePump_OutputFormatRestored(t *testing.T) {
 		reconciler bool
 		format     string
 	}{
-		{name: "pump", format: "docx"},
-		{name: "reconciler", format: "xlsx", reconciler: true},
+		{name: "pump", format: "pptx"},
+		{name: "reconciler", format: "pptx", reconciler: true},
 		{name: "legacy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,10 +113,13 @@ func TestQueuePump_OutputFormatRestored(t *testing.T) {
 			}, 3*time.Second, time.Millisecond)
 			messages := env.stub.messages()
 			require.Len(t, messages, 1)
+			assert.Equal(t, "restored message", messages[0].Content)
+			preference := env.stub.preference()
 			if tc.format == "" {
-				assert.Equal(t, "restored message", messages[0].Content)
+				assert.Empty(t, preference.Format)
+				assert.Empty(t, preference.Extension)
 			} else {
-				assert.Contains(t, messages[0].Content, "format: "+tc.format+"\n")
+				assert.Equal(t, agent.ArtifactOutputPreference{Format: "pptx", Extension: ".pptx"}, preference)
 			}
 			depth, err := env.runs.Store.QueueLen(t.Context(), "sess-1")
 			require.NoError(t, err)

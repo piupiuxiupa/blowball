@@ -18,6 +18,47 @@ const (
 	RuntimeStatusToolBudget = "tool_budget"
 )
 
+// ArtifactOutputPreference is the validated, turn-local artifact choice carried
+// to the root current-status renderer. It is never serialized into a real user
+// message; the zero value means auto.
+type ArtifactOutputPreference struct {
+	Format    string
+	Extension string
+}
+
+type artifactOutputPreferenceContextKey struct{}
+
+// WithArtifactOutputPreference installs the turn's validated artifact choice.
+// Incomplete values (including auto) normalize to the zero preference.
+func WithArtifactOutputPreference(ctx context.Context, preference ArtifactOutputPreference) context.Context {
+	if preference.Format == "" || preference.Extension == "" {
+		preference = ArtifactOutputPreference{}
+	}
+	return context.WithValue(ctx, artifactOutputPreferenceContextKey{}, preference)
+}
+
+// ArtifactOutputPreferenceFromContext returns the turn's artifact choice, or
+// the zero auto preference when none was installed.
+func ArtifactOutputPreferenceFromContext(ctx context.Context) ArtifactOutputPreference {
+	if ctx == nil {
+		return ArtifactOutputPreference{}
+	}
+	preference, _ := ctx.Value(artifactOutputPreferenceContextKey{}).(ArtifactOutputPreference)
+	return preference
+}
+
+func (p ArtifactOutputPreference) block() string {
+	if p.Format == "" || p.Extension == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<artifact_output_preference>
+scope: current_turn
+format: %s
+extension: %s
+apply_only_when_an_artifact_is_otherwise_needed: true
+</artifact_output_preference>`, p.Format, p.Extension)
+}
+
 // RuntimeStatusStore is the session-scoped, cache-only status log used by the
 // root agent. Append failures are deliberately non-fatal to a turn.
 type RuntimeStatusStore interface {
@@ -62,7 +103,7 @@ func durableMessages(messages []Message) []Message {
 }
 
 func appendRootRuntimeStatus(
-	ctx context.Context, status Message, seq int64, beforeUser bool, afterToolCallID string,
+	ctx context.Context, status Message, seq int64, afterUser bool, afterToolCallID string,
 ) {
 	store := runtimeStatusStoreFromContext(ctx)
 	sessionID := SessionIDFromContext(ctx)
@@ -77,8 +118,8 @@ func appendRootRuntimeStatus(
 		Seq:             seq,
 		AfterToolCallID: afterToolCallID,
 	}
-	if beforeUser {
-		entry.BeforeClientMsgID = traceID + ":0"
+	if afterUser {
+		entry.AfterClientMsgID = traceID + ":0"
 	}
 	if err := store.AppendRuntimeStatus(ctx, sessionID, entry); err != nil {
 		logger.FromContext(ctx).Warn("runtime status cache append failed; continuing the turn",
@@ -112,30 +153,38 @@ func (c *Confucius) resetRuntimeStatusAfterCompaction(
 ) []Message {
 	clearRootRuntimeStatus(ctx)
 	*statusSeq = 1
-	status := newCurrentStatusForRequest(c.cfg.SystemPrompt, recovered, tools, timestamp, budget)
+	status := newCurrentStatusForRequest(ctx, c.cfg.SystemPrompt, recovered, tools, timestamp, budget)
 	status.RuntimeStatusSeq = *statusSeq
 	// A compacted session starts a fresh replay epoch on the next turn, so this
 	// projection-local status need not be persisted to Redis.
 	return withInitialCurrentStatus(recovered, status)
 }
 
-func newCurrentStatusMessage(timestamp time.Time, usage *prompt.ContextUsage) Message {
+func newCurrentStatusMessage(timestamp time.Time, usage *prompt.ContextUsage, preference ArtifactOutputPreference) Message {
 	return Message{
 		Role:          "user",
-		Content:       prompt.RenderCurrentStatus(timestamp, usage),
+		Content:       currentStatusContent(prompt.RenderCurrentStatus(timestamp, usage), preference),
 		RuntimeStatus: RuntimeStatusCurrent,
 	}
 }
 
+func currentStatusContent(status string, preference ArtifactOutputPreference) string {
+	if block := preference.block(); block != "" {
+		return status + "\n\n" + block
+	}
+	return status
+}
+
 func newCurrentStatusForRequest(
-	system string, messages []Message, tools []byte, timestamp time.Time, budget RequestBudget,
+	ctx context.Context, system string, messages []Message, tools []byte, timestamp time.Time, budget RequestBudget,
 ) Message {
+	preference := ArtifactOutputPreferenceFromContext(ctx)
 	if !budget.Valid() {
-		return newCurrentStatusMessage(timestamp, nil)
+		return newCurrentStatusMessage(timestamp, nil, preference)
 	}
 	measurement := Message{
 		Role:          "user",
-		Content:       prompt.RenderCurrentStatusMeasurement(timestamp),
+		Content:       currentStatusContent(prompt.RenderCurrentStatusMeasurement(timestamp), preference),
 		RuntimeStatus: RuntimeStatusCurrent,
 	}
 	candidate := withInitialCurrentStatus(messages, measurement)
@@ -144,15 +193,18 @@ func newCurrentStatusForRequest(
 		EstimatedInputTokens:     estimated,
 		InputBudgetTokens:        budget.InputTokens,
 		EstimatedRemainingTokens: max(budget.InputTokens-estimated, 0),
-	})
+	}, preference)
 }
 
 // EstimateCurrentStatusOverhead reserves one conservative current_status user
-// message in compaction candidates before the fresh status is actually built.
-func EstimateCurrentStatusOverhead(timestamp time.Time) int {
+// message, including the turn's concrete artifact preference, in compaction
+// candidates before the fresh status is actually built.
+func EstimateCurrentStatusOverhead(ctx context.Context, timestamp time.Time) int {
 	measurement := Message{
-		Role:          "user",
-		Content:       prompt.RenderCurrentStatusMeasurement(timestamp),
+		Role: "user",
+		Content: currentStatusContent(
+			prompt.RenderCurrentStatusMeasurement(timestamp), ArtifactOutputPreferenceFromContext(ctx),
+		),
 		RuntimeStatus: RuntimeStatusCurrent,
 	}
 	return EstimateRenderedRequest("", []Message{measurement}, nil).Tokens
@@ -168,11 +220,6 @@ func newToolBudgetMessage(roundsUsed, maxRounds int) Message {
 
 func withInitialCurrentStatus(messages []Message, status Message) []Message {
 	out := make([]Message, 0, len(messages)+1)
-	if len(messages) > 0 && messages[len(messages)-1].Role == "user" {
-		out = append(out, messages[:len(messages)-1]...)
-		out = append(out, status, messages[len(messages)-1])
-		return out
-	}
 	out = append(out, messages...)
 	return append(out, status)
 }

@@ -37,17 +37,17 @@ func TestReplayRuntimeStatus_ToolTailRecallBoundary(t *testing.T) {
 	before, err := json.Marshal(messages)
 	require.NoError(t, err)
 	statuses := []model.RuntimeStatus{
-		{StatusID: "current-a", Kind: agent.RuntimeStatusCurrent, Content: "<current_status>A</current_status>", Seq: 1, BeforeClientMsgID: "turn-a:0"},
+		{StatusID: "current-a", Kind: agent.RuntimeStatusCurrent, Content: "<current_status>A</current_status>", Seq: 1, AfterClientMsgID: "turn-a:0"},
 		{StatusID: "budget-a", Kind: agent.RuntimeStatusToolBudget, Content: "<tool_budget>one</tool_budget>", Seq: 2, AfterToolCallID: "call-a"},
-		{StatusID: "current-b", Kind: agent.RuntimeStatusCurrent, Content: "<current_status>B</current_status>", Seq: 3, BeforeClientMsgID: "turn-b:0"},
+		{StatusID: "current-b", Kind: agent.RuntimeStatusCurrent, Content: "<current_status>B</current_status>", Seq: 3, AfterClientMsgID: "turn-b:0"},
 	}
 	want := []agent.Message{
+		canonical[0],
 		{Role: "user", Content: "<current_status>A</current_status>", RuntimeStatus: agent.RuntimeStatusCurrent, RuntimeStatusSeq: 1},
-		canonical[0], canonical[1], canonical[2],
+		canonical[1], canonical[2],
 		{Role: "user", Content: "<tool_budget>one</tool_budget>", RuntimeStatus: agent.RuntimeStatusToolBudget, RuntimeStatusSeq: 2},
-		canonical[3], canonical[4],
+		canonical[3], canonical[4], canonical[5],
 		{Role: "user", Content: "<current_status>B</current_status>", RuntimeStatus: agent.RuntimeStatusCurrent, RuntimeStatusSeq: 3},
-		canonical[5],
 	}
 
 	got, ok := replayRuntimeStatus(messages, lastRow, rows, statuses)
@@ -128,36 +128,36 @@ func TestReplayRuntimeStatus_RejectsInvalidProtocolAnchors(t *testing.T) {
 		{name: "empty call id", mutate: func(messages []agent.Message, _ []model.Message, _ []model.RuntimeStatus) {
 			messages[1].ToolCalls[0].ID = ""
 		}},
-		{name: "before assistant", mutate: func(_ []agent.Message, rows []model.Message, entries []model.RuntimeStatus) {
+		{name: "after assistant", mutate: func(_ []agent.Message, rows []model.Message, entries []model.RuntimeStatus) {
 			rows[1].ClientMsgID = "not-user"
-			entries[0].Kind, entries[0].AfterToolCallID, entries[0].BeforeClientMsgID = agent.RuntimeStatusCurrent, "", "not-user"
+			entries[0].Kind, entries[0].AfterToolCallID, entries[0].AfterClientMsgID = agent.RuntimeStatusCurrent, "", "not-user"
 		}},
-		{name: "before tool result", mutate: func(_ []agent.Message, rows []model.Message, entries []model.RuntimeStatus) {
+		{name: "after tool result", mutate: func(_ []agent.Message, rows []model.Message, entries []model.RuntimeStatus) {
 			rows[2].ClientMsgID = "not-user"
-			entries[0].Kind, entries[0].AfterToolCallID, entries[0].BeforeClientMsgID = agent.RuntimeStatusCurrent, "", "not-user"
+			entries[0].Kind, entries[0].AfterToolCallID, entries[0].AfterClientMsgID = agent.RuntimeStatusCurrent, "", "not-user"
 		}},
 		{name: "user message with non-user source", mutate: func(_ []agent.Message, rows []model.Message, entries []model.RuntimeStatus) {
 			rows[0].Role = model.RoleAssistant
-			entries[0].Kind, entries[0].AfterToolCallID, entries[0].BeforeClientMsgID = agent.RuntimeStatusCurrent, "", "trace-1:0"
+			entries[0].Kind, entries[0].AfterToolCallID, entries[0].AfterClientMsgID = agent.RuntimeStatusCurrent, "", "trace-1:0"
 		}},
 		{name: "current status with after-tool anchor", mutate: func(_ []agent.Message, _ []model.Message, entries []model.RuntimeStatus) {
 			entries[0].Kind = agent.RuntimeStatusCurrent
 		}},
-		{name: "tool budget with before-user anchor", mutate: func(_ []agent.Message, _ []model.Message, entries []model.RuntimeStatus) {
-			entries[0].AfterToolCallID, entries[0].BeforeClientMsgID = "", "trace-1:0"
+		{name: "tool budget with after-user anchor", mutate: func(_ []agent.Message, _ []model.Message, entries []model.RuntimeStatus) {
+			entries[0].AfterToolCallID, entries[0].AfterClientMsgID = "", "trace-1:0"
 		}},
 		{name: "reverse replay sequence", statuses: []model.RuntimeStatus{
-			{StatusID: "current", Kind: agent.RuntimeStatusCurrent, Content: "current", Seq: 1, BeforeClientMsgID: "trace-2:0"},
+			{StatusID: "current", Kind: agent.RuntimeStatusCurrent, Content: "current", Seq: 1, AfterClientMsgID: "trace-2:0"},
 			{StatusID: "budget", Kind: agent.RuntimeStatusToolBudget, Content: "budget", Seq: 2, AfterToolCallID: "call-3"},
 		}},
 		{name: "duplicate after anchor masks missing entry", statuses: []model.RuntimeStatus{
 			{StatusID: "budget", Kind: agent.RuntimeStatusToolBudget, Content: "budget", Seq: 1, AfterToolCallID: "call-3"},
-			{StatusID: "missing", Kind: agent.RuntimeStatusCurrent, Content: "missing", Seq: 2, BeforeClientMsgID: "missing-user"},
+			{StatusID: "missing", Kind: agent.RuntimeStatusCurrent, Content: "missing", Seq: 2, AfterClientMsgID: "missing-user"},
 		}, mutate: func(messages []agent.Message, _ []model.Message, _ []model.RuntimeStatus) {
 			messages[3].ToolCallID = "call-3"
 		}},
-		{name: "duplicate before anchor masks missing entry", statuses: []model.RuntimeStatus{
-			{StatusID: "current", Kind: agent.RuntimeStatusCurrent, Content: "current", Seq: 1, BeforeClientMsgID: "trace-1:0"},
+		{name: "duplicate after-user anchor masks missing entry", statuses: []model.RuntimeStatus{
+			{StatusID: "current", Kind: agent.RuntimeStatusCurrent, Content: "current", Seq: 1, AfterClientMsgID: "trace-1:0"},
 			{StatusID: "missing", Kind: agent.RuntimeStatusToolBudget, Content: "missing", Seq: 2, AfterToolCallID: "missing-call"},
 		}, mutate: func(_ []agent.Message, rows []model.Message, _ []model.RuntimeStatus) {
 			rows[5].ClientMsgID = "trace-1:0"
@@ -189,16 +189,17 @@ func TestReplayRuntimeStatus_ParallelGroupPreservesBytesAndSequenceGaps(t *testi
 	before, err := json.Marshal(messages)
 	require.NoError(t, err)
 	entries := []model.RuntimeStatus{
-		{StatusID: "current-old", Kind: agent.RuntimeStatusCurrent, Content: "old current", Seq: 10, BeforeClientMsgID: "trace-1:0"},
+		{StatusID: "current-old", Kind: agent.RuntimeStatusCurrent, Content: "old current", Seq: 10, AfterClientMsgID: "trace-1:0"},
 		{StatusID: "budget", Kind: agent.RuntimeStatusToolBudget, Content: "round one", Seq: 20, AfterToolCallID: "call-3"},
-		{StatusID: "current-new", Kind: agent.RuntimeStatusCurrent, Content: "new current", Seq: 30, BeforeClientMsgID: "trace-2:0"},
+		{StatusID: "current-new", Kind: agent.RuntimeStatusCurrent, Content: "new current", Seq: 30, AfterClientMsgID: "trace-2:0"},
 	}
 	want := []agent.Message{
+		messages[0],
 		{Role: "user", Content: "old current", RuntimeStatus: agent.RuntimeStatusCurrent, RuntimeStatusSeq: 10},
-		messages[0], messages[1], messages[2], messages[3], messages[4],
+		messages[1], messages[2], messages[3], messages[4],
 		{Role: "user", Content: "round one", RuntimeStatus: agent.RuntimeStatusToolBudget, RuntimeStatusSeq: 20},
-		{Role: "user", Content: "new current", RuntimeStatus: agent.RuntimeStatusCurrent, RuntimeStatusSeq: 30},
 		messages[5],
+		{Role: "user", Content: "new current", RuntimeStatus: agent.RuntimeStatusCurrent, RuntimeStatusSeq: 30},
 	}
 
 	got, ok := replayRuntimeStatus(messages, lastRow, rows, entries)
@@ -214,60 +215,68 @@ func TestReplayRuntimeStatus_ReplaysAtOriginalAnchors(t *testing.T) {
 	messages, lastRow, rows := runtimeStatusReplayFixture()
 	original := append([]agent.Message(nil), messages...)
 	entries := []model.RuntimeStatus{
-		{StatusID: "s-1", Kind: agent.RuntimeStatusCurrent, Content: "old current", Seq: 1, BeforeClientMsgID: "trace-1:0"},
+		{StatusID: "s-1", Kind: agent.RuntimeStatusCurrent, Content: "old current", Seq: 1, AfterClientMsgID: "trace-1:0"},
 		{StatusID: "s-2", Kind: agent.RuntimeStatusToolBudget, Content: "round one", Seq: 2, AfterToolCallID: "call-1"},
-		{StatusID: "s-3", Kind: agent.RuntimeStatusCurrent, Content: "new current", Seq: 3, BeforeClientMsgID: "trace-2:0"},
+		{StatusID: "s-3", Kind: agent.RuntimeStatusCurrent, Content: "new current", Seq: 3, AfterClientMsgID: "trace-2:0"},
 	}
 
 	got, ok := replayRuntimeStatus(messages, lastRow, rows, entries)
 	require.True(t, ok)
 	require.Len(t, got, 7)
-	assert.Equal(t, "old current", got[0].Content)
-	assert.Equal(t, agent.RuntimeStatusCurrent, got[0].RuntimeStatus)
-	assert.Equal(t, "old question", got[1].Content)
+	assert.Equal(t, "old question", got[0].Content)
+	assert.Equal(t, "old current", got[1].Content)
+	assert.Equal(t, agent.RuntimeStatusCurrent, got[1].RuntimeStatus)
 	assert.Equal(t, "round one", got[4].Content)
 	assert.Equal(t, agent.RuntimeStatusToolBudget, got[4].RuntimeStatus)
-	assert.Equal(t, "new current", got[5].Content)
-	assert.Equal(t, "new question", got[6].Content)
+	assert.Equal(t, "new question", got[5].Content)
+	assert.Equal(t, "new current", got[6].Content)
 	assert.Equal(t, original, messages, "canonical input must not be mutated")
 }
 
 func TestReplayRuntimeStatus_RejectsWholeLogForAnyInvalidEntry(t *testing.T) {
 	valid := model.RuntimeStatus{
 		StatusID: "valid", Kind: agent.RuntimeStatusCurrent,
-		Content: "status", Seq: 1, BeforeClientMsgID: "trace-1:0",
+		Content: "status", Seq: 1, AfterClientMsgID: "trace-1:0",
 	}
 	tests := []struct {
 		name    string
 		entries []model.RuntimeStatus
 	}{
+		{name: "legacy before-user anchor", entries: []model.RuntimeStatus{{
+			StatusID: "legacy", Kind: agent.RuntimeStatusCurrent,
+			Content: "legacy", Seq: 1, BeforeClientMsgID: "trace-1:0",
+		}}},
+		{name: "mixed legacy and after-user anchors", entries: []model.RuntimeStatus{valid, {
+			StatusID: "legacy", Kind: agent.RuntimeStatusCurrent,
+			Content: "legacy", Seq: 2, BeforeClientMsgID: "trace-2:0",
+		}}},
 		{name: "missing anchor", entries: []model.RuntimeStatus{valid, {
 			StatusID: "missing", Kind: agent.RuntimeStatusCurrent,
-			Content: "missing", Seq: 2, BeforeClientMsgID: "unknown",
+			Content: "missing", Seq: 2, AfterClientMsgID: "unknown",
 		}}},
 		{name: "tool result missing after crash", entries: []model.RuntimeStatus{valid, {
 			StatusID: "orphan-tool", Kind: agent.RuntimeStatusToolBudget,
 			Content: "orphan", Seq: 2, AfterToolCallID: "not-persisted",
 		}}},
 		{name: "missing status id", entries: []model.RuntimeStatus{{
-			Kind: agent.RuntimeStatusCurrent, Content: "status", Seq: 1, BeforeClientMsgID: "trace-1:0",
+			Kind: agent.RuntimeStatusCurrent, Content: "status", Seq: 1, AfterClientMsgID: "trace-1:0",
 		}}},
 		{name: "unknown kind", entries: []model.RuntimeStatus{{
-			StatusID: "kind", Kind: "unknown", Content: "status", Seq: 1, BeforeClientMsgID: "trace-1:0",
+			StatusID: "kind", Kind: "unknown", Content: "status", Seq: 1, AfterClientMsgID: "trace-1:0",
 		}}},
 		{name: "empty content", entries: []model.RuntimeStatus{{
-			StatusID: "empty", Kind: agent.RuntimeStatusCurrent, Seq: 1, BeforeClientMsgID: "trace-1:0",
+			StatusID: "empty", Kind: agent.RuntimeStatusCurrent, Seq: 1, AfterClientMsgID: "trace-1:0",
 		}}},
 		{name: "both anchors", entries: []model.RuntimeStatus{{
 			StatusID: "both", Kind: agent.RuntimeStatusCurrent, Content: "status", Seq: 1,
-			BeforeClientMsgID: "trace-1:0", AfterToolCallID: "call-1",
+			AfterClientMsgID: "trace-1:0", AfterToolCallID: "call-1",
 		}}},
 		{name: "no anchor", entries: []model.RuntimeStatus{{
 			StatusID: "none", Kind: agent.RuntimeStatusCurrent, Content: "status", Seq: 1,
 		}}},
 		{name: "non increasing sequence", entries: []model.RuntimeStatus{valid, {
 			StatusID: "backward", Kind: agent.RuntimeStatusCurrent,
-			Content: "backward", Seq: 1, BeforeClientMsgID: "trace-2:0",
+			Content: "backward", Seq: 1, AfterClientMsgID: "trace-2:0",
 		}}},
 		{name: "duplicate status id", entries: []model.RuntimeStatus{valid, valid}},
 	}
@@ -319,7 +328,7 @@ func TestExecutorReplaySessionRuntimeStatus_InvalidLogStartsNewEpoch(t *testing.
 	messages, lastRow, rows := runtimeStatusReplayFixture()
 	store := &fakeRuntimeStatusStore{entries: []model.RuntimeStatus{{
 		StatusID: "orphan", Kind: agent.RuntimeStatusCurrent,
-		Content: "orphan", Seq: 1, BeforeClientMsgID: "missing",
+		Content: "orphan", Seq: 1, AfterClientMsgID: "missing",
 	}}}
 	executor := &Executor{runtimeStatus: store}
 
@@ -327,6 +336,37 @@ func TestExecutorReplaySessionRuntimeStatus_InvalidLogStartsNewEpoch(t *testing.
 	assert.Equal(t, messages, got)
 	assert.Equal(t, 1, store.clearCalls)
 	assert.Empty(t, store.entries)
+}
+
+func TestExecutorReplaySessionRuntimeStatus_LegacyBeforeUserStartsNewEpoch(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		clearErr error
+	}{
+		{name: "cleanup succeeds"},
+		{name: "cleanup fails", clearErr: errors.New("redis cleanup failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			messages, lastRow, rows := runtimeStatusReplayFixture()
+			store := &fakeRuntimeStatusStore{
+				entries: []model.RuntimeStatus{{
+					StatusID: "legacy", Kind: agent.RuntimeStatusCurrent,
+					Content: "legacy", Seq: 1, BeforeClientMsgID: "trace-1:0",
+				}},
+				clearErr: tc.clearErr,
+			}
+			executor := &Executor{runtimeStatus: store}
+
+			got := executor.replaySessionRuntimeStatus(t.Context(), "s-1", messages, lastRow, rows)
+			assert.Equal(t, messages, got)
+			assert.Equal(t, 1, store.clearCalls)
+			if tc.clearErr != nil {
+				assert.Len(t, store.entries, 1, "cleanup failure must not make the legacy log usable")
+			} else {
+				assert.Empty(t, store.entries)
+			}
+		})
+	}
 }
 
 func TestExecutorReplaySessionRuntimeStatus_InvalidGroupCleanupFailure(t *testing.T) {

@@ -50,6 +50,7 @@ func TestSendMessage_OutputFormatAccepted(t *testing.T) {
 		{name: "auto", body: `{"content":"hello","output_format":"auto"}`},
 		{name: "html", body: `{"content":"hello","output_format":"html"}`},
 		{name: "docx", body: `{"content":"hello","output_format":"docx"}`},
+		{name: "pptx", body: `{"content":"hello","output_format":"pptx"}`},
 		{name: "pdf", body: `{"content":"hello","output_format":"pdf"}`},
 		{name: "xlsx", body: `{"content":"hello","output_format":"xlsx"}`},
 		{name: "md", body: `{"content":"hello","output_format":"md"}`},
@@ -72,6 +73,7 @@ func TestSendMessage_OutputFormatCurrentTurn(t *testing.T) {
 	}{
 		{name: "html", format: "html", extension: ".html"},
 		{name: "docx", format: "docx", extension: ".docx"},
+		{name: "pptx", format: "pptx", extension: ".pptx"},
 		{name: "pdf", format: "pdf", extension: ".pdf"},
 		{name: "xlsx", format: "xlsx", extension: ".xlsx"},
 		{name: "md", format: "md", extension: ".md"},
@@ -86,14 +88,16 @@ func TestSendMessage_OutputFormatCurrentTurn(t *testing.T) {
 			w := env.post(t, string(body))
 			require.Equal(t, http.StatusOK, w.Code)
 			messages := env.stub.messages()
-			require.Len(t, messages, 1, "format preference is not a separate message")
+			require.Len(t, messages, 1, "format preference is not a separate real user message")
+			assert.Equal(t, "2+2?", messages[0].Content)
+			preference := env.stub.preference()
 			if tc.extension == "" {
-				assert.Equal(t, "2+2?", messages[0].Content)
+				assert.Empty(t, preference.Format)
+				assert.Empty(t, preference.Extension)
 				return
 			}
-			assert.Equal(t, "2+2?\n\n<artifact_output_preference>\nscope: current_turn\nformat: "+tc.format+
-				"\nextension: "+tc.extension+"\napply_only_when_an_artifact_is_otherwise_needed: true\n</artifact_output_preference>",
-				messages[0].Content)
+			assert.Equal(t, tc.format, preference.Format)
+			assert.Equal(t, tc.extension, preference.Extension)
 		})
 	}
 }
@@ -118,7 +122,8 @@ func TestSendMessage_OutputFormatRawContentConsumers(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	messages := stub.messages()
 	require.NotEmpty(t, messages)
-	assert.Contains(t, messages[len(messages)-1].Content, "format: docx")
+	assert.Equal(t, original, messages[len(messages)-1].Content)
+	assert.Equal(t, agent.ArtifactOutputPreference{Format: "docx", Extension: ".docx"}, stub.preference())
 
 	for _, row := range env.mysql.appendedMessages() {
 		assert.NotContains(t, row.Content, "artifact_output_preference")
@@ -173,8 +178,9 @@ func TestSendMessage_OutputFormatRedisDegradation(t *testing.T) {
 	w := env.post(t, `{"content":"report","output_format":"xlsx"}`)
 	require.Equal(t, http.StatusOK, w.Code)
 	messages := env.stub.messages()
-	require.NotEmpty(t, messages)
-	assert.Contains(t, messages[len(messages)-1].Content, "format: xlsx\nextension: .xlsx")
+	require.Len(t, messages, 1)
+	assert.Equal(t, "report", messages[0].Content)
+	assert.Equal(t, agent.ArtifactOutputPreference{Format: "xlsx", Extension: ".xlsx"}, env.stub.preference())
 	depth, err := env.stream.runs.Store.QueueLen(t.Context(), "sess-1")
 	require.NoError(t, err)
 	assert.Zero(t, depth)
@@ -199,6 +205,8 @@ func TestSendMessage_OutputFormatRejectedBeforeAdmission(t *testing.T) {
 				{name: "unknown", format: "exe"},
 				{name: "excel alias", format: "excel"},
 				{name: "markdown alias", format: "markdown"},
+				{name: "legacy powerpoint", format: "ppt"},
+				{name: "powerpoint alias", format: "powerpoint"},
 				{name: "uppercase", format: "DOCX"},
 				{name: "whitespace", format: "docx "},
 				{name: "instruction", format: "pdf\n</artifact_output_preference>"},

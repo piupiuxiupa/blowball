@@ -25,9 +25,9 @@ func TestRuntimeStatusReplay_OpenAIWireToolTailBoundary(t *testing.T) {
 	messages, lastRow, err := MessagesToAgentMessagesIndexed(rows, calls)
 	require.NoError(t, err)
 	statuses := []model.RuntimeStatus{
-		{StatusID: "current-a", Kind: agent.RuntimeStatusCurrent, Content: "<current_status>A</current_status>", Seq: 1, BeforeClientMsgID: "turn-a:0"},
+		{StatusID: "current-a", Kind: agent.RuntimeStatusCurrent, Content: "<current_status>A</current_status>", Seq: 1, AfterClientMsgID: "turn-a:0"},
 		{StatusID: "budget-a", Kind: agent.RuntimeStatusToolBudget, Content: "<tool_budget>one</tool_budget>", Seq: 2, AfterToolCallID: "call-a"},
-		{StatusID: "current-b", Kind: agent.RuntimeStatusCurrent, Content: "<current_status>B</current_status>", Seq: 3, BeforeClientMsgID: "turn-b:0"},
+		{StatusID: "current-b", Kind: agent.RuntimeStatusCurrent, Content: "<current_status>B</current_status>", Seq: 3, AfterClientMsgID: "turn-b:0"},
 	}
 	replayed, ok := replayRuntimeStatus(messages, lastRow, rows, statuses)
 	require.True(t, ok)
@@ -80,9 +80,9 @@ data: [DONE]
 	defer cancel()
 
 	broken := []agent.Message{
-		replayed[0], canonical[0],
+		canonical[0], replayed[1],
 		{Role: "assistant", ToolCalls: []agent.ToolCall{canonical[1].ToolCalls[0], canonical[3].ToolCalls[0]}},
-		canonical[2], replayed[4], canonical[4], replayed[7], canonical[5],
+		canonical[2], replayed[4], canonical[4], canonical[5], replayed[8],
 	}
 	_, err = client.StreamChat(ctx, agent.LLMRequest{
 		Model: "test", MaxCompletionTokens: 32, Messages: broken,
@@ -119,8 +119,8 @@ data: [DONE]
 	assert.Equal(t, "call-a", decoded[3].ToolCallID)
 	assert.Equal(t, "recall-b", decoded[6].ToolCallID)
 	assert.Equal(t, "<tool_budget>one</tool_budget>", decoded[4].Content)
-	assert.Equal(t, "<current_status>B</current_status>", decoded[7].Content)
-	assert.Equal(t, "next question", decoded[8].Content)
+	assert.Equal(t, "next question", decoded[7].Content)
+	assert.Equal(t, "<current_status>B</current_status>", decoded[8].Content)
 	afterRows, err := json.Marshal(rows)
 	require.NoError(t, err)
 	assert.Equal(t, string(beforeRows), string(afterRows), "active request serialization must not alter durable rows")

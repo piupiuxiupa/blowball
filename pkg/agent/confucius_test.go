@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/lush/blowball/pkg/config"
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool"
+	"github.com/lush/blowball/pkg/trace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
@@ -246,9 +246,9 @@ func TestConfucius_RuntimeStatus_AppendOnlyAcrossToolRound(t *testing.T) {
 	firstRequest := client.calls[0].Messages
 	require.Len(t, firstRequest, 3)
 	assert.Equal(t, "system", firstRequest[0].Role)
-	assert.Equal(t, "user", firstRequest[1].Role)
-	assert.Contains(t, firstRequest[1].Content, "<current_status>")
-	assert.Equal(t, Message{Role: "user", Content: "go"}, firstRequest[2])
+	assert.Equal(t, Message{Role: "user", Content: "go"}, firstRequest[1])
+	assert.Equal(t, "user", firstRequest[2].Role)
+	assert.Contains(t, firstRequest[2].Content, "<current_status>")
 
 	secondRequest := client.calls[1].Messages
 	require.Greater(t, len(secondRequest), len(firstRequest))
@@ -265,7 +265,8 @@ func TestConfucius_RuntimeStatus_AppendOnlyAcrossToolRound(t *testing.T) {
 	assert.Contains(t, suffix[3].Content, "max_rounds: 5")
 	assert.Contains(t, suffix[3].Content, "rounds_remaining: 4")
 	require.Len(t, store.entries, 2)
-	assert.Equal(t, "trace-1:0", store.entries[0].BeforeClientMsgID)
+	assert.Equal(t, "trace-1:0", store.entries[0].AfterClientMsgID)
+	assert.Empty(t, store.entries[0].BeforeClientMsgID)
 	assert.Equal(t, "trace-1:2:tool_budget", store.entries[1].StatusID)
 	assert.Equal(t, int64(2), store.entries[1].Seq)
 	assert.Equal(t, "c2", store.entries[1].AfterToolCallID)

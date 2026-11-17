@@ -25,16 +25,24 @@ import (
 	"github.com/lush/blowball/pkg/tool/xizhi"
 )
 
-func currentFormatMessage(t *testing.T, req agent.LLMRequest) agent.Message {
+func assertFormatTurn(t *testing.T, req agent.LLMRequest, content, format string) {
 	t.Helper()
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		message := req.Messages[i]
-		if message.Role == "user" && message.RuntimeStatus == "" {
-			return message
-		}
+	require.GreaterOrEqual(t, len(req.Messages), 2)
+	current := req.Messages[len(req.Messages)-2]
+	assert.Equal(t, "user", current.Role)
+	assert.Empty(t, current.RuntimeStatus)
+	assert.Equal(t, content, current.Content)
+	assert.NotContains(t, current.Content, "artifact_output_preference")
+	latest := req.Messages[len(req.Messages)-1]
+	assert.Equal(t, "user", latest.Role)
+	assert.Equal(t, agent.RuntimeStatusCurrent, latest.RuntimeStatus)
+	if format == "" {
+		assert.NotContains(t, latest.Content, "artifact_output_preference")
+		return
 	}
-	t.Fatal("no current user message in model request")
-	return agent.Message{}
+	assert.Contains(t, latest.Content, "</current_status>\n\n<artifact_output_preference>")
+	assert.Contains(t, latest.Content, "format: "+format+"\nextension: ."+format+"\n")
+	assert.Contains(t, latest.Content, "apply_only_when_an_artifact_is_otherwise_needed: true")
 }
 
 func TestOutputFormat_ImmediateTurns(t *testing.T) {
@@ -46,14 +54,15 @@ func TestOutputFormat_ImmediateTurns(t *testing.T) {
 	env := newTestEnv(t, llm)
 	token := authToken(t, defaultUserID)
 	for i, tc := range []struct {
-		name    string
-		body    string
-		content string
-		format  string
+		name       string
+		body       string
+		content    string
+		format     string
+		wantBlocks int
 	}{
-		{name: "word", body: `{"content":"first question","output_format":"docx"}`, content: "first question", format: "docx"},
-		{name: "pdf", body: `{"content":"second question","output_format":"pdf"}`, content: "second question", format: "pdf"},
-		{name: "auto", body: `{"content":"third question","output_format":"auto"}`, content: "third question"},
+		{name: "word", body: `{"content":"first question","output_format":"docx"}`, content: "first question", format: "docx", wantBlocks: 1},
+		{name: "powerpoint", body: `{"content":"second question","output_format":"pptx"}`, content: "second question", format: "pptx", wantBlocks: 2},
+		{name: "auto", body: `{"content":"third question","output_format":"auto"}`, content: "third question", wantBlocks: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := env.postMessage(tc.body, token)
@@ -61,23 +70,13 @@ func TestOutputFormat_ImmediateTurns(t *testing.T) {
 			requests := llm.turnRequests()
 			require.Len(t, requests, i+1)
 			request := requests[i]
-			current := currentFormatMessage(t, request)
-			if tc.format == "" {
-				assert.Equal(t, tc.content, current.Content)
-			} else {
-				assert.Contains(t, current.Content, tc.content+"\n\n<artifact_output_preference>")
-				assert.Contains(t, current.Content, "format: "+tc.format+"\n")
-				assert.Contains(t, current.Content, "apply_only_when_an_artifact_is_otherwise_needed: true")
-			}
+			assertFormatTurn(t, request, tc.content, tc.format)
 			blocks := 0
 			for _, message := range request.Messages {
 				blocks += strings.Count(message.Content, "<artifact_output_preference>")
 			}
-			if tc.format == "" {
-				assert.Zero(t, blocks, "auto must not replay the earlier docx/pdf block")
-			} else {
-				assert.Equal(t, 1, blocks, "only the current user carries a format block")
-			}
+			assert.Equal(t, tc.wantBlocks, blocks,
+				"old statuses may replay, but only the latest status carries a new choice")
 		})
 	}
 	rows := env.mysqlFake.messagesFor(defaultSessionID)
@@ -143,7 +142,7 @@ func TestOutputFormat_QueuedTurns(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("first turn never reached the model")
 	}
-	second := env.postMessageAsync(`{"content":"question B","output_format":"xlsx"}`, token)
+	second := env.postMessageAsync(`{"content":"question B","output_format":"pptx"}`, token)
 	store := env.redisSvc.RunStore()
 	require.Eventually(t, func() bool {
 		depth, err := store.QueueLen(t.Context(), defaultSessionID)
@@ -157,7 +156,7 @@ func TestOutputFormat_QueuedTurns(t *testing.T) {
 	entries, err := store.QueueEntries(t.Context(), defaultSessionID)
 	require.NoError(t, err)
 	require.Len(t, entries, 2)
-	assert.Equal(t, "xlsx", entries[0].OutputFormat)
+	assert.Equal(t, "pptx", entries[0].OutputFormat)
 	assert.Equal(t, "question B", entries[0].Content)
 	assert.Empty(t, entries[1].OutputFormat)
 	assert.Equal(t, "question C", entries[1].Content)
@@ -170,12 +169,14 @@ func TestOutputFormat_QueuedTurns(t *testing.T) {
 	assert.Equal(t, entries[0].RunID, secondReply.Header().Get("X-Run-Id"))
 	requests := llm.turnRequests()
 	require.Len(t, requests, 3)
-	assert.Contains(t, currentFormatMessage(t, requests[0]).Content, "format: docx\n")
-	assert.Contains(t, currentFormatMessage(t, requests[1]).Content, "format: xlsx\n")
-	assert.Equal(t, "question C", currentFormatMessage(t, requests[2]).Content)
+	assertFormatTurn(t, requests[0], "question A", "docx")
+	assertFormatTurn(t, requests[1], "question B", "pptx")
+	assertFormatTurn(t, requests[2], "question C", "")
+	historicalBlocks := 0
 	for _, message := range requests[2].Messages {
-		assert.NotContains(t, message.Content, "<artifact_output_preference>")
+		historicalBlocks += strings.Count(message.Content, "<artifact_output_preference>")
 	}
+	assert.Equal(t, 2, historicalBlocks, "auto must not add a third preference or erase replayed history")
 	rows := env.mysqlFake.messagesFor(defaultSessionID)
 	require.Len(t, rows, 6)
 	assert.Equal(t, "question A", rows[0].Content)
@@ -188,7 +189,7 @@ func TestOutputFormat_ReconcilerSnapshot(t *testing.T) {
 		name   string
 		format string
 	}{
-		{name: "concrete", format: "pdf"},
+		{name: "concrete", format: "pptx"},
 		{name: "legacy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,12 +217,7 @@ func TestOutputFormat_ReconcilerSnapshot(t *testing.T) {
 			}, 3*time.Second, time.Millisecond)
 			requests := llm.turnRequests()
 			require.Len(t, requests, 1)
-			current := currentFormatMessage(t, requests[0])
-			if tc.format == "" {
-				assert.Equal(t, "restored question", current.Content)
-			} else {
-				assert.Contains(t, current.Content, "format: pdf\nextension: .pdf")
-			}
+			assertFormatTurn(t, requests[0], "restored question", tc.format)
 			assert.Equal(t, "restored question", env.mysqlFake.messagesFor(defaultSessionID)[0].Content)
 		})
 	}
@@ -248,9 +244,12 @@ func (i *formatArtifactIndex) LatestVersion(_ context.Context, userID, path stri
 }
 
 func TestOutputFormat_ArtifactFinalization(t *testing.T) {
-	const path = "reports/report_2026-11-16.md"
-	const document = "# Quarterly Report\n\nGeneration date: 2026-11-16\n\n## Summary\n\nA complete report."
-	const link = "[report](blowball://workspace/reports/report_2026-11-16.md)"
+	const path = "reports/report_2026-11-16.pptx"
+	// The collector is extension-agnostic; these bytes exercise version transport,
+	// not backend PPTX validation (which is intentionally out of scope).
+	const document = "pptx package bytes"
+	const powerPointMIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+	const link = "[report](blowball://workspace/reports/report_2026-11-16.pptx)"
 	llm := newScriptedLLMClient(
 		scriptedLLMResponse{tokens: []string{"4"}, content: "4", finishReason: "stop"},
 		scriptedLLMResponse{finishReason: "tool_calls", toolCalls: []agent.ToolCall{{
@@ -266,7 +265,7 @@ func TestOutputFormat_ArtifactFinalization(t *testing.T) {
 	uploads := make(chan string, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(r.Body)
-		if err != nil || r.Method != http.MethodPost || string(data) != document {
+		if err != nil || r.Method != http.MethodPost || string(data) != document || r.Header.Get("Content-Type") != powerPointMIME {
 			http.Error(w, "invalid version upload", http.StatusBadRequest)
 			return
 		}
@@ -293,7 +292,7 @@ func TestOutputFormat_ArtifactFinalization(t *testing.T) {
 		body string
 		op   string
 	}{
-		{name: "selected markdown", body: `{"content":"generate a quarterly report","output_format":"md"}`, op: "create"},
+		{name: "selected powerpoint", body: `{"content":"generate a quarterly presentation","output_format":"pptx"}`, op: "create"},
 		// A scripted model may ignore the next preference. The backend must not
 		// introduce conversion, extension enforcement, or a generation retry.
 		{name: "collector does not enforce format", body: `{"content":"link the report again","output_format":"docx"}`, op: "update"},

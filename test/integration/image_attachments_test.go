@@ -113,8 +113,9 @@ func TestImageAttachments_EndToEnd(t *testing.T) {
 	req1 := findLLMRequest(t, llm, func(m agent.Message) bool {
 		return m.Role == "user" && strings.HasPrefix(m.Content, "what is in this screenshot?")
 	})
-	last := req1.Messages[len(req1.Messages)-1]
+	last := req1.Messages[len(req1.Messages)-2]
 	require.Equal(t, "user", last.Role)
+	require.Empty(t, last.RuntimeStatus)
 	require.Len(t, last.Images, 1)
 	assert.Equal(t, attID, last.Images[0].AttachmentID)
 	assert.Equal(t, chatPNG, last.Images[0].Data)
@@ -300,7 +301,8 @@ func TestImageAttachments_StagedEndToEnd(t *testing.T) {
 	req1 := findLLMRequest(t, llm, func(m agent.Message) bool {
 		return m.Role == "user" && strings.HasPrefix(m.Content, "what is in this screenshot?")
 	})
-	last := req1.Messages[len(req1.Messages)-1]
+	last := req1.Messages[len(req1.Messages)-2]
+	require.Empty(t, last.RuntimeStatus)
 	require.Len(t, last.Images, 1)
 	assert.Equal(t, attID, last.Images[0].AttachmentID)
 	assert.Equal(t, chatPNG, last.Images[0].Data)

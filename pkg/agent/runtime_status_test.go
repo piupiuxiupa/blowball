@@ -15,9 +15,9 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool"
+	"github.com/lush/blowball/pkg/trace"
 )
 
 type fakeAgentRuntimeStatusStore struct {
@@ -46,24 +46,89 @@ func (f *fakeAgentRuntimeStatusStore) ClearRuntimeStatus(_ context.Context, _ st
 	return nil
 }
 
-func TestConfucius_CurrentStatusAppendsRedisEntryBeforeUser(t *testing.T) {
+func TestConfucius_CurrentStatusFollowsUserWithArtifactPreference(t *testing.T) {
 	store := &fakeAgentRuntimeStatusStore{}
 	client := newFake(fakeResponse{content: "done", finishReason: "stop"})
 	c := newTestConfucius(t, client, nil)
 	ctx := WithSessionID(trace.WithContext(context.Background(), "trace-1"), "s-1")
 	ctx = WithRuntimeStatusStore(ctx, store)
+	ctx = WithArtifactOutputPreference(ctx, ArtifactOutputPreference{Format: "pptx", Extension: ".pptx"})
 
 	_, content, _, _, err := runConfuciusAndCollectContext(t, c, []Message{{Role: "user", Content: "go"}}, ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "done", content)
+	require.Len(t, client.calls, 1)
+	require.Len(t, client.calls[0].Messages, 3)
+	assert.Equal(t, Message{Role: "user", Content: "go"}, client.calls[0].Messages[1])
+	status := client.calls[0].Messages[2]
+	assert.Equal(t, RuntimeStatusCurrent, status.RuntimeStatus)
+	assert.Contains(t, status.Content, "<current_status>")
+	assert.Contains(t, status.Content, "</current_status>\n\n<artifact_output_preference>\nscope: current_turn\nformat: pptx\nextension: .pptx\napply_only_when_an_artifact_is_otherwise_needed: true\n</artifact_output_preference>")
 	require.Len(t, store.entries, 1)
 	entry := store.entries[0]
 	assert.Equal(t, "trace-1:1:current_status", entry.StatusID)
 	assert.Equal(t, RuntimeStatusCurrent, entry.Kind)
 	assert.Equal(t, int64(1), entry.Seq)
-	assert.Equal(t, "trace-1:0", entry.BeforeClientMsgID)
+	assert.Equal(t, "trace-1:0", entry.AfterClientMsgID)
+	assert.Empty(t, entry.BeforeClientMsgID)
 	assert.Empty(t, entry.AfterToolCallID)
-	assert.Equal(t, client.calls[0].Messages[1].Content, entry.Content)
+	assert.Equal(t, status.Content, entry.Content)
+}
+
+func TestConfucius_LatestCurrentStatusControlsArtifactPreference(t *testing.T) {
+	const oldDocxStatus = `<current_status>old</current_status>
+
+<artifact_output_preference>
+scope: current_turn
+format: docx
+extension: .docx
+apply_only_when_an_artifact_is_otherwise_needed: true
+</artifact_output_preference>`
+	for _, tc := range []struct {
+		name       string
+		replayOld  bool
+		preference ArtifactOutputPreference
+		wantFormat string
+	}{
+		{name: "redis hit followed by auto", replayOld: true},
+		{name: "redis hit followed by pptx", replayOld: true, preference: ArtifactOutputPreference{Format: "pptx", Extension: ".pptx"}, wantFormat: "pptx"},
+		{name: "redis miss followed by auto"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			messages := []Message{{Role: "user", Content: "old question"}}
+			if tc.replayOld {
+				messages = append(messages, Message{
+					Role: "user", Content: oldDocxStatus,
+					RuntimeStatus: RuntimeStatusCurrent, RuntimeStatusSeq: 1,
+				})
+			}
+			messages = append(messages,
+				Message{Role: "assistant", Content: "old answer"},
+				Message{Role: "user", Content: "current question"},
+			)
+			client := newFake(fakeResponse{content: "done", finishReason: "stop"})
+			c := newTestConfucius(t, client, nil)
+			ctx := WithArtifactOutputPreference(context.Background(), tc.preference)
+
+			_, _, _, _, err := runConfuciusAndCollectContext(t, c, messages, ctx)
+			require.NoError(t, err)
+			require.Len(t, client.calls, 1)
+			request := client.calls[0].Messages
+			require.GreaterOrEqual(t, len(request), 3)
+			assert.Equal(t, "current question", request[len(request)-2].Content)
+			latest := request[len(request)-1]
+			assert.Equal(t, RuntimeStatusCurrent, latest.RuntimeStatus)
+			if tc.wantFormat == "" {
+				assert.NotContains(t, latest.Content, "artifact_output_preference")
+			} else {
+				assert.Contains(t, latest.Content, "format: pptx\nextension: .pptx")
+				assert.Equal(t, 1, strings.Count(latest.Content, "<artifact_output_preference>"))
+			}
+			if tc.replayOld {
+				assert.Equal(t, oldDocxStatus, request[2].Content, "old status must replay unchanged as history")
+			}
+		})
+	}
 }
 
 func TestConfucius_RuntimeStatusAppendFailureDoesNotFailTurn(t *testing.T) {
@@ -209,13 +274,20 @@ func TestNewCurrentStatusForRequest_UsesConservativeCompleteEstimate(t *testing.
 		{Role: "user", Content: "current"},
 	}
 	budget := NewRequestBudget(20000, 1000)
-	status := newCurrentStatusForRequest("system prompt", messages, []byte(`[{"type":"function"}]`), timestamp, budget)
+	autoStatus := newCurrentStatusForRequest(context.Background(), "system prompt", messages, []byte(`[{"type":"function"}]`), timestamp, budget)
+	preferenceCtx := WithArtifactOutputPreference(context.Background(), ArtifactOutputPreference{Format: "pptx", Extension: ".pptx"})
+	status := newCurrentStatusForRequest(preferenceCtx, "system prompt", messages, []byte(`[{"type":"function"}]`), timestamp, budget)
 
 	assert.Equal(t, RuntimeStatusCurrent, status.RuntimeStatus)
+	assert.Contains(t, status.Content, "format: pptx\nextension: .pptx")
 	estimated := runtimeStatusIntField(t, status.Content, "estimated_input_tokens")
 	inputBudget := runtimeStatusIntField(t, status.Content, "input_budget_tokens")
 	remaining := runtimeStatusIntField(t, status.Content, "estimated_remaining_tokens")
 	assert.Positive(t, estimated)
+	assert.Greater(t, estimated, runtimeStatusIntField(t, autoStatus.Content, "estimated_input_tokens"),
+		"the measurement status must include the concrete preference block")
+	assert.Greater(t, EstimateCurrentStatusOverhead(preferenceCtx, timestamp), EstimateCurrentStatusOverhead(context.Background(), timestamp),
+		"compaction must reserve the same preference overhead")
 	assert.Equal(t, budget.InputTokens, inputBudget)
 
 	actual := EstimateRenderedRequest("system prompt", withInitialCurrentStatus(messages, status), []byte(`[{"type":"function"}]`)).Tokens
@@ -226,9 +298,10 @@ func TestNewCurrentStatusForRequest_UsesConservativeCompleteEstimate(t *testing.
 
 func TestNewCurrentStatusForRequest_WithoutValidBudgetOmitsUsage(t *testing.T) {
 	timestamp := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
-	status := newCurrentStatusForRequest("system", []Message{{Role: "user", Content: "go"}}, nil, timestamp, RequestBudget{})
+	status := newCurrentStatusForRequest(context.Background(), "system", []Message{{Role: "user", Content: "go"}}, nil, timestamp, RequestBudget{})
 	assert.Contains(t, status.Content, timestamp.Format(time.RFC3339))
 	assert.NotContains(t, status.Content, "context_usage")
+	assert.NotContains(t, status.Content, "artifact_output_preference")
 }
 
 func TestConfucius_RuntimeStatusCountsTowardPreflightBudget(t *testing.T) {
@@ -271,7 +344,8 @@ func TestConfucius_CompactionStartsNewRuntimeStatusEpoch(t *testing.T) {
 	messages := []Message{{Role: "user", Content: "go"}}
 	client := newFake(fakeResponse{content: "done", finishReason: "stop"})
 	c := newTestConfucius(t, client, nil)
-	probe := newCurrentStatusForRequest(c.cfg.SystemPrompt, messages, c.toolsJSON, time.Now(), NewRequestBudget(20000, 100))
+	preference := ArtifactOutputPreference{Format: "pptx", Extension: ".pptx"}
+	probe := newCurrentStatusForRequest(WithArtifactOutputPreference(context.Background(), preference), c.cfg.SystemPrompt, messages, c.toolsJSON, time.Now(), NewRequestBudget(20000, 100))
 	initialEstimate := EstimateRenderedRequest(c.cfg.SystemPrompt, withInitialCurrentStatus(messages, probe), c.toolsJSON).Tokens
 	c.turn.MaxCompletionTokens = 100
 	c.turn.MaxContextTokens = initialEstimate + c.turn.MaxCompletionTokens + 4096 + 100
@@ -281,6 +355,7 @@ func TestConfucius_CompactionStartsNewRuntimeStatusEpoch(t *testing.T) {
 	store := &fakeAgentRuntimeStatusStore{}
 	ctx := WithSessionID(trace.WithContext(context.Background(), "trace-compact"), "s-1")
 	ctx = WithRuntimeStatusStore(ctx, store)
+	ctx = WithArtifactOutputPreference(ctx, preference)
 
 	_, _, _, _, err := runConfuciusAndCollectContext(t, c, messages, ctx)
 	require.NoError(t, err)
@@ -294,6 +369,7 @@ func TestConfucius_CompactionStartsNewRuntimeStatusEpoch(t *testing.T) {
 		if message.RuntimeStatus == RuntimeStatusCurrent {
 			statusCount++
 			assert.Contains(t, message.Content, "context_usage")
+			assert.Contains(t, message.Content, "format: pptx\nextension: .pptx")
 			assert.NotContains(t, message.Content, "estimated_remaining_tokens: -")
 		}
 	}

@@ -327,6 +327,12 @@ func (s *stubOrchestrator) messages() []agent.Message {
 	return append([]agent.Message(nil), s.gotMessages...)
 }
 
+func (s *stubOrchestrator) preference() agent.ArtifactOutputPreference {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gotPreference
+}
+
 func (f *handlerFakeRedis) batches() [][]model.Message {
 	f.mu.Lock()
 	defer f.mu.Unlock()

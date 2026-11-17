@@ -7,6 +7,7 @@ type RuntimeStatus struct {
 	Kind              string `json:"kind"`
 	Content           string `json:"content"`
 	Seq               int64  `json:"seq"`
-	BeforeClientMsgID string `json:"before_client_msg_id,omitempty"`
+	BeforeClientMsgID string `json:"before_client_msg_id,omitempty"` // legacy; invalidates the log
+	AfterClientMsgID  string `json:"after_client_msg_id,omitempty"`
 	AfterToolCallID   string `json:"after_tool_call_id,omitempty"`
 }

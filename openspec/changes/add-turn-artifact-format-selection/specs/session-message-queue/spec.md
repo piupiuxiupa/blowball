@@ -36,9 +36,9 @@
 
 #### Scenario: 格式选择随队列条目接续
 
-- **WHEN** 携带 `output_format:"xlsx"` 的消息在前一轮运行期间入队，随后由 pump 或 reconciler 接续
-- **THEN** 接续请求恢复同一个 canonical xlsx 选择
-- **AND** 当前模型用户消息按该选择渲染格式块，而不是退回 auto 或前一轮格式
+- **WHEN** 携带 `output_format:"pptx"` 的消息在前一轮运行期间入队，随后由 pump 或 reconciler 接续
+- **THEN** 接续请求恢复同一个 canonical pptx 选择
+- **AND** 真实用户消息之后的最新 current_status 按该选择渲染格式块，而不是退回 auto 或前一轮格式
 
 #### Scenario: 旧队列条目按自动格式处理
 

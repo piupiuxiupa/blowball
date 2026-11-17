@@ -9,15 +9,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCollectLiveMessages_SkipsCurrentStatusBeforeUser(t *testing.T) {
+func TestCollectLiveMessages_SkipsCurrentStatusAfterUser(t *testing.T) {
 	current := Message{
 		Role: "user", Content: "question",
 		Images: []MessageImage{{AttachmentID: "att-current", Filename: "current.png", MIMEType: "image/png"}},
 	}
 	messages := []Message{
 		{Role: "user", Content: "older"},
-		{Role: "user", Content: "status", RuntimeStatus: RuntimeStatusCurrent},
 		current,
+		{Role: "user", Content: "status", RuntimeStatus: RuntimeStatusCurrent},
 	}
 
 	live := collectLiveMessages(messages)

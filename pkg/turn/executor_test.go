@@ -61,11 +61,12 @@ func (s *executorMessages) AppendFinalBatch(_ context.Context, rows []model.Mess
 func (s *executorMessages) UpdateSessionTime(context.Context, string) error { return nil }
 
 type executorRecorder struct {
-	messages []agent.Message
+	messages   []agent.Message
+	preference agent.ArtifactOutputPreference
 }
 
 func (r *executorRecorder) Handle(
-	_ context.Context,
+	ctx context.Context,
 	_, _ string,
 	messages []agent.Message,
 	hub *stream.Hub,
@@ -73,6 +74,7 @@ func (r *executorRecorder) Handle(
 	_ agent.ModelOverride,
 ) ([]stream.StreamEvent, map[string]any, error) {
 	r.messages = messages
+	r.preference = agent.ArtifactOutputPreferenceFromContext(ctx)
 	defer hooks.Tap.Close()
 	event := stream.TokenEvent(stream.AgentConfucius, "answer")
 	hub.Send(event)
@@ -106,17 +108,19 @@ func startFormatTurn(t *testing.T, executor *Executor, req *Request) {
 	require.NoError(t, result.Err)
 }
 
-func TestExecutor_OutputFormatCurrentMessage(t *testing.T) {
+func TestExecutor_OutputFormatLeavesRealUserMessageUnchanged(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		prefix string
-		format OutputFormat
-		want   string
+		name       string
+		prefix     string
+		format     OutputFormat
+		want       string
+		preference agent.ArtifactOutputPreference
 	}{
-		{name: "prefix and docx", prefix: "resource manifest", format: "docx", want: "resource manifest\n\noriginal question\n\n<artifact_output_preference>\nscope: current_turn\nformat: docx\nextension: .docx\napply_only_when_an_artifact_is_otherwise_needed: true\n</artifact_output_preference>"},
+		{name: "prefix and docx", prefix: "resource manifest", format: "docx", want: "resource manifest\n\noriginal question", preference: agent.ArtifactOutputPreference{Format: "docx", Extension: ".docx"}},
+		{name: "prefix and pptx", prefix: "resource manifest", format: "pptx", want: "resource manifest\n\noriginal question", preference: agent.ArtifactOutputPreference{Format: "pptx", Extension: ".pptx"}},
 		{name: "prefix and auto", prefix: "resource manifest", want: "resource manifest\n\noriginal question"},
 		{name: "explicit auto", format: "auto", want: "original question"},
-		{name: "no prefix", format: "pdf", want: "original question\n\n<artifact_output_preference>\nscope: current_turn\nformat: pdf\nextension: .pdf\napply_only_when_an_artifact_is_otherwise_needed: true\n</artifact_output_preference>"},
+		{name: "no prefix", format: "pdf", want: "original question", preference: agent.ArtifactOutputPreference{Format: "pdf", Extension: ".pdf"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			executor, store, recorder := newExecutorFormatEnv(t)
@@ -126,6 +130,8 @@ func TestExecutor_OutputFormatCurrentMessage(t *testing.T) {
 			})
 			require.Len(t, recorder.messages, 1)
 			assert.Equal(t, tc.want, recorder.messages[0].Content)
+			assert.NotContains(t, recorder.messages[0].Content, "artifact_output_preference")
+			assert.Equal(t, tc.preference, recorder.preference)
 			require.NotEmpty(t, store.rows)
 			assert.Equal(t, "original question", store.rows[0].Content)
 		})
@@ -155,9 +161,8 @@ func TestExecutor_OutputFormatImages(t *testing.T) {
 			require.Len(t, recorder.messages, 1)
 			message := recorder.messages[0]
 			assert.Contains(t, message.Content, "describe image")
-			assert.Contains(t, message.Content, "\n\n<artifact_output_preference>")
-			assert.Contains(t, message.Content, "format: md\nextension: .md")
-			assert.True(t, strings.HasSuffix(message.Content, "</artifact_output_preference>"))
+			assert.NotContains(t, message.Content, "artifact_output_preference")
+			assert.Equal(t, agent.ArtifactOutputPreference{Format: "md", Extension: ".md"}, recorder.preference)
 			if tc.missing {
 				assert.Empty(t, message.Images)
 				assert.Contains(t, message.Content, "[图片: shot.png]")
@@ -171,15 +176,16 @@ func TestExecutor_OutputFormatImages(t *testing.T) {
 	}
 }
 
-func TestExecutor_OutputFormatHistoryDoesNotReplay(t *testing.T) {
+func TestExecutor_OutputFormatHistoryKeepsRealUsersCanonical(t *testing.T) {
 	executor, store, recorder := newExecutorFormatEnv(t)
 	for i, tc := range []struct {
-		name    string
-		format  OutputFormat
-		content string
+		name       string
+		format     OutputFormat
+		content    string
+		preference agent.ArtifactOutputPreference
 	}{
-		{name: "word", format: "docx", content: "first question"},
-		{name: "pdf", format: "pdf", content: "second question"},
+		{name: "word", format: "docx", content: "first question", preference: agent.ArtifactOutputPreference{Format: "docx", Extension: ".docx"}},
+		{name: "slides", format: "pptx", content: "second question", preference: agent.ArtifactOutputPreference{Format: "pptx", Extension: ".pptx"}},
 		{name: "auto", content: "third question"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,16 +195,11 @@ func TestExecutor_OutputFormatHistoryDoesNotReplay(t *testing.T) {
 			})
 			messages := recorder.messages
 			require.Len(t, messages, i*2+1)
-			for _, prior := range messages[:len(messages)-1] {
-				assert.NotContains(t, prior.Content, "artifact_output_preference")
+			for _, message := range messages {
+				assert.NotContains(t, message.Content, "artifact_output_preference")
 			}
-			current := messages[len(messages)-1]
-			if tc.format == "" {
-				assert.Equal(t, "third question", current.Content)
-			} else {
-				assert.Contains(t, current.Content, "format: "+string(tc.format)+"\n")
-				assert.Equal(t, 1, strings.Count(current.Content, "<artifact_output_preference>"))
-			}
+			assert.Equal(t, tc.content, messages[len(messages)-1].Content)
+			assert.Equal(t, tc.preference, recorder.preference)
 		})
 	}
 	require.Len(t, store.rows, 6)
@@ -238,6 +239,7 @@ func TestExecutor_OutputFormatCompactionOverlay(t *testing.T) {
 			durable, err := MessagesToAgentMessages(store.rows, nil)
 			require.NoError(t, err)
 			live := recorder.messages[len(recorder.messages)-1]
+			assert.NotContains(t, live.Content, "artifact_output_preference")
 			anchor := agent.Message{Role: "user", Content: "anchor"}
 			summary := agent.Message{Role: "user", Content: agent.FrameCompactedSummary("checkpoint")}
 			source := append([]agent.Message{anchor}, durable...)
@@ -278,12 +280,10 @@ func TestExecutor_OutputFormatCompactionMissingImages(t *testing.T) {
 	require.Len(t, got, 4)
 	assert.Equal(t, "answer", got[3].Content)
 	assert.Contains(t, got[2].Content, "truncated for replay", "fixture must exercise bounded replay")
-	assert.Contains(t, got[2].Content, "<artifact_output_preference>\nscope: current_turn\nformat: pdf\nextension: .pdf\napply_only_when_an_artifact_is_otherwise_needed: true\n</artifact_output_preference>")
-	assert.True(t, strings.HasSuffix(got[2].Content, "</artifact_output_preference>"),
-		"the preference must stay at the end even after missing-image placeholders and truncation")
+	assert.NotContains(t, got[2].Content, "artifact_output_preference")
 }
 
-func TestExecutor_OutputFormatCountsTowardRequestBudget(t *testing.T) {
+func TestExecutor_OutputFormatDoesNotChangeRealUserRequestShape(t *testing.T) {
 	executor, _, recorder := newExecutorFormatEnv(t)
 	startFormatTurn(t, executor, &Request{
 		SessionID: "session", UserID: "user", RunID: "run", Content: "report", OutputFormat: "xlsx",
@@ -294,8 +294,6 @@ func TestExecutor_OutputFormatCountsTowardRequestBudget(t *testing.T) {
 	tools := []byte(`[{"type":"function","function":{"name":"write_file"}}]`)
 	plainEstimate := agent.EstimateRenderedRequest(system, plain, tools)
 	liveEstimate := agent.EstimateRenderedRequest(system, recorder.messages, tools)
-	assert.Greater(t, liveEstimate.Tokens, plainEstimate.Tokens)
-	assert.False(t, agent.EstimateRequestOverBudget(system, plain, tools, plainEstimate.Tokens))
-	assert.True(t, agent.EstimateRequestOverBudget(system, recorder.messages, tools, plainEstimate.Tokens),
-		"the complete request must account for the live format block")
+	assert.Equal(t, plainEstimate.Tokens, liveEstimate.Tokens)
+	assert.Equal(t, agent.ArtifactOutputPreference{Format: "xlsx", Extension: ".xlsx"}, recorder.preference)
 }

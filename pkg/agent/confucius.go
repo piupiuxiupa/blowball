@@ -151,7 +151,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	requestBudget := NewRequestBudget(c.turn.MaxContextTokens, c.turn.MaxCompletionTokens)
 	statusTimestamp := time.Now()
 	statusSeq := runtimeStatusSequence(messages) + 1
-	currentStatus := newCurrentStatusForRequest(c.cfg.SystemPrompt, messages, c.toolsJSON, statusTimestamp, requestBudget)
+	currentStatus := newCurrentStatusForRequest(ctx, c.cfg.SystemPrompt, messages, c.toolsJSON, statusTimestamp, requestBudget)
 	currentStatus.RuntimeStatusSeq = statusSeq
 	round := withInitialCurrentStatus(messages, currentStatus)
 	appendRootRuntimeStatus(ctx, currentStatus, statusSeq, true, "")

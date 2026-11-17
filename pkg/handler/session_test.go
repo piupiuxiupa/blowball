@@ -35,6 +35,7 @@ type stubOrchestrator struct {
 	mu            sync.Mutex
 	gotWorkspace  string
 	gotMessages   []agent.Message
+	gotPreference agent.ArtifactOutputPreference
 	eventsToEmit  []stream.StreamEvent
 	returnErr     error
 	preCloseSleep time.Duration
@@ -47,6 +48,7 @@ func (s *stubOrchestrator) Handle(ctx context.Context, workspaceRoot, userID str
 	s.mu.Lock()
 	s.gotWorkspace = workspaceRoot
 	s.gotMessages = messages
+	s.gotPreference = agent.ArtifactOutputPreferenceFromContext(ctx)
 	s.mu.Unlock()
 
 	// Serve the (now unconditional) turn tap like the production adapter

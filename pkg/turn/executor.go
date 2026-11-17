@@ -61,6 +61,9 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	ctx = agent.WithUserID(ctx, userID)
 	ctx = agent.WithSessionID(ctx, sessionID)
 	ctx = agent.WithRuntimeStatusStore(ctx, e.runtimeStatus)
+	ctx = agent.WithArtifactOutputPreference(ctx, agent.ArtifactOutputPreference{
+		Format: string(req.OutputFormat), Extension: req.OutputFormat.Extension(),
+	})
 
 	sel := req.Selection
 	turnModel := sel.Model
@@ -168,12 +171,7 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	if len(req.Attachments) > 0 {
 		current.Images, current.Content = e.loadCurrentTurnImages(ctx, userID, sessionID, llmContent, req.Attachments)
 	}
-	// Keep the controlled block last so bounded live replay retains it even
-	// when missing images add long placeholder lines.
-	if preference := req.OutputFormat.preferenceBlock(); preference != "" {
-		current.Content += "\n\n" + preference
-	}
-	if req.LLMContextPrefix != "" || req.OutputFormat.Extension() != "" {
+	if req.LLMContextPrefix != "" {
 		current.CanonicalContent = RenderAttachmentPlaceholders(content, attachmentFilenames(req.Attachments))
 	}
 	messages := append(agentMsgs, current)
@@ -408,6 +406,7 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	turnCtx = skillmarket.WithToken(agent.WithUserID(agent.WithSessionID(trace.WithContext(turnCtx, tid), sessionID), agent.UserIDFromContext(ctx)), req.RawToken)
 	turnCtx = agent.WithRuntimeStatusStore(turnCtx, e.runtimeStatus)
+	turnCtx = agent.WithArtifactOutputPreference(turnCtx, agent.ArtifactOutputPreferenceFromContext(ctx))
 	// Sub-agent transcript persistence follows the SAME source as the turn.
 	// A scheduled turn injects a scheduled-bound snapshot store; the
 	// orchestrator's process-wide default is never consulted for it.

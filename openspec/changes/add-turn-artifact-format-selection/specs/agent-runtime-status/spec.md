@@ -1,0 +1,130 @@
+## MODIFIED Requirements
+
+### Requirement: Runtime status is append-only within the active model transcript
+系统 SHALL 区分只含真实协议消息的 durable canonical 与包含 cache-only synthetic user 状态的 active model transcript。root Confucius 的 active transcript 在活跃 turn 内 SHALL 只追加、不修改、不删除已经发送过的状态；后续上下文余量或工具轮次变化 SHALL 通过新状态消息表达，最新状态优先。
+
+`current_status` SHALL 位于真实当前用户消息之后；具体 `artifact_output_preference` 存在时 SHALL 与该状态位于同一条 synthetic user 消息，而不是另增一条消息。`tool_budget` SHALL 位于对应工具组全部 `role="tool"` 结果之后。状态不得插入 assistant tool_calls 与其结果之间。system prompt 与 tools 不变时，上一次完整模型请求的消息序列 SHALL 是下一次请求消息序列的逐 byte 前缀；新增 assistant/tool 与最新状态只能接在该前缀之后。
+
+#### Scenario: 初始时间状态与用户原文分离且位于其后
+- **WHEN** root 为一个用户 turn 构造首次模型请求
+- **THEN** 请求在既有历史后依次包含用户原文消息和独立 `<current_status>` synthetic user 消息
+- **AND THEN** 两部分不被拼进同一条真实用户消息，状态位于真实用户消息之后
+- **AND** 当轮存在具体产物格式偏好时，格式块接在同一状态消息的 `</current_status>` 之后
+
+#### Scenario: 工具轮次保留上一完整请求前缀
+- **WHEN** 第 N 次请求后产生 assistant/tool 新内容并追加第 N+1 轮状态
+- **THEN** 第 N+1 次请求以第 N 次请求的完整消息序列开头
+- **AND THEN** 旧时间状态、旧格式块和旧倒计时保持原内容、原顺序，不被新数值替换
+
+#### Scenario: 并行工具配对不被状态打断
+- **WHEN** 一个 assistant 响应包含多个并行 tool calls
+- **THEN** 所有对应 tool results 先按既有协议顺序进入 active transcript
+- **AND THEN** 新 `tool_budget` 只出现在完整结果组之后
+
+### Requirement: Redis replays immutable root status by canonical anchors
+系统 SHALL 使用独立于 `msgs:{session_id}` 的 session-scoped Redis 状态日志保存 root 状态。每项 SHALL 包含确定性 `status_id`、不可变内容、单调序号和 canonical 锚点。`current_status` SHALL 以 `after_client_msg_id` 锚定真实用户消息之后，`tool_budget` SHALL 以 `after_tool_call_id` 锚定对应工具组最后一条 tool result 之后。现有 `msgs:{sid}` SHALL 继续只表示 MySQL 消息行缓存。
+
+恢复时系统 SHALL 先重建 durable canonical，再按原内容、原顺序和原锚点合并状态。重放消息 SHALL 携带原条目的真实 `Seq`，后续新状态序号 SHALL 从该日志最大 `Seq` 续接，而不是从状态条数推断。只有全部状态的锚点均存在且条目可解析、顺序有效时，状态日志才可重放；任一校验失败 SHALL 作废整份状态日志并开启新缓存纪元，不得部分插入或猜测位置。状态 key SHALL 使用现有消息缓存 TTL 家族，并在 session 删除时清理。
+
+锚点有效性 SHALL 包含协议位置，而不仅是 ID 存在：`after_tool_call_id` SHALL 唯一对应一个完整 assistant 工具单元的最后一条 tool result；该单元声明的所有 tool_calls SHALL 已有连续、匹配的结果。位于组中间、孤立结果或未完成工具组中的 ID SHALL NOT 作为状态锚点。`after_client_msg_id` SHALL 唯一对应 row attribution 指向的真实 user 消息，不得匹配 assistant/tool 来源行。状态 kind 与锚点类型 SHALL 一致。
+
+候选回放 transcript 中的状态顺序 SHALL 与原日志顺序一致，且所有状态 SHALL 恰好在其合法锚点插入一次。系统 SHALL NOT 为通过协议校验而移动、重锚定、重排或改写旧状态，也不得把 synthetic user 状态插入 assistant tool_calls 与尚未齐全的结果之间。状态日志降级 SHALL 仅清理 cache-only 日志并记录 WARN，不修改 canonical 历史，不因清理失败而使 turn 失败。
+
+本变更前使用 `before_client_msg_id` 的 `current_status` 条目 SHALL 被视为旧锚点格式：读取到任一条目时整份日志失效并开启新缓存纪元，不得与 after-user 状态混合回放，也不得通过改写内容或锚点保留旧日志。
+
+#### Scenario: Redis 命中逐 byte 重放
+- **WHEN** 后续 turn 恢复到一个锚点全部有效的 after-user/after-tool 状态日志
+- **THEN** 每条状态以相同内容插入相同 canonical 位置，current_status 紧跟其真实用户消息
+- **AND THEN** 新用户 turn 的原文与其后的最新状态继续追加在重放 transcript 之后
+
+#### Scenario: Redis miss 开始新缓存纪元
+- **WHEN** 状态 key 不存在、过期或读取失败
+- **THEN** 系统从 MySQL canonical 历史继续对话并在真实当前用户消息后生成新的当前状态
+- **AND THEN** 不把旧缓存缺失当作请求失败，也不要求供应商缓存仍然存在
+
+#### Scenario: 任一锚点失效则整份日志作废
+- **WHEN** 状态日志中至少一个 `after_client_msg_id` 或 `after_tool_call_id` 在 durable 重建中不存在
+- **THEN** 系统不重放该日志中的任何状态，best-effort 清除失效日志并生成新状态
+- **AND THEN** 不把状态插到相近但错误的消息位置
+
+#### Scenario: 旧 before-user 状态开启新缓存纪元
+- **WHEN** 升级后的 agent 读到包含 `before_client_msg_id` 的旧 current_status 日志
+- **THEN** 整份旧日志失效并 best-effort 清理，不按旧位置回放，也不与 after-user 条目混合
+- **AND** 系统从 durable canonical 历史继续，在真实当前用户消息后生成最新状态，turn 不因缓存迁移失败
+
+#### Scenario: Session 删除清理状态
+- **WHEN** 一个 session 被删除
+- **THEN** 既有消息缓存和 runtime 状态 key 都被清理，MySQL 中不存在需要额外清理的状态行
+
+#### Scenario: 存在但位于工具组中间的锚点无效
+- **WHEN** canonical 单元为 `assistant[A,B] → tool[A] → tool[B]`，旧 budget 锚定 A
+- **THEN** 整份状态日志被拒绝，不插入该 budget 或日志中的其他状态
+- **AND THEN** 不把 budget 自动移到 B，真实 canonical 单元保持不变
+
+#### Scenario: 未完成工具组不能接收状态
+- **WHEN** 一个 assistant 声明 A、B 两个 tool calls，但 canonical 结果只有 A，状态锚点 A
+- **THEN** A 不被视为完整组尾，整份状态日志作废
+- **AND THEN** replay 不向缺失 B 结果的组内插入 synthetic user 消息
+
+#### Scenario: after-user 锚点必须命中真实用户
+- **WHEN** `after_client_msg_id` 只在 assistant/tool 的来源行或非唯一的候选用户位置上命中
+- **THEN** 整份状态日志作废，不部分插入其他状态
+- **AND THEN** 不依靠错误锚点类型猜测其位置
+
+#### Scenario: 状态种类与锚点类型不匹配
+- **WHEN** `tool_budget` 使用 after-user 锚点，或 `current_status` 使用 after-tool/旧 before-user 锚点
+- **THEN** 整份状态日志作废，不依靠错误锚点类型猜测其位置
+
+#### Scenario: 完整并行组尾支持原位回放
+- **WHEN** canonical 包含按原调用序排列的 A、B、C 及全部 tool results，budget 锚定最终结果 C
+- **THEN** budget 只在 C 的结果之后原样插入一次
+- **AND THEN** assistant 的工具数组、三个结果和其他状态之前的历史前缀都不被修改
+
+#### Scenario: 回放后的序号顺序同样需要有效
+- **WHEN** 日志条目的 Seq 递增，但其锚点在 canonical 中的排列会导致回放状态逆序
+- **THEN** 系统拒绝整份日志，不按 Seq 重新排列 canonical 消息或状态位置
+
+#### Scenario: 序号存在间隔仍从最大值续接
+- **WHEN** 日志 Seq 为 10、20、30 且全部语义锚点与回放顺序有效
+- **THEN** 三条状态保留原 Seq 和内容，新状态从 31 继续，而不是从状态条数 3 推导
+
+#### Scenario: 非法日志清理失败不阻断真实 turn
+- **WHEN** 非法或旧格式状态日志需要作废，但 Redis 清理操作失败
+- **THEN** 本次请求仍不使用该日志，并从未修改的 canonical 历史开启新 epoch
+- **AND THEN** 系统记录 WARN，用户原文、真实用户 ordinal 和 turn 执行不受缓存清理失败影响
+
+### Requirement: Cache misses and compaction explicitly start a new cache epoch
+Redis miss、状态锚点校验失败、旧 before-user 锚点格式和 compaction 实际改写 canonical projection SHALL 被视为可再生的新缓存纪元，而不是 durable 数据丢失。永久性的 `ContextCompacted` 标记本身 SHALL NOT 清理状态或开启新纪元；相同 checkpoint 的 stitched projection SHALL 保留 row attribution 并正常重放状态。compaction 输入与 checkpoint SHALL NOT 包含 synthetic 状态；成功压缩后系统 SHALL 清除该 session 的旧状态日志，并在新的 active transcript 中追加最新状态。最新 `current_status` SHALL 位于真实用户消息之后，并保留当前 turn 已解析的具体产物格式偏好；auto 不增加格式块。压缩候选预算 SHALL 只计入压缩后仍会存在的新状态开销，包括实际格式块，且该开销 SHALL 在 retained-tail 选择前纳入 `RequestOverheadTokens`，不得在候选验收后无预算追加。
+
+`terminalResponseFormat`、live overlay、工具配对、SubAgent snapshots 和持久化重建 SHALL 使用明确的 durable/canonical 投影或类型标记排除状态，不得依赖状态文本的偶然匹配。真实用户消息与状态顺序变化不得导致 live-only 图片或格式偏好丢失、重复或错位。
+
+#### Scenario: Compaction 清理旧状态并生成新状态
+- **WHEN** mid-turn 或 preflight compaction 成功改写上下文
+- **THEN** 旧 runtime 状态 key 被清理，压缩输入和 checkpoint 不含状态
+- **AND THEN** 新 active transcript 在真实用户消息后追加基于压缩后完整候选请求计算的 current_status
+- **AND** 当前 turn 的具体产物格式偏好保留在同一最新状态中
+
+#### Scenario: 相同 checkpoint 不开启新缓存纪元
+- **WHEN** 一个已压缩 session 在连续两个 turn 使用同一 compaction record，没有发生新的 compaction
+- **THEN** 第二个 turn 仍按 after-user/after-tool 锚点重放第一个 turn 的状态，上一完整请求保持为下一请求前缀
+- **AND THEN** 永久 `ContextCompacted` 标记本身不清理 Redis 状态日志
+
+#### Scenario: 压缩后按真实日志末尾续接序号
+- **WHEN** 压缩后的 current_status 仅在内存中为 Seq 1，随后 Redis 只保存 Seq 2 的 tool_budget
+- **THEN** 下一 turn 重放该 tool_budget 时携带其真实 Seq，并生成 Seq 3 的新状态
+- **AND THEN** 第三个 turn 的重放校验继续通过，不因 `[2, 2]` 或按条数重新计数而作废整份日志
+
+#### Scenario: 候选规划预留新状态和格式块开销
+- **WHEN** 一个不含 current_status 及其格式块开销的候选恰好达到输入预算，随后把保守 current_status 与实际格式块开销计入 `RequestOverheadTokens`
+- **THEN** retained-tail planner 在发布候选前进一步缩减尾部
+- **AND THEN** 最终包含实际新状态的请求仍不超过该预算
+
+#### Scenario: Structured output 不受尾部倒计时影响
+- **WHEN** 配置 `output_schema` 的 SubAgent 在工具结果及 tool_budget 后构造终轮请求
+- **THEN** `terminalResponseFormat` 仍根据最后一个真实 tool result 判断终轮
+- **AND** `response_format` 不因 synthetic 状态而意外关闭
+
+#### Scenario: 当前用户 live overlay 不识别状态
+- **WHEN** 当前真实用户消息带图片且其后存在 current_status
+- **THEN** `collectLiveMessages`、附件内联和 durable/live 匹配仍选择真实用户消息
+- **AND** 最新状态及其格式偏好不被误当作 live canonical 用户内容
