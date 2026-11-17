@@ -70,6 +70,9 @@ storage:
 # time. No api_key/base_url here: this service never calls the LLM.
 openai:
   default_reasoning_effort: none
+  # MUST MATCH the agent service: true when any agent has output_schema.
+  # The actual schemas remain agent-only; this flag preserves task validation.
+  any_output_schema: false
   models:
     - name: gpt-5
       max_context_tokens: 400000

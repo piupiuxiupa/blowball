@@ -25,7 +25,7 @@ The message request's `output_format` is a conditional current-turn preference (
 ```bash
 docker compose -f deploy/compose/mysql-redis.yaml up -d   # Start MySQL and Redis; initializes migrations on a fresh volume
 cp services/apiserver/config.example.yaml config.yaml     # api service config (per-service files)
-cp services/agent/config.example.yaml agent-config.yaml   # agent service config (both must share mysql/redis/jwt/models)
+cp services/agent/config.example.yaml agent-config.yaml   # agent service config (both must share mysql/redis/jwt/models/any_output_schema)
 make build-all             # Build blowball-api, blowball-agent, blowball-scheduler (bare-run CLIs, no serve subcommand)
 make run-api               # Run the api service
 make run-agent             # Run the agent service
@@ -45,6 +45,8 @@ Use Go 1.26 idioms and standard `gofmt` formatting (tabs, lowercase package/file
 
 Tests use Go's `testing` package, with Testify and lightweight fakes available. Add focused tests beside the package for bug fixes and new behavior; use `test/integration/` when handler, service, orchestration, and persistence behavior must be exercised together. `make test` must pass before submitting.
 
+Unless absolutely necessary, do not test after writing only part of the code. Instead, write all the code first, and only then run the tests.
+
 ## Commit & Pull Request Guidelines
 
 History follows Conventional Commits with imperative, lowercase subjects, for example `feat(agent): ...`, `fix(handler): ...`, or `test(llmraw): ...`. Keep commits scoped to one concern. Pull requests should explain the change and rationale, list tests run, call out API/schema/config migrations, and link related issues. Include logs or screenshots when runtime behavior changes.
@@ -53,4 +55,4 @@ Commit immediately after finishing each feature (or self-contained piece of one)
 
 ## Security & Configuration
 
-Never commit `config.yaml`, credentials, runtime data, logs, or build artifacts (e.g. `bin/`). Keep secret examples in the per-service `services/*/config.example.yaml` files and use `${ENV_VAR}` expansion. Duplicated fields (mysql/redis/jwt/openai.models) must stay identical across the two service configs. Preserve JWT checks and per-user workspace path scoping when changing handlers or tools.
+Never commit `config.yaml`, credentials, runtime data, logs, or build artifacts (e.g. `bin/`). Keep secret examples in the per-service `services/*/config.example.yaml` files and use `${ENV_VAR}` expansion. Duplicated fields (mysql/redis/jwt/openai.models/openai.any_output_schema) must stay identical across the two service configs. The shared schema flag must match the Agent's actual root/SubAgent `output_schema`; keep schema bodies agent-only. Preserve JWT checks and per-user workspace path scoping when changing handlers or tools.

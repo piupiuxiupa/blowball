@@ -45,6 +45,58 @@ jwt:
   expire: 7d
 `
 
+func TestLoadRoleSharedOutputSchema(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		role    Role
+		openai  string
+		agents  string
+		wantErr string
+	}{
+		{name: "api enabled", role: RoleAPI, openai: "  any_output_schema: true\n"},
+		{name: "api disabled", role: RoleAPI, openai: "  any_output_schema: false\n"},
+		{name: "api omitted", role: RoleAPI},
+		{name: "api rejects reasoning default", role: RoleAPI, openai: "  any_output_schema: true\n  default_reasoning_effort: high\n", wantErr: "openai.any_output_schema conflicts with openai.default_reasoning_effort"},
+		{name: "api still rejects private schema", role: RoleAPI, openai: "  any_output_schema: true\n", agents: "  confucius:\n    output_schema: '{}'\n", wantErr: "agents is an agent-service"},
+		{name: "agent root schema", role: RoleAgent, openai: "  any_output_schema: true\n", agents: "  confucius:\n    output_schema: '{}'\n"},
+		{name: "agent subagent schema", role: RoleAgent, openai: "  any_output_schema: true\n", agents: "  subagent:\n    output_schema: '{}'\n"},
+		{name: "agent missing mirror", role: RoleAgent, agents: "  confucius:\n    output_schema: '{}'\n", wantErr: "openai.any_output_schema must match"},
+		{name: "agent false mirror", role: RoleAgent, openai: "  any_output_schema: false\n", agents: "  subagent:\n    output_schema: '{}'\n", wantErr: "openai.any_output_schema must match"},
+		{name: "agent true without schema", role: RoleAgent, openai: "  any_output_schema: true\n", wantErr: "openai.any_output_schema must match"},
+		{name: "agent whitespace schema", role: RoleAgent, openai: "  any_output_schema: false\n", agents: "  confucius:\n    output_schema: '   '\n"},
+		{name: "invalid flag type", role: RoleAPI, openai: "  any_output_schema: not-a-bool\n", wantErr: "bool"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := minimalAgentYAML
+			if tt.role == RoleAPI {
+				body = minimalAPIYAML
+			}
+			body = strings.Replace(body, "openai:\n", "openai:\n"+tt.openai, 1)
+			body = strings.Replace(body, "      max_context_tokens:", "      thinking: true\n      max_context_tokens:", 1)
+			if tt.agents != "" {
+				body += "agents:\n" + tt.agents
+			}
+			for _, source := range []string{"file", "nacos"} {
+				t.Run(source, func(t *testing.T) {
+					var err error
+					if source == "file" {
+						_, err = Load(writeTempYAML(t, body), tt.role)
+					} else {
+						_, err = Parse([]byte(body), "nacos:public/BLOWBALL/test.yaml", tt.role)
+					}
+					if tt.wantErr != "" {
+						if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+							t.Fatalf("want error containing %q, got %v", tt.wantErr, err)
+						}
+					} else if err != nil {
+						t.Fatal(err)
+					}
+				})
+			}
+		})
+	}
+}
+
 // TestLoadRoleExclusiveSections pins the per-service ownership matrix: a
 // foreign section (or sub-key) fails load with a pointed error naming the
 // owning service.

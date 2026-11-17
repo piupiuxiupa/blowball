@@ -2,6 +2,7 @@ package scheduledcontrol
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -93,6 +94,66 @@ func TestValidateTaskActorAndConfig(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, codes.NotFound, status.Code(err))
+}
+
+func TestValidateTaskConfigSharedOutputSchemaMatchesAgentAdmission(t *testing.T) {
+	const sharedConfig = `
+openai:
+  any_output_schema: %t
+  default_reasoning_effort: none
+  models:
+    - name: model-a
+      thinking: true
+      max_context_tokens: 100000
+      max_completion_tokens: 8000
+mysql:
+  dsn: "user:pass@tcp(127.0.0.1:3306)/db"
+jwt:
+  secret: "test-secret"
+  expire: 7d
+`
+	for _, agentName := range []string{"none", "confucius", "subagent"} {
+		t.Run(agentName, func(t *testing.T) {
+			enabled := agentName != "none"
+			body := fmt.Sprintf(sharedConfig, enabled)
+			apiConfig, err := config.Parse([]byte(body), "api.yaml", config.RoleAPI)
+			require.NoError(t, err)
+			agentBody := body
+			if enabled {
+				agentBody += fmt.Sprintf("agents:\n  %s:\n    output_schema: '{\"type\":\"object\"}'\n", agentName)
+			}
+			agentConfig, err := config.Parse([]byte(agentBody), "agent.yaml", config.RoleAgent)
+			require.NoError(t, err)
+			apiSelection := modelselect.NewConfig(apiConfig)
+			agentSelection := modelselect.NewConfig(agentConfig)
+			assert.Equal(t, enabled, apiSelection.AnyOutputSchema)
+			assert.Equal(t, apiSelection.AnyOutputSchema, agentSelection.AnyOutputSchema)
+			assert.Empty(t, apiConfig.Agents.Confucius.OutputSchema)
+			assert.Empty(t, apiConfig.Agents.Subagent.OutputSchema)
+			svc := New(&fakeUsers{user: &model.User{UserID: "user-1", Status: model.UserStatusActive}}, nil, apiSelection)
+			for _, effort := range []string{"", "none", "high"} {
+				t.Run("effort="+effort, func(t *testing.T) {
+					resp, err := svc.ValidateTaskActorAndConfig(t.Context(), &schedulerv1.ValidateTaskActorAndConfigRequest{
+						Actor:  &schedulerv1.Actor{UserId: "user-1"},
+						Config: &schedulerv1.TaskConfig{Name: "task", Prompt: "prompt", Model: "model-a", ReasoningEffort: effort},
+					})
+					selection, code, _ := modelselect.Resolve(agentSelection, "model-a", effort)
+					if enabled && effort == "high" {
+						require.Error(t, err)
+						assert.Nil(t, resp)
+						assert.Equal(t, codes.InvalidArgument, status.Code(err))
+						assert.Contains(t, err.Error(), "INVALID_EFFORT")
+						assert.Equal(t, "INVALID_EFFORT", code)
+					} else {
+						require.NoError(t, err)
+						assert.Empty(t, code)
+						assert.Equal(t, selection.Model, resp.GetResolvedModel())
+						assert.Equal(t, selection.Effort, resp.GetResolvedReasoningEffort())
+					}
+				})
+			}
+		})
+	}
 }
 
 func TestControlRequiresActor(t *testing.T) {

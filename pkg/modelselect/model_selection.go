@@ -30,7 +30,8 @@ type Config struct {
 	// (openai.default_reasoning_effort, normalized to "none" when unset) —
 	// the effort axis's fallback.
 	DefaultEffort string
-	// AnyOutputSchema is true when any agent configures output_schema. A
+	// AnyOutputSchema includes the shared API/Agent validation flag and any
+	// private agent output_schema (also supporting hand-built configs). A
 	// turn resolving to effort != none conflicts with structured output
 	// (reasoning models do not support it) and is rejected with 400 rather
 	// than silently degrading — the runtime twin of the config-level
@@ -46,10 +47,9 @@ func NewConfig(cfg *config.Config) Config {
 		return Config{}
 	}
 	msc := Config{
-		Catalog: cfg.ModelCatalog(),
-		Default: cfg.DefaultModelName(),
-		AnyOutputSchema: anyOutputSchema(
-			cfg.Agents.Confucius.OutputSchema, cfg.Agents.Subagent.OutputSchema),
+		Catalog:         cfg.ModelCatalog(),
+		Default:         cfg.DefaultModelName(),
+		AnyOutputSchema: cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema(),
 	}
 	// Config load normalizes an unset default_reasoning_effort to "none";
 	// hand-built configs (tests) get the same normalization here so the
@@ -59,17 +59,6 @@ func NewConfig(cfg *config.Config) Config {
 		msc.DefaultEffort = "none"
 	}
 	return msc
-}
-
-// anyOutputSchema reports whether any of the three agents configures an
-// output_schema (the effort != none conflict gate).
-func anyOutputSchema(schemas ...string) bool {
-	for _, s := range schemas {
-		if strings.TrimSpace(s) != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // Selection is the resolution result of one chat request's model

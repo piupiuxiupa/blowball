@@ -103,6 +103,7 @@ storage:
 openai:
   default_model: example-model
   default_reasoning_effort: none
+  any_output_schema: false
   models:
     - name: example-model
       max_context_tokens: 128000
@@ -139,6 +140,7 @@ openai:
   base_url: "${OPENAI_BASE_URL:https://llm.example.invalid/v1}"
   default_model: example-model
   default_reasoning_effort: none
+  any_output_schema: false
   models:
     - name: example-model
       max_context_tokens: 128000
@@ -210,10 +212,16 @@ Scheduler 当前对两个 main-service 连接使用同一 TLS 配置；根据现
 
 角色独占段、未知 key、移除字段迁移提示、默认值和必填校验对远程内容同样生效。Scheduler 现在也拒绝未知 key：以前被静默忽略的拼写错误会阻止启动，应先修正。解析错误包含来源及字段/原因，省略配置值片段（YAML 类型错误也可能回显截断密钥，因此不能原样转发）。
 
+### 结构化输出共享校验标志
+
+`openai.any_output_schema` 是 API/Agent 必须一致的布尔标志，默认 `false`；实际 `agents.confucius.output_schema` 和 `agents.subagent.output_schema` 仍只放在 Agent 配置中。任一 schema 非空时，两份配置都须设为 `true`，并保持 `default_reasoning_effort: none`。API 据此在保存定时任务前拒绝非 `none` effort，与 Agent 执行准入保持一致。
+
+启用 schema 的旧部署必须补充该标志：Agent 启动会核对它是否匹配实际 schema，缺失或错误的值会使加载失败并指向 `openai.any_output_schema`。从无 schema 切换到有 schema（或反向切换）时，协调更新两份本地文件或 Data ID 并重启 API/Agent；只改变非空 schema 的内容、不改变其是否存在时，无需改变共享标志。未启用 schema 的旧配置无需新增该字段。回滚到不认识此 key 的旧二进制前，应从回滚配置中移除它。
+
 ## 发布、重启与回滚
 
 1. **准备受控回滚文件。** 为三个服务保存已验证的本地 YAML 版本，限制权限；不要提交真实配置或密钥。将同一完整 YAML 发布到角色专属 Data ID，保留进程环境占位符。
-2. **核对共享字段。** API/Agent 的 MySQL、Redis、JWT、workspace backend、`openai.models/default_model/default_reasoning_effort`、调度连接/安全契约、资源限制和 skill-market 配置需要协调。Nacos 不提供跨 Data ID 原子发布，本程序也不读取其他服务的 Data ID 做一致性检查。
+2. **核对共享字段。** API/Agent 的 MySQL、Redis、JWT、workspace backend、`openai.models/default_model/default_reasoning_effort/any_output_schema`、调度连接/安全契约、资源限制和 skill-market 配置需要协调。Nacos 不提供跨 Data ID 原子发布，本程序也不读取其他服务的 Data ID 做一致性检查。
 3. **注入 bootstrap 和业务环境。** 核对 namespace ID、group、默认/覆盖 Data ID、HTTPS 信任根、HTTP 与 gRPC 端口，以及认证身份的读权限。保留 `-f` 仅作为人工切回本地模式时的路径。
 4. **协调重启。** 先发布所有受影响 Data ID，再按部署计划 drain/重启对应服务。更改共享 JWT/数据库/模型目录时必须协调 API 和 Agent，避免暂时的 401、INVALID_MODEL 或不同数据面。Scheduler 重启使用原 drain/lease 流程，不重放未知执行。
 5. **核对启动来源。** API/Agent 的 `runtime layout.config`、Scheduler 的 `scheduler starting.config`、非 dry-run seed 的 stderr 显示 `nacos:<namespace>/<group>/<data_id>`，public 显示 `nacos:public/...`。不打印业务 YAML 或认证字段。

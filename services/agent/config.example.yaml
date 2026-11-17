@@ -38,6 +38,9 @@ openai:
   # POST /messages `reasoning_effort` parameter. Closed set
   # none|low|medium|high|xhigh|max; unset (the default) → none.
   default_reasoning_effort: none
+  # MUST MATCH the api service and the presence of an agent output_schema.
+  # Agent startup rejects a mismatch; enable it in BOTH configs with a schema.
+  any_output_schema: false
   # Stream idle watchdog: the maximum allowed gap between consecutive SSE
   # frames of a streaming chat call (first gap included). Zero/unset
   # disables it; a negative value fails config load.

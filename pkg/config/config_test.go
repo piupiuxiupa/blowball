@@ -795,19 +795,21 @@ func TestLoad_OutputSchemaConfig(t *testing.T) {
 		errContains string
 	}{
 		{
-			name:       "output_schema with none default is valid",
-			agentBlock: "subagent:\n    name: Subagent\n    output_schema: '{\"type\":\"object\"}'",
-			wantErr:    false,
+			name:        "output_schema with none default is valid",
+			openaiExtra: "  any_output_schema: true\n",
+			agentBlock:  "subagent:\n    name: Subagent\n    output_schema: '{\"type\":\"object\"}'",
+			wantErr:     false,
 		},
 		{
 			name:        "output_schema with non-none default rejected",
-			openaiExtra: "  default_reasoning_effort: high\n",
+			openaiExtra: "  any_output_schema: true\n  default_reasoning_effort: high\n",
 			agentBlock:  "subagent:\n    name: Subagent\n    output_schema: '{\"type\":\"object\"}'",
 			wantErr:     true,
 			errContains: "output_schema conflicts with openai.default_reasoning_effort",
 		},
 		{
 			name:        "invalid JSON output_schema rejected",
+			openaiExtra: "  any_output_schema: true\n",
 			agentBlock:  "subagent:\n    name: Subagent\n    output_schema: 'not-json'",
 			wantErr:     true,
 			errContains: "output_schema",

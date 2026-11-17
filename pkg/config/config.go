@@ -864,6 +864,10 @@ type OpenAIConfig struct {
 	// (applyDefaults) preserving the pre-change "thinking off by default"
 	// spirit.
 	DefaultReasoningEffort string `yaml:"default_reasoning_effort"`
+	// AnyOutputSchema mirrors the presence of an agent output_schema for API
+	// task validation. Set identically in API/Agent configs; Agent load checks
+	// it against the private agent schemas.
+	AnyOutputSchema bool `yaml:"any_output_schema"`
 	// StreamIdleTimeout bounds the maximum gap between consecutive SSE frames
 	// of a streaming chat call, including time-to-first-frame (the
 	// llm-stream-watchdog capability). A stalled stream is aborted with a
@@ -1297,6 +1301,12 @@ func (s *SubAgentConfig) applyDefaults() {
 type AgentsConfig struct {
 	Confucius AgentConfig    `yaml:"confucius"`
 	Subagent  SubAgentConfig `yaml:"subagent"`
+}
+
+// HasOutputSchema reports whether an agent configures a nonempty output schema.
+func (a *AgentsConfig) HasOutputSchema() bool {
+	return strings.TrimSpace(a.Confucius.OutputSchema) != "" ||
+		strings.TrimSpace(a.Subagent.OutputSchema) != ""
 }
 
 // validate checks every agent's MCP server references point to a declared
@@ -2107,6 +2117,9 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
+	if role == RoleAgent && cfg.OpenAI.AnyOutputSchema != cfg.Agents.HasOutputSchema() {
+		return nil, fmt.Errorf("config validation error: openai.any_output_schema must match whether agents.confucius or agents.subagent configures output_schema; set the same value in api and agent configs")
+	}
 
 	return &cfg, nil
 }
@@ -2124,7 +2137,7 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 //	both         mysql, redis, jwt, storage, landlock, logging, internal_rpc,
 //	             scheduled_tasks (parse-only legacy), scheduled_resources,
 //	             skill_market, openai.models/default_model/
-//	             default_reasoning_effort, messages.queue.enabled,
+//	             default_reasoning_effort/any_output_schema, messages.queue.enabled,
 //	             artifact.version_service_url
 //
 // Presence in the raw YAML is the trigger: a foreign key fails load even when
@@ -2168,12 +2181,12 @@ func validateRoleSections(expanded string, role Role) error {
 
 	if api {
 		// openai: the api service echoes the catalog (/models, task defaults)
-		// but never calls the LLM, so it carries only the catalog keys.
+		// but never calls the LLM, so it carries only shared model-validation metadata.
 		for key := range section("openai") {
 			switch key {
-			case "models", "default_model", "default_reasoning_effort":
+			case "models", "default_model", "default_reasoning_effort", "any_output_schema":
 			default:
-				return fmt.Errorf("config validation error: openai.%s is an agent-service (blowball-agent) config field; the api service consumes only openai.models/default_model/default_reasoning_effort", key)
+				return fmt.Errorf("config validation error: openai.%s is an agent-service (blowball-agent) config field; the api service consumes only openai.models/default_model/default_reasoning_effort/any_output_schema", key)
 			}
 		}
 		// messages: the api service only toggles the queue-info list marker.
@@ -2289,6 +2302,9 @@ func (c *Config) validate() error {
 			if strings.TrimSpace(cfg.OutputSchema) != "" {
 				return fmt.Errorf("config validation error: agents.%s.output_schema conflicts with openai.default_reasoning_effort %q (structured output and reasoning are mutually exclusive; use a none default and select effort per request)", name, c.OpenAI.DefaultReasoningEffort)
 			}
+		}
+		if c.OpenAI.AnyOutputSchema {
+			return fmt.Errorf("config validation error: openai.any_output_schema conflicts with openai.default_reasoning_effort %q (structured output and reasoning are mutually exclusive; use a none default)", c.OpenAI.DefaultReasoningEffort)
 		}
 	}
 	return nil
