@@ -14,7 +14,10 @@ build-agent:
 build-scheduler:
 	go build -o bin/blowball-scheduler ./services/scheduler/cmd/blowball-scheduler/
 
-build-all: build-api build-agent build-scheduler
+build-officevers:
+	go build -o bin/blowball-officevers ./services/officevers/cmd/server/
+
+build-all: build-api build-agent build-scheduler build-officevers
 
 run-scheduler: build-scheduler
 	./bin/blowball-scheduler -f services/scheduler/config.yaml -d .
