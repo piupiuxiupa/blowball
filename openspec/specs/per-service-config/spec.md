@@ -33,8 +33,9 @@
 每个服务的配置文件 SHALL NOT 含有对方角色独占的段落或子 key。违反时配置加载 SHALL fail-fast，错误信息指明该段落/子 key 属于哪个服务。归属矩阵（子 key 级，详见 design）：
 
 - **仅 api 配置**：`server.port`、`auth`、`onlyoffice`（全段）、`artifact.max_snapshot_bytes`（api 仅允许 `artifact.version_service_url`）。
-- **仅 agent 配置**：`server.agent_port`、`openai.api_key`/`base_url`/`title_model`/`stream_idle_timeout`、`messages.max_input_tokens` 与队列准入字段（`queue` 除 `enabled` 外）、`agents`、`tools`、`mcp`、`memory`、`scheduled_runtime`、`mcp_market`。
-- **双份允许**：`mysql`、`redis`、`jwt`、`storage`、`landlock`、`logging`、`internal_rpc`、`scheduled_tasks`（解析性遗留，`enabled: true` 双方均拒绝）、`scheduled_resources`、`skill_market`、`openai.models`/`default_model`/`default_reasoning_effort`/`any_output_schema`、`messages.queue.enabled`、`artifact.version_service_url`。
+- **仅 agent 配置**：`server.agent_port`、`openai.api_key`/`base_url`/`stream_idle_timeout`、`messages.max_input_tokens` 与队列准入字段（`queue` 除 `enabled` 外）、`agents`、`tools`、`mcp`、`memory`、`scheduled_runtime`、`mcp_market`。
+- **双份允许**：`mysql`、`redis`、`jwt`、`storage`、`landlock`、`logging`、`internal_rpc`、`scheduled_tasks`（解析性遗留，`enabled: true` 双方均拒绝）、`scheduled_resources`、`skill_market`、`openai.any_output_schema`、`messages.queue.enabled`、`artifact.version_service_url`。
+- **不再属于任一配置文件**：`openai.models`、`default_model`、`default_reasoning_effort`、`title_model`；这些值 SHALL 由 database-backed-model-catalog 的数据库启动快照提供，残留按迁移字段拒绝。
 
 #### Scenario: api 配置出现 agent 独占段落被拒绝
 - **WHEN** api 服务的配置文件包含 `agents:` 段
@@ -74,21 +75,21 @@
 
 ### Requirement: Cross-service duplicated configuration contract
 
-两份配置共同携带的字段（`mysql`、`redis`、`jwt`、`storage`、`openai.models` 目录、`openai.any_output_schema`、`internal_rpc` 安全材料与 `scheduler_endpoint`、`scheduled_resources`、`skill_market`）SHALL 保持一致；两份 example 模板 SHALL 在这些字段处标注"必须与另一服务一致"。系统 SHALL NOT 在运行时做跨文件一致性校验（单服务加载时不可见对方文件）；不一致 SHALL 以既有显性失败暴露，而非静默行为分叉。
+两份配置共同携带的字段（`mysql`、`redis`、`jwt`、`storage`、`openai.any_output_schema`、`internal_rpc` 安全材料与 `scheduler_endpoint`、`scheduled_resources`、`skill_market`）SHALL 保持一致；两份 example 模板 SHALL 在这些字段处标注"必须与另一服务一致"。系统 SHALL NOT 在运行时做跨文件一致性校验（单服务加载时不可见对方文件）；不一致 SHALL 以既有显性失败暴露，而非静默行为分叉。模型目录、默认模型、默认 effort 和标题模型 SHALL NOT 再作为双份配置字段存在，API/Agent SHALL 通过同一 MySQL 权威表及各自启动快照取得一致模型语义。
 
-`openai.any_output_schema` SHALL 默认为 `false`，仅声明任一 root/generic SubAgent 是否配置非空 `output_schema`。API SHALL 只读取该布尔值进行模型校验，不读取 Agent 配置或 schema 内容。Agent SHALL 在本地文件与 Nacos 加载时核对标志与实际 schema 是否一致；不一致 SHALL 拒绝加载并指向共享标志。标志为 `true` 时，双方 SHALL 拒绝非 `none` 默认 effort，并在请求/任务校验时拒绝非 `none` effort。启用 schema 的旧配置 SHALL 显式补充两份一致的标志，不通过恢复 API 的 `agents` 段解决。
+`openai.any_output_schema` SHALL 默认为 `false`，仅声明任一 root/generic SubAgent 是否配置非空 `output_schema`。API SHALL 只读取该布尔值进行模型校验，不读取 Agent 配置或 schema 内容。Agent SHALL 在本地文件与 Nacos 加载时核对标志与实际 schema 是否一致；不一致 SHALL 拒绝加载并指向共享标志。标志为 `true` 时，双方 SHALL 在数据库模型快照加载后拒绝非 `none` 默认 effort，并在请求/任务校验时拒绝非 `none` effort。启用 schema 的旧配置 SHALL 显式补充两份一致的标志，不通过恢复 API 的 `agents` 段解决。
 
 #### Scenario: jwt.secret 不一致时令牌被对端拒绝
 - **WHEN** 两份配置的 `jwt.secret` 不一致，用户经 api 登录取得 token 后向 agent 发送流式消息请求
 - **THEN** agent 返回 401，token 无法跨服务使用
 
-#### Scenario: openai.models 目录不一致时发送被拒
-- **WHEN** api 配置的模型目录含 `foo` 而 agent 配置不含，用户在 `/api/v1/models` 选中 `foo` 后发送消息
-- **THEN** 发送请求返回 400 INVALID_MODEL（agent 侧执行目录为准）
+#### Scenario: 数据库目录消除双份模型配置漂移
+- **WHEN** API 和 Agent 连接同一模型数据库并分别成功加载启动快照
+- **THEN** `/api/v1/models` 与 Agent 消息解析使用同一代际的目录和默认项，不需要也不能从两份 YAML 读取模型目录
 
 #### Scenario: example 模板标注必一致字段
-- **WHEN** 检查两份 example 模板中 `mysql`、`redis`、`jwt`、`openai.models` 等双份字段
-- **THEN** 模板注释显式标注这些字段必须与另一服务的配置保持一致
+- **WHEN** 检查两份 example 模板中 `mysql`、`redis`、`jwt`、`openai.any_output_schema` 等双份字段
+- **THEN** 模板注释显式标注这些字段必须与另一服务的配置保持一致，且模板不包含已入库的模型目录或默认项
 
 #### Scenario: 共享 schema 标志保留任务保存校验
 - **WHEN** 双方标志为 `true`、Agent 配置 root 或 generic SubAgent schema，且保存定时任务时显式选择非 `none` effort
@@ -103,5 +104,5 @@
 - **THEN** 标志按 `false` 处理，模型原本支持的非 `none` effort 仍可用于任务
 
 #### Scenario: 共享标志拒绝非 none 默认 effort
-- **WHEN** 标志为 `true` 且默认 effort 为非 `none`
-- **THEN** API 和 Agent 配置加载均失败，不等待任务运行时才暴露冲突
+- **WHEN** 双方标志为 `true` 且数据库默认 effort 为非 `none`
+- **THEN** API 和 Agent 均在启动模型快照校验阶段失败，不等待任务运行时才暴露冲突

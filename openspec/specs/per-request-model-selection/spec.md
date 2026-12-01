@@ -8,32 +8,42 @@
 
 ### Requirement: 模型目录配置
 
-系统 SHALL 要求 `openai.models` 模型目录**必填**(≥1 条):每项包含 `name`(目录内唯一)、`max_context_tokens`(正整数)、`thinking`(该模型是否支持 reasoning,同时决定该模型的 wire 家族)、`max_completion_tokens`(该模型的输出 token 配额,正整数;`thinking: true` 条目在 wire 上映射为 `max_completion_tokens` 参数,`thinking: false` 条目映射为 `max_tokens` 参数——字段语义为"输出配额",wire 家族负责翻译)。每项还可携带可选布尔字段 `vision`(缺省 `false`:该条目是否可接收图片附件消息)。每项还可携带可选子块 `length_continue: {expand_step, max_retries}`(per-entry 续写开关,语义见 llm-length-continuation)。`openai.default_model` SHALL 指定缺省模型(未配置时取目录第一项)。`openai.default_reasoning_effort` SHALL 为可选的部署级默认思考等级(取值 `none|low|medium|high|xhigh|max`,未设置时解析为 `none`)。`openai.title_model` SHALL 为可选的标题生成模型名(未设置时取缺省目录条目;不必属于目录)。所有目录模型 SHALL 共享现有 `openai.base_url`/`api_key`。目录配置错误(未配置目录、重名条目、非正整数 `max_context_tokens`、非正整数 `max_completion_tokens`、`default_model` 不在目录内、`default_reasoning_effort` 取值非法、`length_continue` 子块含负值或非整数)SHALL 使配置加载失败;`vision` 缺省或不配置时 SHALL 视为 `false`,不产生加载错误。
+系统 SHALL 要求数据库模型目录至少包含 1 条有效条目，并在 API/Agent 启动时按 database-backed-model-catalog 的要求加载为进程固定快照。每条目包含 `name`（目录内唯一的稳定模型 ID，同时是客户端选择值和供应商请求值）、`display`（非空且非纯空白的用户展示名，不是选择轴）、`max_context_tokens`（正整数）、`thinking`（该模型是否支持 reasoning，同时决定 wire 家族）、`max_completion_tokens`（输出 token 配额，正整数；`thinking: true` 条目在 wire 上映射为 `max_completion_tokens`，`thinking: false` 条目映射为 `max_tokens`）。每条目还包含 `vision`（缺省 false）和逐条目续写参数（语义见 llm-length-continuation）。数据库 `default_model` SHALL 以 `name` 指定缺省模型，为空时取稳定排序后的第一条。数据库 `default_reasoning_effort` SHALL 为可选部署级默认思考等级，取值 `none|low|medium|high|xhigh|max`，为空时解析为 `none`。数据库 `title_model` SHALL 为可选标题生成网关模型 ID，为空时取缺省目录条目的 `name`，且不必属于目录。请求 `model`、工具模型引用和所有发往供应商的模型字段 SHALL 使用 `name`；`display` SHALL NOT 作为选择别名或进入 LLM 请求。所有目录模型 SHALL 共享现有 Agent 配置 `openai.base_url`/`api_key`。空目录、重名、空白展示名、非正配额、未知默认模型、非法默认 effort 或非法续写参数 SHALL 使对应服务在启动快照校验阶段失败；不得从 YAML/Nacos 或旧 Redis 回退。
 
 #### Scenario: 未配置目录时加载失败
 
-- **WHEN** `openai.models` 未配置或为空
-- **THEN** 配置加载失败,服务不启动,错误信息指明目录必填
+- **WHEN** 数据库模型目录未初始化或为空，API 或 Agent 启动
+- **THEN** 对应服务在业务监听前失败，错误信息指明数据库目录必填，服务不读取旧 YAML 或 Redis 快照替代
 
 #### Scenario: 目录配置校验
 
-- **WHEN** `openai.models` 存在重名条目,或某条目 `max_context_tokens` 或 `max_completion_tokens` 非正整数(含 yaml 小数被加载器 shadow-check 复核发现的截断),或 `default_model` 不在目录内,或 `default_reasoning_effort` 取值不在封闭集合内,或某条目 `length_continue` 含负值
-- **THEN** 配置加载失败,服务不启动
+- **WHEN** 数据库目录存在重名条目，或某条目 `display` 为空/纯空白，或某条目 `max_context_tokens`/`max_completion_tokens` 非正整数，或 `default_model` 不在目录内，或 `default_reasoning_effort` 不在封闭集合内，或某条目续写参数为负数
+- **THEN** 对应服务启动快照校验失败，服务不启动，也不发布该无效快照
 
 #### Scenario: 标题模型缺省回退
 
-- **WHEN** `openai.title_model` 未设置
-- **THEN** 标题生成使用缺省目录条目的模型名
+- **WHEN** 数据库 `title_model` 为空
+- **THEN** 标题生成使用缺省目录条目的 `name` 作为网关模型 ID
 
 #### Scenario: 条目缺 max_completion_tokens 拒绝加载
 
-- **WHEN** 某目录条目未设置 `max_completion_tokens`(或设为 0/负数)
-- **THEN** 配置加载失败,错误信息指明该条目名与必填字段
+- **WHEN** 某目录条目的 `max_completion_tokens` 为 0 或负数等无效值，导致无法构造有效快照
+- **THEN** 对应服务启动失败，错误信息指明该条目名与必填正配额语义
 
 #### Scenario: vision 缺省为 false
 
-- **WHEN** 某目录条目未配置 `vision`
-- **THEN** 该条目按 `vision: false` 解析,配置加载正常通过
+- **WHEN** 某目录条目通过 SQL 缺省 `vision`
+- **THEN** 该条目按 `vision: false` 进入启动快照，其他有效配置正常通过
+
+#### Scenario: 展示名与供应商模型 ID 分离
+
+- **WHEN** 目录条目为 `name = glm-5.3`、`display = GLM 5.3`，客户端以 `model = glm-5.3` 发起 turn
+- **THEN** resolver 选择该条目，发往供应商的请求模型为 `glm-5.3`，`GLM 5.3` 不进入 ModelOverride 或 LLMRequest
+
+#### Scenario: 展示名不能作为模型选择值
+
+- **WHEN** 客户端以 `model = GLM 5.3` 发起请求，而目录只有 `name = glm-5.3` 的对应条目
+- **THEN** 请求返回 `INVALID_MODEL`，不把展示名隐式映射为模型 ID，也不回退到默认模型
 
 ### Requirement: 请求选择模型
 
@@ -113,24 +123,29 @@
 
 ### Requirement: 已删除配置字段的残留拒绝
 
-系统 SHALL 在配置加载时拒绝本变更删除的字段残留:`openai.model`、顶层 `openai.max_context_tokens`、`agents.<name>.model`、`agents.<name>.thinking`、`agents.<name>.reasoning_effort`、`agents.<name>.max_tokens`、`openai.length_continue`。任一残留 SHALL 使配置加载失败并输出指向替代配置的错误信息,SHALL NOT 被静默忽略。
+系统 SHALL 在配置加载时拒绝已删除或迁移的字段残留：`openai.model`、顶层 `openai.max_context_tokens`、`agents.<name>.model`、`agents.<name>.thinking`、`agents.<name>.reasoning_effort`、`agents.<name>.max_tokens`、顶层 `openai.length_continue`，以及已迁入数据库的 `openai.models`、`openai.default_model`、`openai.default_reasoning_effort`、`openai.title_model`。任一残留 SHALL 使本地文件或 Nacos 配置加载失败并输出指向数据库目录/设置或现行替代配置的错误信息，SHALL NOT 被静默忽略或作为运行时 fallback。
 
 #### Scenario: 残留 thinking 字段被拒
 
 - **WHEN** config.yaml 的 `agents.confucius` 仍包含 `thinking: true`
-- **THEN** 配置加载失败,错误信息指向 `openai.default_reasoning_effort` 迁移
+- **THEN** 配置加载失败，错误信息指向数据库 `default_reasoning_effort` 设置迁移
 
 #### Scenario: 残留 openai.model 被拒
 
 - **WHEN** config.yaml 仍包含 `openai.model`
-- **THEN** 配置加载失败,错误信息指向 `openai.title_model` 迁移
+- **THEN** 配置加载失败，错误信息指向数据库 `title_model` 设置迁移
 
 #### Scenario: 残留 agent max_tokens 被拒
 
 - **WHEN** config.yaml 的 `agents.chongzhi` 仍包含 `max_tokens: 8192`
-- **THEN** 配置加载失败,错误信息指向 `openai.models[].max_completion_tokens` 迁移
+- **THEN** 配置加载失败，错误信息同时指出 legacy role 段移除和数据库目录条目的 `max_completion_tokens` 迁移
 
 #### Scenario: 残留全局 length_continue 被拒
 
 - **WHEN** config.yaml 仍包含顶层 `openai.length_continue` 块
-- **THEN** 配置加载失败,错误信息指向 `openai.models[].length_continue` 迁移
+- **THEN** 配置加载失败，错误信息指向数据库模型条目的逐条目续写字段迁移
+
+#### Scenario: 已入库字段残留被拒
+
+- **WHEN** API 或 Agent 的本地/Nacos 配置仍包含 `openai.models`、`default_model`、`default_reasoning_effort` 或 `title_model`
+- **THEN** 配置加载失败，错误信息指向 `model_catalog_entries` 或 `model_catalog_settings`，服务不把这些值与数据库混合使用

@@ -45,7 +45,7 @@
 - **THEN** 三个 /api/v1/me/llm-token 端点不被注册，请求返回 404
 
 ### Requirement: Per-user client resolution with global fallback
-系统 SHALL 按用户解析 LLM 客户端：用户已配置 token 时，使用全局 `openai.base_url` 与该用户 token 构造客户端；未配置时使用全局 `openai.api_key` 构造的客户端，其行为与引入本能力之前完全一致。`openai.base_url`、`openai.models` 目录、默认模型与 reasoning effort SHALL 保持全局配置，不受用户 token 影响；`GET /api/v1/models` SHALL 维持静态目录回显且不请求网关。token 更新或删除后，后续解析 SHALL 使用新凭证。
+系统 SHALL 按用户解析 LLM 客户端：用户已配置 token 时，使用全局 `openai.base_url` 与该用户 token 构造客户端；未配置时使用全局 `openai.api_key` 构造的客户端，其行为与引入本能力之前完全一致。`openai.base_url`、数据库模型目录、默认模型与 reasoning effort SHALL 保持部署级全局状态，不受用户 token 影响；`GET /api/v1/models` SHALL 维持当前进程数据库启动快照的同步回显，不实时查询数据库/Redis且不请求网关。token 更新或删除后，后续解析 SHALL 使用新凭证；模型快照仍只能通过服务重启更新。
 
 #### Scenario: Unconfigured user keeps existing behavior
 - **WHEN** 未配置 token 的用户发起请求
@@ -61,7 +61,7 @@
 
 #### Scenario: Model list remains static
 - **WHEN** 任一用户调用 GET /api/v1/models
-- **THEN** 响应仍为全局 `openai.models` 静态目录，不依赖用户 token，不请求网关的 /v1/models
+- **THEN** 响应为当前进程的全局数据库启动快照，不依赖用户 token，不请求网关的 /v1/models，且运行中数据库/Redis 外部修改不改变响应
 
 ### Requirement: All user-attributable LLM calls honor the user token
 主对话（Confucius 与其子 Agent）、会话标题生成、上下文压缩摘要与 webfetch 大文档摘要 SHALL 统一经按用户解析的客户端发起，使同一用户的所有 LLM 调用使用同一 token 口径。同一 turn 的整棵 agent spawn 树 SHALL 共用同一个按该用户解析的客户端。
