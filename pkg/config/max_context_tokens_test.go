@@ -6,17 +6,11 @@ import (
 	"testing"
 )
 
-// validBaseYAML is the minimal loadable config under model-effort-v2: a
-// mandatory one-entry openai.models catalog and no model fields on the agent.
-// The residual-field cases below splice removed keys into the openai block
-// via openaiExtra ("" for a clean load).
+// validBaseYAML is the minimal loadable agent config after the model catalog
+// moved to MySQL. Residual-field cases splice removed keys into openai via %s.
 const validBaseYAML = `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 %s
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
@@ -36,10 +30,8 @@ func loadWithRemovedOpenAIField(t *testing.T, extra string) (*Config, error) {
 	return Load(writeTempYAML(t, fmt.Sprintf(validBaseYAML, extra)), RoleAgent)
 }
 
-// TestLoad_OpenAIModelResidualRejected: openai.model was renamed
-// openai.title_model by model-effort-v2; a residual key fails load with an
-// error pointing at the migration (any value, including a null/empty one,
-// counts as residual — the typed decode would silently drop it).
+// TestLoad_OpenAIModelResidualRejected rejects every residual form, including
+// null/empty, and points at the database title setting.
 func TestLoad_OpenAIModelResidualRejected(t *testing.T) {
 	for _, extra := range []string{
 		"  model: gpt-4o-mini\n",
@@ -50,8 +42,8 @@ func TestLoad_OpenAIModelResidualRejected(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Load accepted residual openai.model %q; want migration error", extra)
 		}
-		if !strings.Contains(err.Error(), "openai.model was removed") || !strings.Contains(err.Error(), "openai.title_model") {
-			t.Errorf("error %q does not point at the openai.title_model migration", err)
+		if !strings.Contains(err.Error(), "openai.model was removed") || !strings.Contains(err.Error(), "model_catalog_settings.title_model") {
+			t.Errorf("error %q does not point at the model_catalog_settings.title_model migration", err)
 		}
 	}
 }
@@ -73,23 +65,19 @@ func TestLoad_OpenAIMaxContextTokensResidualRejected(t *testing.T) {
 		if err == nil {
 			t.Fatalf("Load accepted residual openai.max_context_tokens %q; want migration error", extra)
 		}
-		if !strings.Contains(err.Error(), "openai.max_context_tokens was removed") || !strings.Contains(err.Error(), "openai.models") {
-			t.Errorf("error %q does not point at the openai.models catalog migration", err)
+		if !strings.Contains(err.Error(), "openai.max_context_tokens was removed") || !strings.Contains(err.Error(), "model_catalog_entries") {
+			t.Errorf("error %q does not point at the model_catalog_entries catalog migration", err)
 		}
 	}
 }
 
-// TestLoad_BaseConfigLoads: the new minimal base config loads cleanly with
-// the catalog required (regression guard for the harness itself).
+// TestLoad_BaseConfigLoads proves the catalog is no longer a YAML prerequisite.
 func TestLoad_BaseConfigLoads(t *testing.T) {
 	cfg, err := loadWithRemovedOpenAIField(t, "")
 	if err != nil {
 		t.Fatalf("Load returned error: %v", err)
 	}
-	if got := cfg.DefaultModelName(); got != "gpt-4o-mini" {
-		t.Errorf("DefaultModelName() = %q, want gpt-4o-mini", got)
-	}
-	if cfg.OpenAI.DefaultReasoningEffort != "none" {
-		t.Errorf("DefaultReasoningEffort = %q, want none (normalized default)", cfg.OpenAI.DefaultReasoningEffort)
+	if cfg.OpenAI.APIKey != "sk-test" {
+		t.Errorf("OpenAI.APIKey = %q, want sk-test", cfg.OpenAI.APIKey)
 	}
 }

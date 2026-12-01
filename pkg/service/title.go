@@ -9,9 +9,8 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
-	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/trace"
 )
 
@@ -40,15 +39,15 @@ var titleSystemPrompt = fmt.Sprintf(text, maxTitleRunes, maxTitleRunes)
 // first 20 runes of the triggering user message so the session-list UI always
 // has something.
 type TitleService struct {
-	llm   agent.LLMClient
-	mysql MySQLStore
-	cfg   config.OpenAIConfig
+	llm        agent.LLMClient
+	mysql      MySQLStore
+	titleModel string
 }
 
-// NewTitleService wires TitleService with its LLM client, MySQL store and the
-// OpenAI model/parameters used for the title-generation call.
-func NewTitleService(llm agent.LLMClient, mysqlStore MySQLStore, cfg config.OpenAIConfig) *TitleService {
-	return &TitleService{llm: llm, mysql: mysqlStore, cfg: cfg}
+// NewTitleService wires TitleService with its LLM client, MySQL store, and the
+// title model resolved from the process startup snapshot.
+func NewTitleService(llm agent.LLMClient, mysqlStore MySQLStore, titleModel string) *TitleService {
+	return &TitleService{llm: llm, mysql: mysqlStore, titleModel: titleModel}
 }
 
 // GenerateTitle is intended to be called from a goroutine (go svc.GenerateTitle(...)).
@@ -133,11 +132,9 @@ func (s *TitleService) callLLM(ctx context.Context, log *zap.Logger, firstUserMs
 		return ""
 	}
 
-	// TitleModel is resolved at wiring time: openai.title_model when set,
-	// else the default catalog entry (Config.TitleModelName). The title call
-	// always runs on the non-thinking wire family — no reasoning_effort, plain
-	// max_tokens.
-	modelName := s.cfg.TitleModel
+	// The title model is resolved from model_catalog_settings at wiring time.
+	// Title calls always use the non-thinking wire family.
+	modelName := s.titleModel
 	if modelName == "" {
 		log.Warn("llm model empty; falling back")
 		return ""

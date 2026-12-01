@@ -32,23 +32,25 @@ import (
 // returns the same events + error. The recorded call args let tests assert the
 // handler wired the orchestrator correctly.
 type stubOrchestrator struct {
-	mu            sync.Mutex
-	gotWorkspace  string
-	gotMessages   []agent.Message
-	gotPreference agent.ArtifactOutputPreference
-	eventsToEmit  []stream.StreamEvent
-	returnErr     error
-	preCloseSleep time.Duration
+	mu               sync.Mutex
+	gotWorkspace     string
+	gotMessages      []agent.Message
+	gotPreference    agent.ArtifactOutputPreference
+	gotModelOverride agent.ModelOverride
+	eventsToEmit     []stream.StreamEvent
+	returnErr        error
+	preCloseSleep    time.Duration
 	// interEventDelay parks BETWEEN emitted events (never after the last),
 	// letting tests keep a turn in flight across incremental-persist ticks.
 	interEventDelay time.Duration
 }
 
-func (s *stubOrchestrator) Handle(ctx context.Context, workspaceRoot, userID string, messages []agent.Message, hub *stream.Hub, hooks TurnHooks, _ agent.ModelOverride) ([]stream.StreamEvent, map[string]any, error) {
+func (s *stubOrchestrator) Handle(ctx context.Context, workspaceRoot, userID string, messages []agent.Message, hub *stream.Hub, hooks TurnHooks, override agent.ModelOverride) ([]stream.StreamEvent, map[string]any, error) {
 	s.mu.Lock()
 	s.gotWorkspace = workspaceRoot
 	s.gotMessages = messages
 	s.gotPreference = agent.ArtifactOutputPreferenceFromContext(ctx)
+	s.gotModelOverride = override
 	s.mu.Unlock()
 
 	// Serve the (now unconditional) turn tap like the production adapter
@@ -663,7 +665,7 @@ func newSessionHandlerEnv(t *testing.T, stub *stubOrchestrator) *sessionHandlerT
 	deps := sessionDeps(mysql, redis, fs)
 	sessSvc := newSessionSvc(deps)
 	msgSvc := newMessageSvc(deps)
-	titleSvc := service.NewTitleService(nil, mysql, config.OpenAIConfig{TitleModel: "title-model"})
+	titleSvc := service.NewTitleService(nil, mysql, "title-model")
 	// SessionHandler owns CRUD only; MessageStreamHandler owns the streaming
 	// endpoint and the orchestrator dependency. Both share the same services.
 	h := NewSessionHandler(sessSvc, titleSvc, nil)
@@ -835,7 +837,7 @@ func newLimitTestEngine(t *testing.T, env *sessionHandlerTestEnv, stub *stubOrch
 	deps := sessionDeps(env.mysql, env.redis, env.fs)
 	stream := NewMessageStreamHandler(
 		newSessionSvc(deps), newMessageSvc(deps),
-		service.NewTitleService(nil, env.mysql, config.OpenAIConfig{TitleModel: "title-model"}),
+		service.NewTitleService(nil, env.mysql, "title-model"),
 		nil, nil, stub, "/tmp/blowball-test-data",
 		run.NewManager(run.NewMemStore(), run.NewRegistry()),
 		testSelectionConfig(), maxInputTokens)
@@ -1155,7 +1157,7 @@ func TestGetSession_ActiveRunMarkedGenerating(t *testing.T) {
 
 	h := NewSessionHandler(
 		newSessionSvc(sessionDeps(env.mysql, env.redis, env.fs)),
-		service.NewTitleService(nil, env.mysql, config.OpenAIConfig{TitleModel: "title-model"}),
+		service.NewTitleService(nil, env.mysql, "title-model"),
 		store,
 	)
 	r := gin.New()
@@ -1462,7 +1464,7 @@ func TestSendMessage_TitleInputIsFirstPlusCurrentMessage(t *testing.T) {
 	env.redis.getResult = raws
 
 	llm := &fakeTitleLLM{resp: agent.LLMResponse{Content: "Refreshed Title"}}
-	env.stream.titleSvc = service.NewTitleService(llm, env.mysql, config.OpenAIConfig{TitleModel: "title-model"})
+	env.stream.titleSvc = service.NewTitleService(llm, env.mysql, "title-model")
 
 	req := httptest.NewRequest(http.MethodPost,
 		"/api/v1/sessions/sess-1/messages",

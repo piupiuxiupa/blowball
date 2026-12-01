@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"os"
 	"strings"
 	"sync"
@@ -13,7 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelselect"
 	"github.com/lush/blowball/pkg/rpcx"
@@ -357,7 +357,7 @@ func buildHarness(t *testing.T, turns *fakeTurn, observer fixedObserver, cancell
 	schedStore, mainStore := setupIntegration(t)
 	tasks := task.New(schedStore, fixedValidator{}, 5000)
 	selection := modelselect.Config{
-		Catalog: []config.ModelCatalogEntry{{Name: "model-a", MaxContextTokens: 100000, MaxCompletionTokens: 8000}},
+		Catalog: []modelcatalog.Entry{{Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000}},
 		Default: "model-a", DefaultEffort: "none",
 	}
 	var sched *scheduler.Scheduler

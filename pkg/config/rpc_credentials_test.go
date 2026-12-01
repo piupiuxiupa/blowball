@@ -209,81 +209,16 @@ func TestInternalRPCTokenEnvironmentPreservesLegacyScalarTypes(t *testing.T) {
 	t.Setenv("RPC_TOKEN_ENV_TEST", `MAY_LEAK_SECRET_"\opaque`)
 	t.Setenv("RPC_TOKEN_LEGACY_PORT", "8789")
 	t.Setenv("RPC_TOKEN_LEGACY_ENABLED", "true")
-	t.Setenv("RPC_TOKEN_LEGACY_CONTEXT", "10000")
 	t.Setenv("RPC_TOKEN_LEGACY_LOG_FILE", "\n    max_size_mb: 17")
 	body := strings.Replace(plaintextInternalRPCYAML, "main_config_test_token", `"${RPC_TOKEN_ENV_TEST}"`, 1)
 	body = strings.Replace(body, "enabled: true", "enabled: ${RPC_TOKEN_LEGACY_ENABLED}", 1)
-	body = strings.Replace(body, "max_context_tokens: 10000", "max_context_tokens: ${RPC_TOKEN_LEGACY_CONTEXT}", 1)
 	body += "\nserver:\n  agent_port: ${RPC_TOKEN_LEGACY_PORT}\n"
 	body += "\nlogging:\n  file: ${RPC_TOKEN_LEGACY_LOG_FILE}\n"
 	cfg, err := Load(writeTempYAML(t, body), RoleAgent)
 	require.NoError(t, err)
 	assert.True(t, cfg.InternalRPC.Enabled)
 	assert.Equal(t, 8789, cfg.Server.AgentPort)
-	assert.Equal(t, 10000, cfg.OpenAI.Models[0].MaxContextTokens)
 	assert.Equal(t, 17, cfg.Logging.File.MaxSizeMB)
-}
-
-func TestInternalRPCTokenEnvironmentPreservesLegacyIndentation(t *testing.T) {
-	token := `test_"\credential`
-	t.Setenv("RPC_TOKEN_INDENT_TOKEN", token)
-	layouts := []struct {
-		name   string
-		model  string
-		limits string
-	}{
-		{
-			name:   "indentless sequence",
-			model:  "  - name: gpt-test\n    max_context_tokens: ${RPC_TOKEN_INDENT_LIMITS}",
-			limits: "10000\n    max_completion_tokens: 1000",
-		},
-		{
-			name:   "indented sequence",
-			model:  "    - name: gpt-test\n      max_context_tokens: ${RPC_TOKEN_INDENT_LIMITS}",
-			limits: "10000\n      max_completion_tokens: 1000",
-		},
-		{
-			name:   "wide sequence indentation",
-			model:  "      - name: gpt-test\n        max_context_tokens: ${RPC_TOKEN_INDENT_LIMITS}",
-			limits: "10000\n        max_completion_tokens: 1000",
-		},
-	}
-	profiles := []struct {
-		name     string
-		enabled  bool
-		tokenEnv bool
-	}{
-		{name: "enabled literal tokens", enabled: true},
-		{name: "enabled environment token", enabled: true, tokenEnv: true},
-		{name: "disabled literal tokens"},
-		{name: "disabled environment token", tokenEnv: true},
-	}
-	for _, layout := range layouts {
-		t.Run(layout.name, func(t *testing.T) {
-			t.Setenv("RPC_TOKEN_INDENT_LIMITS", layout.limits)
-			for _, profile := range profiles {
-				t.Run(profile.name, func(t *testing.T) {
-					body := strings.Replace(plaintextInternalRPCYAML,
-						"    - {name: gpt-test, max_context_tokens: 10000, max_completion_tokens: 1000}",
-						layout.model, 1)
-					wantToken := "main_config_test_token"
-					if profile.tokenEnv {
-						body = strings.Replace(body, wantToken, `"${RPC_TOKEN_INDENT_TOKEN}"`, 1)
-						wantToken = token
-					}
-					if !profile.enabled {
-						body = strings.Replace(body, "enabled: true", "enabled: false", 1)
-					}
-					cfg, err := Load(writeTempYAML(t, body), RoleAgent)
-					require.NoError(t, err)
-					assert.Equal(t, profile.enabled, cfg.InternalRPC.Enabled)
-					assert.Equal(t, wantToken, cfg.InternalRPC.ClientToken)
-					assert.Equal(t, 10000, cfg.OpenAI.Models[0].MaxContextTokens)
-					assert.Equal(t, 1000, cfg.OpenAI.Models[0].MaxCompletionTokens)
-				})
-			}
-		})
-	}
 }
 
 func TestInternalRPCTokenEnvironmentScalarForms(t *testing.T) {

@@ -28,10 +28,6 @@ server:
 openai:
   api_key: sk-test
   base_url: https://api.openai.com/v1
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
   host: 127.0.0.1
@@ -100,10 +96,6 @@ func TestLoad_DynamicSubagentConfig(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -140,10 +132,6 @@ func TestLoad_DynamicSubagentDefaults(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -168,10 +156,6 @@ func TestLoad_LegacySubagentSectionsRejected(t *testing.T) {
 			path := writeTempYAML(t, fmt.Sprintf(`
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -198,10 +182,6 @@ func TestLoad_SubagentConcurrencyMustExceedDepth(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -227,10 +207,6 @@ func TestLoad_EnvSubstitution(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: ${MYSQL_DSN}
 jwt:
@@ -261,10 +237,6 @@ func TestLoad_EnvSubstitution_WithDefault(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "${TEST_MISSING_VAR:fallback-dsn}"
 jwt:
@@ -291,10 +263,6 @@ func TestLoad_InvalidSecret(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -311,10 +279,6 @@ func TestLoad_InvalidDSN(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: ""
 jwt:
@@ -331,10 +295,6 @@ func TestLoad_MCP_Valid(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -393,10 +353,6 @@ func TestLoad_MCP_EnvSubstitution(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -443,10 +399,6 @@ func TestLoad_MCP_Invalid(t *testing.T) {
 			content: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -462,10 +414,6 @@ mcp:
 			content: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -481,10 +429,6 @@ mcp:
 			content: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -500,10 +444,6 @@ mcp:
 			content: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -519,10 +459,6 @@ mcp:
 			content: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -538,10 +474,6 @@ mcp:
 			content: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -557,10 +489,6 @@ mcp:
 			content: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -592,10 +520,6 @@ func TestLoad_AgentMCP_UnknownServer(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -624,10 +548,6 @@ func TestLoad_AgentMCP_EmptyServerName(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -703,10 +623,6 @@ func TestLoad_RemovedAgentModelFields(t *testing.T) {
 			path := writeTempYAML(t, fmt.Sprintf(`
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -733,10 +649,6 @@ func TestLoad_RemovedXizhiGlobFilesKey(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -763,10 +675,6 @@ func TestLoad_XizhiFindToggle(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -801,11 +709,11 @@ func TestLoad_OutputSchemaConfig(t *testing.T) {
 			wantErr:     false,
 		},
 		{
-			name:        "output_schema with non-none default rejected",
+			name:        "migrated default effort rejected",
 			openaiExtra: "  any_output_schema: true\n  default_reasoning_effort: high\n",
 			agentBlock:  "subagent:\n    name: Subagent\n    output_schema: '{\"type\":\"object\"}'",
 			wantErr:     true,
-			errContains: "output_schema conflicts with openai.default_reasoning_effort",
+			errContains: "model_catalog_settings",
 		},
 		{
 			name:        "invalid JSON output_schema rejected",
@@ -827,10 +735,7 @@ func TestLoad_OutputSchemaConfig(t *testing.T) {
 			path := writeTempYAML(t, fmt.Sprintf(`
 openai:
   api_key: sk-test
-%s  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
+%s
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -865,10 +770,6 @@ func TestLoad_RetryDefaults(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -917,10 +818,6 @@ func TestLoad_RetryExplicitDisable(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -957,10 +854,6 @@ func TestLoad_ExecutorConfig(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1007,10 +900,6 @@ func TestLoad_ExecutorEnv(t *testing.T) {
 		path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1117,10 +1006,6 @@ func TestLoad_ExecutorConfigDefaults(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1161,10 +1046,6 @@ func TestLoad_ExecutorConfig_ResidualPythonPipBlocksRejected(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1188,10 +1069,6 @@ tools:
 	path = writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1237,10 +1114,6 @@ func TestLoad_LoggingDefaults(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1274,10 +1147,6 @@ func TestLoad_LoggingInvalidFormat(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1299,10 +1168,6 @@ func TestLoad_LoggingInvalidOutput(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1324,10 +1189,6 @@ func TestLoad_LoggingExplicitValues(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1388,10 +1249,6 @@ func TestLoad_AuthPasswordRequired(t *testing.T) {
 server:
   port: 9090
 openai:
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 redis:
@@ -1417,10 +1274,6 @@ server:
   agent_port: 9091
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 redis:
@@ -1444,10 +1297,6 @@ func TestLoad_StorageBackendDefault(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1469,10 +1318,6 @@ func TestLoad_StorageBackendShared(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1499,10 +1344,6 @@ func TestLoad_StorageBackendEnvSubstitution(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1527,10 +1368,6 @@ func TestLoad_StorageBackendInvalid(t *testing.T) {
 		path := writeTempYAML(t, fmt.Sprintf(`
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1554,10 +1391,6 @@ func TestWorkspaceStorageConfig_NormalizesCase(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1581,10 +1414,6 @@ storage:
 const minimalValidYAML = `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1836,10 +1665,6 @@ func TestLoad_MessagesDefaults(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1868,10 +1693,6 @@ func TestLoad_MessagesFlusherKnobsRejected(t *testing.T) {
 			path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1905,10 +1726,6 @@ func TestLoad_MessagesMaxInputTokens(t *testing.T) {
 			yaml: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1924,10 +1741,6 @@ messages:
 			yaml: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -1966,10 +1779,6 @@ func TestLoad_MessagesNegativeRejected(t *testing.T) {
 			yaml: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2007,10 +1816,6 @@ func TestLoad_MessagesQueue(t *testing.T) {
 			yaml: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2025,10 +1830,6 @@ jwt:
 			yaml: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2047,10 +1848,6 @@ messages:
 			yaml: `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2090,10 +1887,6 @@ func TestLoad_MessagesQueueInvalidDepth(t *testing.T) {
 			path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2116,10 +1909,6 @@ func TestLoad_MemoryDisabledByDefault(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2148,10 +1937,6 @@ func TestLoad_MemoryEnabledWithDefaults(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2189,10 +1974,6 @@ func TestLoad_MemoryRejections(t *testing.T) {
 	base := `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2263,10 +2044,6 @@ func TestLoad_SkillMarketDisabledWhenOmitted(t *testing.T) {
 	base := `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2305,10 +2082,6 @@ func TestLoad_SkillMarketEnabled(t *testing.T) {
 	base := `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2349,10 +2122,6 @@ func TestLoad_SkillMarketEnvSubstitution(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2376,10 +2145,6 @@ func TestLoad_SkillMarketRejections(t *testing.T) {
 	base := `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2434,10 +2199,6 @@ func TestLoad_MCPMarketDisabledWhenOmitted(t *testing.T) {
 	base := `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -2472,10 +2233,6 @@ func TestLoad_MCPMarketEnabledAndInvalidURL(t *testing.T) {
 	base := `
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:

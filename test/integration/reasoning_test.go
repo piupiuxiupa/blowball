@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"net/http"
 	"testing"
 	"time"
@@ -15,7 +17,7 @@ import (
 )
 
 // TestMessageFlow_ReasoningConfig_Propagated verifies that with a
-// thinking:true catalog entry and openai.default_reasoning_effort: high
+// thinking:true catalog entry and snapshot default effort high
 // (model-effort-v2's deployment-level effort source), the orchestrator
 // forwards the wire family + effort on the LLMRequest, streams reasoning
 // events, persists reasoning content, and echoes it back in multi-turn
@@ -42,15 +44,14 @@ func TestMessageFlow_ReasoningConfig_Propagated(t *testing.T) {
 			usage:        agent.Usage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2},
 		},
 	)
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "gpt-test", Display: "GPT Test", MaxContextTokens: 128000, MaxCompletionTokens: 512, Thinking: true,
+	}}, modelcatalog.Settings{DefaultReasoningEffort: "high", TitleModel: "title-model"})
 	env := newTestEnvWithConfig(t, llm, &config.Config{
-		OpenAI: config.OpenAIConfig{
-			APIKey:                 "test",
-			Models:                 []config.ModelCatalogEntry{{Name: "gpt-test", MaxContextTokens: 128000, MaxCompletionTokens: 512, Thinking: true}},
-			DefaultReasoningEffort: "high",
-		},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: agentConfig(),
-	})
+	}, snapshot)
 
 	token := authToken(t, defaultUserID)
 	w := env.postMessage(`{"content":"hello"}`, token)

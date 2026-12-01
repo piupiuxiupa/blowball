@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -27,19 +29,21 @@ var chatPNG = append([]byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, []byte
 
 func imageAttachmentsTestConfig() *config.Config {
 	return &config.Config{
-		OpenAI: config.OpenAIConfig{
-			APIKey: "test",
-			Models: append(testCatalog(), config.ModelCatalogEntry{
-				Name:                visionChatModel,
-				MaxContextTokens:    128000,
-				MaxCompletionTokens: 512,
-				Thinking:            false,
-				Vision:              true,
-			}),
-		},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: agentConfig(),
 	}
+}
+
+func imageAttachmentsTestSnapshot(t testing.TB) modelcatalog.Snapshot {
+	t.Helper()
+	return modelcatalogtest.New(t, append(testCatalog(), modelcatalog.Entry{
+		Name:                visionChatModel,
+		Display:             "Vision Chat Model",
+		MaxContextTokens:    128000,
+		MaxCompletionTokens: 512,
+		Vision:              true,
+	}), modelcatalog.Settings{TitleModel: "title-model"})
 }
 
 func uploadAttachment(t *testing.T, env *testEnv, token string) string {
@@ -91,7 +95,7 @@ func TestImageAttachments_EndToEnd(t *testing.T) {
 		scriptedLLMResponse{content: "Build error chat", finishReason: "stop",
 			usage: agent.Usage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2}},
 	)
-	env := newTestEnvWithConfig(t, llm, imageAttachmentsTestConfig())
+	env := newTestEnvWithConfig(t, llm, imageAttachmentsTestConfig(), imageAttachmentsTestSnapshot(t))
 	token := authToken(t, defaultUserID)
 
 	// 1) Upload.
@@ -263,7 +267,7 @@ func TestImageAttachments_StagedEndToEnd(t *testing.T) {
 		scriptedLLMResponse{content: "Staged chat", finishReason: "stop",
 			usage: agent.Usage{PromptTokens: 1, CompletionTokens: 1, TotalTokens: 2}},
 	)
-	env := newTestEnvWithConfig(t, llm, imageAttachmentsTestConfig())
+	env := newTestEnvWithConfig(t, llm, imageAttachmentsTestConfig(), imageAttachmentsTestSnapshot(t))
 	token := authToken(t, defaultUserID)
 
 	// 1) Staged upload: no session involved, file parked under _staging.

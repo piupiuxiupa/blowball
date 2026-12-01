@@ -151,6 +151,22 @@ func (m *MemStore) SetStatus(_ context.Context, runID, status string) error {
 	return nil
 }
 
+// SetModel implements Store.
+func (m *MemStore) SetModel(_ context.Context, runID, model string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.expiredLocked(runID) {
+		return nil
+	}
+	meta, ok := m.meta[runID]
+	if !ok {
+		return nil
+	}
+	meta.Model = model
+	m.meta[runID] = meta
+	return nil
+}
+
 // GetMeta implements Store.
 func (m *MemStore) GetMeta(_ context.Context, runID string) (RunMeta, bool, error) {
 	m.mu.Lock()

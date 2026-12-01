@@ -847,219 +847,25 @@ func (s *ServerConfig) applyDefaults() {
 	}
 }
 
-// OpenAIConfig holds OpenAI API client settings.
+// OpenAIConfig holds the remaining OpenAI client and shared schema settings.
+// The catalog and all model/effort/title defaults live in MySQL and enter the
+// process through boot's validated modelcatalog.Snapshot.
 type OpenAIConfig struct {
 	APIKey  string `yaml:"api_key"`
 	BaseURL string `yaml:"base_url"`
-	// TitleModel names the model used ONLY for async title generation
-	// (model-effort-v2): it is a plain gateway model name, does NOT have to
-	// appear in the Models catalog, and defaults to the default catalog entry
-	// (see Config.TitleModelName). It replaced the legacy dual-meaning
-	// openai.model field, which load now rejects as a residual.
-	TitleModel string `yaml:"title_model"`
-	// DefaultReasoningEffort is the deployment-level default thinking effort
-	// (model-effort-v2): the single configuration source for the effort axis,
-	// overridden per request by the `reasoning_effort` parameter. Closed set
-	// none|low|medium|high|xhigh|max; unset normalizes to "none"
-	// (applyDefaults) preserving the pre-change "thinking off by default"
-	// spirit.
-	DefaultReasoningEffort string `yaml:"default_reasoning_effort"`
 	// AnyOutputSchema mirrors the presence of an agent output_schema for API
 	// task validation. Set identically in API/Agent configs; Agent load checks
 	// it against the private agent schemas.
 	AnyOutputSchema bool `yaml:"any_output_schema"`
 	// StreamIdleTimeout bounds the maximum gap between consecutive SSE frames
-	// of a streaming chat call, including time-to-first-frame (the
-	// llm-stream-watchdog capability). A stalled stream is aborted with a
-	// typed transient-classified error instead of hanging the turn forever.
-	// Zero (unset) disables the watchdog entirely (the pre-capability
-	// behavior — the tools.timeouts opt-in convention); validate() rejects
-	// negatives at load time. Unlike max_context_tokens no raw-value shadow
-	// check is needed: yaml.v3 decodes durations via time.ParseDuration,
-	// which parses fractions exactly (1.5s → 1500ms) and rejects garbage.
+	// of a streaming chat call, including time-to-first-frame. Zero disables
+	// the watchdog; negative values fail config load.
 	StreamIdleTimeout time.Duration `yaml:"stream_idle_timeout"`
-	// Models is the MANDATORY model catalog (per-request-model-selection,
-	// tightened by model-effort-v2): the list of models a request may select
-	// via the `model` / `reasoning_effort` body parameters, and the only
-	// source of per-turn models — agents no longer carry model fields. All
-	// entries share this single gateway's base_url/api_key. An empty catalog
-	// fails config load (no implicit single-entry synthesis anymore). Catalog
-	// entries must have unique, non-empty names, a positive-integer
-	// max_context_tokens (the context-compaction threshold for turns that
-	// resolve to that entry), and a positive-integer max_completion_tokens
-	// (the output-token quota, per-model since per-model-completion-budget);
-	// the finish_reason=length continuation is configured per entry via the
-	// length_continue sub-block (a residual global openai.length_continue
-	// block is rejected at load).
-	Models []ModelCatalogEntry `yaml:"models"`
-	// DefaultModel names the catalog entry used when a request omits `model`
-	// (and the entry whose window bounds compaction for parameter-less
-	// turns). Empty (the default) selects the FIRST catalog entry. Setting it
-	// to a name outside the catalog fails validation.
-	DefaultModel string `yaml:"default_model"`
 }
 
-// LengthContinueConfig configures the finish_reason=length continuation
-// (llm-length-continuation capability, per-entry since
-// per-model-completion-budget: the block lives inside an openai.models[]
-// catalog entry). When enabled, a round whose LLM response ends length is
-// continued — partial output kept, budget expanded by ExpandStep per attempt —
-// up to MaxRetries continuations before the turn fails with agent_error
-// length_exhausted. A zero block (unset or all-zero fields) disables the
-// feature for that entry; negatives are rejected at load.
-type LengthContinueConfig struct {
-	// ExpandStep is the additive output-quota increment per continuation
-	// attempt: attempt N (0-based) sends entry.max_completion_tokens +
-	// N*ExpandStep. Zero defaults to DefaultLengthContinueStep() once the
-	// block is enabled.
-	ExpandStep int `yaml:"expand_step"`
-	// MaxRetries is the number of CONTINUATIONS allowed per round (3 → 4
-	// total attempts). Zero defaults to DefaultLengthContinueRetries() once
-	// the block is enabled. Continuation attempts do not consume max_rounds.
-	MaxRetries int `yaml:"max_retries"`
-}
-
-// Enabled reports whether the continuation feature is on: any non-zero field.
-// A zero block means byte-for-byte pre-capability behavior.
-func (l LengthContinueConfig) Enabled() bool {
-	return l.ExpandStep > 0 || l.MaxRetries > 0
-}
-
-// Resolve returns the normalized (expandStep, maxRetries) pair for an enabled
-// block, substituting defaults for zero siblings. Callers must consult
-// Enabled() first; a disabled block resolves to (0, 0).
-func (l LengthContinueConfig) Resolve() (expandStep, maxRetries int) {
-	if !l.Enabled() {
-		return 0, 0
-	}
-	step, retries := l.ExpandStep, l.MaxRetries
-	if step <= 0 {
-		step = DefaultLengthContinueStep()
-	}
-	if retries <= 0 {
-		retries = DefaultLengthContinueRetries()
-	}
-	return step, retries
-}
-
-// Default continuation parameters: a step matching the common catalog
-// max_completion_tokens (8192) and the explored retry bound of 3
-// continuations.
-func DefaultLengthContinueStep() int    { return 8192 }
-func DefaultLengthContinueRetries() int { return 3 }
-
-// ModelCatalogEntry is one selectable model in the openai.models catalog
-// (per-request-model-selection). The entry carries only the per-model
-// dimensions a request can select on: the model name (what the request sends
-// and what the agents run), its context window in tokens (drives the
-// context-compaction threshold for turns that resolve to this model), its
-// output-token quota (max_completion_tokens — shared by every agent of a turn
-// that resolves to this entry since per-model-completion-budget), and whether
-// the model supports reasoning — a capability marker that decides the entry's
-// wire family (thinking entries always send reasoning_effort, literal none
-// included, plus max_completion_tokens) and gates request reasoning_effort
-// values (a non-thinking entry only accepts none, with the deployment default
-// clamped to none + WARN). The optional LengthContinue sub-block is the
-// per-entry finish_reason=length continuation switch.
-type ModelCatalogEntry struct {
-	Name             string `yaml:"name"`
-	MaxContextTokens int    `yaml:"max_context_tokens"`
-	Thinking         bool   `yaml:"thinking"`
-	// Vision marks the entry as able to receive image attachments on user
-	// messages (add-image-attachments). Requests carrying attachments that
-	// resolve to a non-vision entry are rejected with 400 MODEL_NOT_VISION —
-	// no silent degradation. Defaults to false; unset entries behave exactly
-	// as before this capability existed.
-	Vision bool `yaml:"vision"`
-	// MaxCompletionTokens is the model's output-token quota — the field
-	// semantic is "output quota" and the wire family translates it: a
-	// thinking:true entry sends it as max_completion_tokens, a thinking:false
-	// entry as the legacy max_tokens parameter (an acknowledged naming
-	// awkwardness the wire family owns; see per-model-completion-budget
-	// design D1). Required positive integer; quota migrated here from the
-	// removed agents.<name>.max_tokens.
-	MaxCompletionTokens int `yaml:"max_completion_tokens"`
-	// LengthContinue is the per-entry finish_reason=length continuation
-	// policy (llm-length-continuation): zero/unset disables continuation for
-	// this entry (length keeps terminating the round silently); any non-zero
-	// field enables it with missing siblings defaulted. Migrated here from
-	// the removed global openai.length_continue block.
-	LengthContinue LengthContinueConfig `yaml:"length_continue"`
-}
-
-// reasoningEfforts is the closed set of legal openai.default_reasoning_effort
-// (and request reasoning_effort) values.
-var reasoningEfforts = map[string]bool{
-	"none": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true,
-}
-
-// applyDefaults normalizes an omitted DefaultReasoningEffort to "none". It is
-// idempotent and leaves explicit values (valid or not) untouched — validate
-// rejects illegal ones.
-func (o *OpenAIConfig) applyDefaults() {
-	if strings.TrimSpace(o.DefaultReasoningEffort) == "" {
-		o.DefaultReasoningEffort = "none"
-	}
-}
-
-// FindModelCatalogEntry returns the explicit catalog entry with the given
-// name, ok=false when the catalog is unconfigured or holds no such entry.
-func (o OpenAIConfig) FindModelCatalogEntry(name string) (ModelCatalogEntry, bool) {
-	for _, m := range o.Models {
-		if m.Name == name {
-			return m, true
-		}
-	}
-	return ModelCatalogEntry{}, false
-}
-
-// validate enforces the model-effort-v2 config shape. The openai.models
-// catalog is MANDATORY (≥1 entry — an empty catalog fails load instead of
-// synthesizing an implicit one). Entries must have unique, non-empty names,
-// a positive-integer max_context_tokens (the compaction threshold) and a
-// positive-integer max_completion_tokens (the output quota,
-// per-model-completion-budget; fractional values of both are caught by the
-// raw-value shadow check in Load — yaml.v3 silently truncates them —
-// negatives decode exactly and are rejected here). Each entry's
-// length_continue sub-block rejects negatives. default_model (when set) must
-// name a catalog entry, and default_reasoning_effort must be inside the
-// closed set none|low|medium|high|xhigh|max (applyDefaults already
-// normalized an empty value to none). A negative StreamIdleTimeout is a
-// typo: zero is the documented off switch, so nothing legitimate decodes
-// negative.
 func (o OpenAIConfig) validate() error {
 	if o.StreamIdleTimeout < 0 {
 		return fmt.Errorf("openai.stream_idle_timeout: must be a positive duration or 0 (0 disables the stream idle watchdog; got %s)", o.StreamIdleTimeout)
-	}
-	if len(o.Models) == 0 {
-		return fmt.Errorf("openai.models: the model catalog is required (model-effort-v2): configure at least one {name, max_context_tokens, thinking, max_completion_tokens} entry")
-	}
-	seen := make(map[string]struct{}, len(o.Models))
-	for i, m := range o.Models {
-		if strings.TrimSpace(m.Name) == "" {
-			return fmt.Errorf("openai.models[%d].name: must be non-empty", i)
-		}
-		if _, dup := seen[m.Name]; dup {
-			return fmt.Errorf("openai.models[%d].name: duplicate model name %q (catalog names must be unique)", i, m.Name)
-		}
-		seen[m.Name] = struct{}{}
-		if m.MaxContextTokens <= 0 {
-			return fmt.Errorf("openai.models[%d].max_context_tokens: must be a positive integer (got %d)", i, m.MaxContextTokens)
-		}
-		if m.MaxCompletionTokens <= 0 {
-			return fmt.Errorf("openai.models[%d].max_completion_tokens: must be a positive integer (entry %q; got %d) — migrate the removed agents.<name>.max_tokens quota here (per-model-completion-budget)", i, m.Name, m.MaxCompletionTokens)
-		}
-		if m.LengthContinue.ExpandStep < 0 || m.LengthContinue.MaxRetries < 0 {
-			return fmt.Errorf("openai.models[%d].length_continue (entry %q): expand_step and max_retries must be positive integers or 0 (0/unset disables length continuation for this entry; got expand_step=%d, max_retries=%d)", i, m.Name, m.LengthContinue.ExpandStep, m.LengthContinue.MaxRetries)
-		}
-	}
-	if o.DefaultModel != "" {
-		if _, ok := seen[o.DefaultModel]; !ok {
-			return fmt.Errorf("openai.default_model: %q is not an openai.models catalog entry", o.DefaultModel)
-		}
-	}
-	if !reasoningEfforts[o.DefaultReasoningEffort] {
-		return fmt.Errorf("openai.default_reasoning_effort: invalid value %q (must be none, low, medium, high, xhigh or max)", o.DefaultReasoningEffort)
 	}
 	return nil
 }
@@ -1197,12 +1003,9 @@ func DefaultAgentMaxRounds() int { return defaultAgentMaxRounds }
 
 // AgentConfig describes a single agent's runtime settings. It carries ONLY
 // the agent's capability surface — prompt, tools, skills, round cap,
-// structured output, retry (model-effort-v2 removed the model/thinking/
-// reasoning_effort fields, and per-model-completion-budget removed max_tokens:
-// the model, effort, output quota, and continuation policy are turn-level
-// attributes resolved from the openai.models catalog +
-// openai.default_reasoning_effort + request parameters, and load rejects the
-// removed fields as residuals).
+// structured output, and retry. Model, effort, output quota, and continuation
+// policy are turn-level attributes resolved from the MySQL startup snapshot
+// plus request parameters; residual agent model fields fail config load.
 type AgentConfig struct {
 	Name         string         `yaml:"name"`
 	SystemPrompt string         `yaml:"system_prompt"`
@@ -1224,9 +1027,8 @@ type AgentConfig struct {
 	// content returned to the parent to conform to the schema. Only meaningful
 	// for sub-agents (Liang); Confucius never sets it and Chongzhi's output is
 	// file changes, not structured text. Structured output is incompatible
-	// with reasoning (effort != none), so Config.validate fails the load when
-	// any output_schema agent coexists with a non-none
-	// openai.default_reasoning_effort (model-effort-v2's config-level gate),
+	// with reasoning (effort != none), so boot rejects the startup snapshot when
+	// any output_schema agent coexists with a non-none database default effort,
 	// and the handler 400s requests whose resolved effort is not none.
 	//
 	// Decision (task 6.1, design Open Question): the schema is inlined as a
@@ -1313,8 +1115,7 @@ func (a *AgentsConfig) HasOutputSchema() bool {
 // global MCP server. Tool and skill existence are validated later once the
 // remote tool list and skill directories are known. (model-effort-v2 removed
 // the per-agent thinking/effort validation — those fields no longer exist;
-// the output_schema × reasoning gate now lives in Config.validate against
-// openai.default_reasoning_effort.)
+// the output_schema × default-effort gate lives in boot's snapshot validation.)
 func (a *AgentsConfig) validate(serverNames map[string]struct{}) error {
 	validateAgent := func(name string, cfg *AgentConfig) error {
 		// Validate OutputSchema parses as JSON when set (fail fast at load
@@ -1443,26 +1244,6 @@ func (v ViewImageConfig) Resolve() ViewImageConfig {
 	return v
 }
 
-// validate rejects an enabled view-image block whose model is missing or not
-// resolvable against the mandatory model catalog. Numeric values are not
-// rejected here: Resolve documents and normalizes zero/negative values like
-// the other tool knobs. Unlike the webfetch digest model, the vision model
-// MUST be explicit — silently defaulting the chat model to a vision task
-// would surprise deployments whose default entry has no vision capability.
-func (v ViewImageConfig) validate(openAI OpenAIConfig) error {
-	if !v.Enabled {
-		return nil
-	}
-	name := strings.TrimSpace(v.Model)
-	if name == "" {
-		return fmt.Errorf("tools.xizhi.view_image.model: model is required when view_image is enabled (must appear in openai.models)")
-	}
-	if _, ok := openAI.FindModelCatalogEntry(name); !ok {
-		return fmt.Errorf("tools.xizhi.view_image.model: unknown model %q (must appear in openai.models)", name)
-	}
-	return nil
-}
-
 // Default webfetch digest knobs. Digesting is off until its Enabled field is
 // set; these values bound model cost once an operator turns it on.
 const (
@@ -1524,21 +1305,6 @@ func (d WebfetchDigestConfig) Resolve() WebfetchDigestConfig {
 		d.FinalOutputTokens = DefaultWebfetchDigestFinalTokens
 	}
 	return d
-}
-
-// validate rejects a digest model that cannot be resolved against the mandatory
-// model catalog. Numeric values are not rejected here: Resolve documents and
-// normalizes zero/negative values like the other webfetch knobs.
-func (d WebfetchDigestConfig) validate(openAI OpenAIConfig) error {
-	if !d.Enabled {
-		return nil
-	}
-	if name := strings.TrimSpace(d.Model); name != "" {
-		if _, ok := openAI.FindModelCatalogEntry(name); !ok {
-			return fmt.Errorf("tools.webfetch.digest.model: unknown model %q (must appear in openai.models)", name)
-		}
-	}
-	return nil
 }
 
 // WebfetchConfig holds the process-level webfetch tool settings.
@@ -1947,6 +1713,26 @@ func Parse(data []byte, source string, role Role) (*Config, error) {
 	return cfg, nil
 }
 
+func rejectDatabaseModelKeys(expanded string) error {
+	var shadow struct {
+		OpenAI map[string]any `yaml:"openai"`
+	}
+	if err := yaml.Unmarshal([]byte(expanded), &shadow); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+	for _, key := range []string{"models", "default_model", "default_reasoning_effort", "title_model"} {
+		if _, exists := shadow.OpenAI[key]; !exists {
+			continue
+		}
+		table := "model_catalog_settings"
+		if key == "models" {
+			table = "model_catalog_entries"
+		}
+		return fmt.Errorf("config validation error: openai.%s was moved to MySQL %s (database-backed-model-catalog): migrate the value with SQL and remove this key from local/Nacos config; no YAML fallback is supported", key, table)
+	}
+	return nil
+}
+
 func parse(data []byte, source string, role Role) (*Config, error) {
 	if role != RoleAPI && role != RoleAgent {
 		return nil, fmt.Errorf("config validation error: unknown service role %q (want %q or %q)", string(role), RoleAPI, RoleAgent)
@@ -1969,6 +1755,9 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 	if _, ok := shadowOnlyOffice.OnlyOffice["version_service_url"]; ok {
 		return nil, fmt.Errorf("config validation error: onlyoffice.version_service_url was removed (split-service-configs): rename it to artifact.version_service_url (the api service serves version content/view configs from it, the agent service snapshots turn artifacts to it)")
 	}
+	if err := rejectDatabaseModelKeys(expanded); err != nil {
+		return nil, err
+	}
 
 	// Per-service ownership check on the raw YAML, BEFORE the typed decode, so
 	// a foreign-but-schema-valid section gets a pointed "belongs to the other
@@ -1977,20 +1766,9 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 		return nil, err
 	}
 
-	// Shadow decode of the raw YAML for the checks the typed Config cannot
-	// express (the fraction-truncation precedent): (1) model-effort-v2's
-	// residual-field rejection — the removed keys (openai.model, top-level
-	// openai.max_context_tokens, agents.<name>.model|thinking|reasoning_effort)
-	// would otherwise be silently ignored by the typed decode, and a silently
-	// dropped `thinking: true` in particular would turn reasoning off without
-	// a trace; per-model-completion-budget adds agents.<name>.max_tokens and
-	// the global openai.length_continue to that list; (2) every
-	// openai.models[].max_context_tokens and max_completion_tokens MUST be an
-	// integer — yaml.v3 silently truncates a fractional value into the int
-	// field (12.5 → 12), so integer-ness is checked on the raw value (a float
-	// that is not whole, or any non-numeric value, fails fast;
-	// context-compaction spec: "a configured value MUST be a positive
-	// integer").
+	// Shadow decode rejects removed agent/openai keys that the typed Config
+	// cannot retain. Database-backed catalog keys were already rejected before
+	// role validation; these older residuals point at the same MySQL tables.
 	var shadow struct {
 		OpenAI map[string]any `yaml:"openai"`
 	}
@@ -1998,13 +1776,13 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 	if _, ok := shadow.OpenAI["model"]; ok {
-		return nil, fmt.Errorf("config validation error: openai.model was removed (model-effort-v2): rename it to openai.title_model if it only served title generation; per-turn models now come from the openai.models catalog")
+		return nil, fmt.Errorf("config validation error: openai.model was removed: migrate title generation to model_catalog_settings.title_model; per-turn models come from model_catalog_entries")
 	}
 	if _, ok := shadow.OpenAI["max_context_tokens"]; ok {
-		return nil, fmt.Errorf("config validation error: openai.max_context_tokens was removed (model-effort-v2): set max_context_tokens on each openai.models catalog entry instead")
+		return nil, fmt.Errorf("config validation error: openai.max_context_tokens was removed: set max_context_tokens on each MySQL model_catalog_entries row instead")
 	}
 	if _, ok := shadow.OpenAI["length_continue"]; ok {
-		return nil, fmt.Errorf("config validation error: openai.length_continue was removed (per-model-completion-budget): configure the length_continue sub-block on the openai.models catalog entries that need finish_reason=length continuation instead")
+		return nil, fmt.Errorf("config validation error: openai.length_continue was removed: configure model_catalog_entries.length_continue_expand_step and model_catalog_entries.length_continue_max_retries instead")
 	}
 	var residualAgentFields struct {
 		Agents map[string]map[string]any `yaml:"agents"`
@@ -2019,13 +1797,16 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 			}
 			switch removed {
 			case "model":
-				return nil, fmt.Errorf("config validation error: agents.%s.model was removed (model-effort-v2): the model now comes from the openai.models catalog (openai.default_model or the request `model` parameter)", agentName)
+				return nil, fmt.Errorf("config validation error: agents.%s.model was removed: per-turn models come from MySQL model_catalog_entries and model_catalog_settings.default_model, overridden by the request model parameter", agentName)
 			case "thinking":
-				return nil, fmt.Errorf("config validation error: agents.%s.thinking was removed (model-effort-v2): thinking is a catalog-entry capability (openai.models[].thinking) plus openai.default_reasoning_effort", agentName)
+				return nil, fmt.Errorf("config validation error: agents.%s.thinking was removed: set thinking on model_catalog_entries rows and the deployment default in model_catalog_settings.default_reasoning_effort", agentName)
 			case "reasoning_effort":
-				return nil, fmt.Errorf("config validation error: agents.%s.reasoning_effort was removed (model-effort-v2): promote the level to openai.default_reasoning_effort if it was uniform across agents", agentName)
+				return nil, fmt.Errorf("config validation error: agents.%s.reasoning_effort was removed: migrate a uniform default to model_catalog_settings.default_reasoning_effort", agentName)
 			case "max_tokens":
-				return nil, fmt.Errorf("config validation error: agents.%s.max_tokens was removed (per-model-completion-budget): the output quota is a per-model attribute — set max_completion_tokens on the openai.models catalog entry instead", agentName)
+				if agentName == "chongzhi" || agentName == "liang" {
+					return nil, fmt.Errorf("config validation error: agents.%s was removed by dynamic-subagents and agents.%s.max_tokens was also removed: migrate prompt/tool defaults to agents.subagent and the output quota to model_catalog_entries.max_completion_tokens", agentName, agentName)
+				}
+				return nil, fmt.Errorf("config validation error: agents.%s.max_tokens was removed: set model_catalog_entries.max_completion_tokens instead", agentName)
 			}
 		}
 	}
@@ -2062,25 +1843,6 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 			return nil, fmt.Errorf("config validation error: messages.%s was removed with the write-behind flusher (message-final-persistence): round finals are written to MySQL directly — delete the key", removed)
 		}
 	}
-	if rawModels, ok := shadow.OpenAI["models"].([]any); ok {
-		for i, raw := range rawModels {
-			entry, _ := raw.(map[string]any)
-			if entry == nil {
-				continue
-			}
-			for _, field := range []string{"max_context_tokens", "max_completion_tokens"} {
-				switch v := entry[field].(type) {
-				case nil, int, uint, int64:
-				case float64:
-					if v != float64(int64(v)) {
-						return nil, fmt.Errorf("config validation error: openai.models[%d].%s: must be a positive integer (got %v)", i, field, v)
-					}
-				default:
-					return nil, fmt.Errorf("config validation error: openai.models[%d].%s: must be a positive integer (got %T)", i, field, v)
-				}
-			}
-		}
-	}
 
 	// Typed decode with KnownFields: unknown keys (typos, stale sections) are
 	// load errors, never silently ignored. This runs AFTER the residual-key
@@ -2092,7 +1854,6 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 
-	cfg.OpenAI.applyDefaults()
 	cfg.Logging.applyDefaults()
 	cfg.OnlyOffice.applyDefaults()
 	cfg.Artifact.applyDefaults()
@@ -2131,14 +1892,15 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 //
 //	api only     server.port, auth, onlyoffice
 //	agent only   server.agent_port, openai credentials (api_key/base_url/
-//	             title_model/stream_idle_timeout), messages.max_input_tokens
+//	             stream_idle_timeout), messages.max_input_tokens
 //	             and queue admission (queue.max_depth), agents, tools, mcp,
 //	             memory, scheduled_runtime, mcp_market, artifact.max_snapshot_bytes
 //	both         mysql, redis, jwt, storage, landlock, logging, internal_rpc,
 //	             scheduled_tasks (parse-only legacy), scheduled_resources,
-//	             skill_market, openai.models/default_model/
-//	             default_reasoning_effort/any_output_schema, messages.queue.enabled,
+//	             skill_market, openai.any_output_schema, messages.queue.enabled,
 //	             artifact.version_service_url
+//	neither      openai.models/default_model/default_reasoning_effort/title_model
+//	             (MySQL model_catalog_entries/model_catalog_settings)
 //
 // Presence in the raw YAML is the trigger: a foreign key fails load even when
 // its value is empty, so a misrouted knob surfaces at startup instead of
@@ -2180,13 +1942,11 @@ func validateRoleSections(expanded string, role Role) error {
 	}
 
 	if api {
-		// openai: the api service echoes the catalog (/models, task defaults)
-		// but never calls the LLM, so it carries only shared model-validation metadata.
+		// openai: the catalog comes from MySQL; only the shared schema flag
+		// remains in this role's YAML.
 		for key := range section("openai") {
-			switch key {
-			case "models", "default_model", "default_reasoning_effort", "any_output_schema":
-			default:
-				return fmt.Errorf("config validation error: openai.%s is an agent-service (blowball-agent) config field; the api service consumes only openai.models/default_model/default_reasoning_effort/any_output_schema", key)
+			if key != "any_output_schema" {
+				return fmt.Errorf("config validation error: openai.%s is an agent-service (blowball-agent) config field; the api service consumes only openai.any_output_schema", key)
 			}
 		}
 		// messages: the api service only toggles the queue-info list marker.
@@ -2275,68 +2035,10 @@ func (c *Config) validate() error {
 	if err := c.Tools.UserMCP.validate(); err != nil {
 		return fmt.Errorf("config validation error: %w", err)
 	}
-	if err := c.Tools.Webfetch.Digest.validate(c.OpenAI); err != nil {
-		return fmt.Errorf("config validation error: %w", err)
-	}
-	if err := c.Tools.Xizhi.ViewImage.validate(c.OpenAI); err != nil {
-		return fmt.Errorf("config validation error: %w", err)
-	}
 	if err := c.OpenAI.validate(); err != nil {
 		return fmt.Errorf("config validation error: %w", err)
 	}
-	// output_schema × reasoning cross-check (model-effort-v2): structured
-	// output and reasoning are mutually exclusive, and with a deployment-level
-	// default effort a parameter-less turn would silently hit the conflict at
-	// runtime — so fail the load when any output_schema agent coexists with a
-	// non-none default. The runtime twin (request-resolved effort != none →
-	// 400) lives in the handler.
-	if c.OpenAI.DefaultReasoningEffort != "none" {
-		for _, name := range []string{"confucius", "subagent"} {
-			var cfg AgentConfig
-			switch name {
-			case "confucius":
-				cfg = c.Agents.Confucius
-			case "subagent":
-				cfg = c.Agents.Subagent.AgentConfig
-			}
-			if strings.TrimSpace(cfg.OutputSchema) != "" {
-				return fmt.Errorf("config validation error: agents.%s.output_schema conflicts with openai.default_reasoning_effort %q (structured output and reasoning are mutually exclusive; use a none default and select effort per request)", name, c.OpenAI.DefaultReasoningEffort)
-			}
-		}
-		if c.OpenAI.AnyOutputSchema {
-			return fmt.Errorf("config validation error: openai.any_output_schema conflicts with openai.default_reasoning_effort %q (structured output and reasoning are mutually exclusive; use a none default)", c.OpenAI.DefaultReasoningEffort)
-		}
-	}
 	return nil
-}
-
-// ModelCatalog returns the deployment's model catalog (per-request-model-
-// selection, made mandatory by model-effort-v2): the openai.models list
-// verbatim. The catalog is required at load, so there is no implicit
-// synthesized fallback anymore.
-func (c *Config) ModelCatalog() []ModelCatalogEntry {
-	return c.OpenAI.Models
-}
-
-// DefaultModelName returns the effective default model name: openai.default_model
-// when set, else the first catalog entry. This is the model a parameter-less
-// turn resolves to for run-meta/turn_usage recording and the compaction
-// threshold.
-func (c *Config) DefaultModelName() string {
-	if c.OpenAI.DefaultModel != "" {
-		return c.OpenAI.DefaultModel
-	}
-	return c.OpenAI.Models[0].Name
-}
-
-// TitleModelName resolves the title-generation model (model-effort-v2):
-// openai.title_model when set, else the default catalog entry. Wiring calls
-// this once and hands the resolved name to the TitleService.
-func (c *Config) TitleModelName() string {
-	if strings.TrimSpace(c.OpenAI.TitleModel) != "" {
-		return c.OpenAI.TitleModel
-	}
-	return c.DefaultModelName()
 }
 
 // validate checks the logging format and output sink names. Format must be one

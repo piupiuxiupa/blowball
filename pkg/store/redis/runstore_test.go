@@ -204,6 +204,33 @@ func TestRunStore_MetaLifecycle(t *testing.T) {
 	}
 }
 
+func TestRunStore_SetModelPreservesOtherMetaFields(t *testing.T) {
+	rs, _ := testRunStore(t)
+	ctx := context.Background()
+	original := run.RunMeta{
+		SessionID: "sess-1",
+		UserID:    "user-1",
+		Status:    run.StatusQueued,
+		Model:     "old-model",
+		CreatedAt: "2026-08-19T00:00:00Z",
+	}
+	if err := rs.InitMeta(ctx, "run-1", original); err != nil {
+		t.Fatalf("InitMeta: %v", err)
+	}
+	if err := rs.SetModel(ctx, "run-1", "new-model"); err != nil {
+		t.Fatalf("SetModel: %v", err)
+	}
+	got, ok, err := rs.GetMeta(ctx, "run-1")
+	if err != nil || !ok {
+		t.Fatalf("GetMeta = ok %v, err %v", ok, err)
+	}
+	expected := original
+	expected.Model = "new-model"
+	if got != expected {
+		t.Fatalf("GetMeta = %+v, want %+v", got, expected)
+	}
+}
+
 func TestRunStore_HeartbeatAndAlive(t *testing.T) {
 	rs, ref := testRunStore(t)
 	ctx := context.Background()

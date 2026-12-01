@@ -2,6 +2,8 @@ package integration
 
 import (
 	"encoding/json"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -35,12 +37,13 @@ func TestSessionContextUsage_DurableAfterRedisLoss(t *testing.T) {
 			usage: agent.Usage{PromptTokens: 88000, CompletionTokens: 2000, TotalTokens: 90000}},
 	)
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{APIKey: "test", Models: []config.ModelCatalogEntry{
-			{Name: "gpt-test", MaxContextTokens: 200000, MaxCompletionTokens: 36000},
-		}},
-		JWT: config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"}, Agents: agentConfig(),
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
+		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"}, Agents: agentConfig(),
 	}
-	env := newTestEnvWithConfig(t, llm, cfg)
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{
+		{Name: "gpt-test", Display: "GPT Test", MaxContextTokens: 200000, MaxCompletionTokens: 36000},
+	}, modelcatalog.Settings{TitleModel: "title-model"})
+	env := newTestEnvWithConfig(t, llm, cfg, snapshot)
 	token := authToken(t, defaultUserID)
 	w := env.postMessage(`{"content":"hi"}`, token)
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())

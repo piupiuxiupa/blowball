@@ -4,16 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/lush/blowball/pkg/config"
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool"
 	"github.com/lush/blowball/pkg/tool/xizhi"
+	"github.com/lush/blowball/pkg/trace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -73,8 +74,8 @@ func collectEvents(t *testing.T, fn func(hub *stream.Hub)) []stream.StreamEvent 
 	return events
 }
 
-func enabledPolicy(step, retries int) config.LengthContinueConfig {
-	return config.LengthContinueConfig{ExpandStep: step, MaxRetries: retries}
+func enabledPolicy(step, retries int) modelcatalog.LengthContinue {
+	return modelcatalog.LengthContinue{ExpandStep: step, MaxRetries: retries}
 }
 
 func findEvents(events []stream.StreamEvent, typ string) []stream.StreamEvent {
@@ -167,7 +168,7 @@ func TestRunLLMRound_DisabledSingleAttempt(t *testing.T) {
 	req := LLMRequest{Model: "m", Messages: round, MaxCompletionTokens: 100}
 
 	res, err := runLLMRound(context.Background(), client, stream.NewHub(64), "Liang", req, &round,
-		config.LengthContinueConfig{}, config.AgentRetryConfig{}, func(r []Message) []Message { return r }, nil,
+		modelcatalog.LengthContinue{}, config.AgentRetryConfig{}, func(r []Message) []Message { return r }, nil,
 		func(string) error { return nil }, func(string) error { return nil })
 	require.NoError(t, err)
 	assert.Equal(t, 1, client.requestCount())
@@ -362,7 +363,7 @@ func testLiangCfg() config.AgentConfig {
 // newTestLiang builds a Liang whose turn resolves to a catalog entry with the
 // given quota and continuation policy (the entry-driven form of the old
 // cfg.max_tokens + global lc constructor pair).
-func newTestLiang(t *testing.T, client LLMClient, quota int, lc config.LengthContinueConfig) *SubAgent {
+func newTestLiang(t *testing.T, client LLMClient, quota int, lc modelcatalog.LengthContinue) *SubAgent {
 	t.Helper()
 	l, err := newGenericFromAgentConfig(testLiangCfg(), client, tool.NewRegistry(),
 		ModelOverride{Model: "m", MaxCompletionTokens: quota, LengthContinue: lc})
@@ -643,7 +644,7 @@ func TestLiangRun_PerEntryContinuationSplit(t *testing.T) {
 	clientB := newFake(
 		fakeResponse{content: "cut off", finishReason: "length"},
 	)
-	l2 := newTestLiang(t, clientB, 4096, config.LengthContinueConfig{})
+	l2 := newTestLiang(t, clientB, 4096, modelcatalog.LengthContinue{})
 	var contentB string
 	var runErrB error
 	events := collectEvents(t, func(hub *stream.Hub) {

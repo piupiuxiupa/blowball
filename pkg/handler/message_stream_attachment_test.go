@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,7 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
@@ -28,8 +28,8 @@ import (
 // vision-capable (add-image-attachments).
 func visionSelectionConfig() ModelSelectionConfig {
 	return ModelSelectionConfig{
-		Catalog: []config.ModelCatalogEntry{
-			{Name: "test-model", MaxContextTokens: 128000, Thinking: false, Vision: true},
+		Catalog: []modelcatalog.Entry{
+			{Name: "test-model", Display: "Test Model", MaxContextTokens: 128000, Thinking: false, Vision: true},
 		},
 		Default:       "test-model",
 		DefaultEffort: "none",

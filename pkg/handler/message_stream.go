@@ -394,13 +394,13 @@ func (h *MessageStreamHandler) rollbackNewAttachmentClaims(ctx context.Context, 
 // sendMessageRequest is the JSON body for POST /api/v1/sessions/:session_id/messages.
 type sendMessageRequest struct {
 	Content string `json:"content"`
-	// Model optionally selects the turn's model from the openai.models
+	// Model optionally selects the turn's model from the model_catalog_entries
 	// catalog (per-request-model-selection); unknown names are rejected with
 	// 400 INVALID_MODEL. Omitted → the default catalog entry.
 	Model string `json:"model"`
 	// ReasoningEffort optionally selects the turn's thinking level
 	// (none|low|medium|high|xhigh|max). Omitted → the deployment default
-	// (openai.default_reasoning_effort, itself defaulting to none). Invalid
+	// (snapshot default effort, itself defaulting to none). Invalid
 	// values and non-"none" values on a thinking:false entry are rejected
 	// with 400 INVALID_EFFORT; "none" is sent to the provider as a literal
 	// value on thinking entries (B2 wire family) rather than meaning "omit
@@ -669,6 +669,8 @@ func (h *MessageStreamHandler) SendMessage(c *gin.Context) {
 		outputFormat:     outputFormat,
 		attachments:      userAttachments,
 		sel:              sel,
+		requestedModel:   req.Model,
+		requestedEffort:  req.ReasoningEffort,
 		rawToken:         rawToken,
 		userMsgTime:      now,
 		contextCompacted: sess.ContextCompacted,
@@ -681,8 +683,8 @@ func (h *MessageStreamHandler) SendMessage(c *gin.Context) {
 		// claim-or-enqueue step. claim free AND queue empty → claim (the
 		// fast path, byte-identical to a successful ClaimSession); busy or
 		// queue non-empty → append at the tail; depth cap → QUEUE_FULL.
-		// The entry carries the resolved snapshot, so the pumping process
-		// never re-resolves the request (D1).
+		// The entry carries both the resolved presentation selection and raw
+		// request axes; the pumping process revalidates its startup snapshot.
 		entry := queueEntryFromRequest(tr, now)
 		res, aerr := h.runs.Store.AdmitMessage(ctx, sessionID, entry, h.queueMaxDepth)
 		if aerr != nil {

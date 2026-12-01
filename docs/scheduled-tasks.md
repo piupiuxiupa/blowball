@@ -28,14 +28,16 @@ API (api/all) ──gRPC(mTLS)──> Scheduler <──gRPC(mTLS)── Agent ru
 Existing databases must apply migrations manually; the Docker initdb mount only
 runs on a fresh volume.
 
-1. **Apply the additive migrations first** (026–029 and 031):
+1. **Apply the additive migrations first** (026–029, 031, 032 and 034):
 
    ```bash
    for f in migrations/026_scheduled_agent_tasks.sql \
             migrations/027_scheduled_service_fields.sql \
             migrations/028_scheduled_session_store.sql \
             migrations/029_scheduled_execution_control.sql \
-            migrations/031_scheduled_subagent_run_timestamps.sql; do
+            migrations/031_scheduled_subagent_run_timestamps.sql \
+            migrations/032_scheduled_session_conversion.sql \
+            migrations/034_conversion_attachment_archive.sql; do
      mysql -h 127.0.0.1 -u blowball -p blowball < "$f"
    done
    ```
@@ -50,6 +52,20 @@ runs on a fresh volume.
    behavior as ordinary sub-agent runs. Existing rows are backfilled from
    `started_at` and `finished_at`; those original fields and the transcript are
    unchanged.
+
+   032 adds the nullable scheduled-source mapping on ordinary live/archived
+   sessions. Only live `sessions` has a unique index, so ordinary NULL rows are
+   unrestricted and deleting a converted copy releases its mapping. Existing
+   rows remain NULL. Apply it before deploying either API or Agent binaries that
+   contain this change (the shared session read includes the new column). Older
+   binaries tolerate the additive column, so no simultaneous role restart or
+   destructive migration is needed.
+
+   034 changes the `attachments_deleted` primary key to `(id, deletion_id)`, so
+   successive converted copies can reuse attachment IDs without colliding in the
+   archive. **Existing databases must apply it before deploying this change.**
+   Otherwise, deleting a second converted copy with attachments fails with MySQL
+   1062 and rolls back. Docker initdb does not apply it to an existing volume.
 
    Databases already upgraded through 030 must apply **031 once**, rather than
    editing or rerunning 028 (its `CREATE TABLE IF NOT EXISTS` cannot upgrade an
@@ -347,7 +363,7 @@ resolve on scheduled endpoints (404 both ways). The turn engine, compaction,
 sub-agent transcripts, usage and memory behavior are shared; only the storage
 adapter differs.
 
-Read-only API (api role; no send-message or manual re-run exists):
+History API (api role; scheduled content stays read-only, with no send-message or manual re-run):
 
 | Method | Path | Notes |
 |--------|------|-------|
@@ -355,7 +371,31 @@ Read-only API (api role; no send-message or manual re-run exists):
 | GET | `/api/v1/scheduled-sessions/{session_id}` | includes the immutable snapshot + actual model when the Scheduler is reachable |
 | GET | `/api/v1/scheduled-sessions/{session_id}/messages` | same cursor/order/`subagent_content` contract |
 | DELETE | `/api/v1/scheduled-sessions/{session_id}` | 409 until execution stop is proven; never deletes the task/occurrence/`.cron` |
+| POST | `/api/v1/scheduled-sessions/{session_id}/convert` | api role; copy a stopped source to an ordinary interactive session |
 | POST | `/api/v1/scheduled-sessions/{session_id}/runs/{run_id}/cancel` | agent role; explicit cancel, not a stop proof |
+
+Conversion preserves the scheduled source and returns `{"session_id":"<new-uuid-v7>"}`.
+The first copy uses the same execution-fact stop guard as DELETE: running,
+`uncertain`, `hold`, or any other non-terminal fact returns 409; a fact-read
+failure returns 500 and starts no copy. Missing, ordinary, and cross-user IDs all
+return 404. Repeated/concurrent calls converge on the one live ordinary mapping;
+deleting that copy releases the mapping for a fresh later copy, while its archive
+retains the source ID.
+
+The database transaction copies the title, canonical messages/tool calls, usage,
+all compaction checkpoints, nested sub-agent instances/runs, and attachment
+registrations. Numeric primary keys are newly generated; compaction boundaries
+and attachment message links use the old→new message-ID map and fail closed when
+inconsistent. Attachment bytes are copied to the new session directory BEFORE
+commit. A file failure starts no database copy; a confirmed database rollback or
+losing race removes that attempt's new target directory and never touches source
+files. A commit error is not assumed to be a rollback: the store re-reads the
+locked target/mapping before cleanup, returns an already-committed target intact,
+and preserves files when that outcome cannot be read (a retry converges through
+the persistent mapping; an unregistered orphan may need manual cleanup).
+No source cache, target run claim, event stream, queue, runtime status, workspace
+file, or `file_versions` row is copied. Source and copy delete independently, and
+subsequent turns use ordinary admission and current request/default model rules.
 
 Task history (`GET /api/v1/scheduled-tasks/{task_id}/runs`) remains readable
 after the task is soft-deleted; each occurrence reports its explicit
@@ -425,6 +465,11 @@ Rollback returns to **scheduling disabled**, not to the embedded scheduler:
 4. If the main-service binary itself must be rolled back, first disable/drain
    scheduled execution and take SQL/workspace backups; the older binary cannot
    read the scheduled table group.
+5. To roll back scheduled-session conversion, remove the new API/frontend entry
+   point after restoring the prior binaries. Existing converted copies are valid
+   ordinary sessions and remain usable; their scheduled sources are untouched.
+   Keep migration 032, its live unique mapping, archive values, and current
+   Redis/filesystem state. There is deliberately no destructive down migration.
 
 ## Service identity and database write boundaries
 

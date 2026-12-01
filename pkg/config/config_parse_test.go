@@ -32,7 +32,6 @@ func TestParseConfigPreservesFileSemantics(t *testing.T) {
 			assert.Equal(t, "127.0.0.1:6380", cfg.Redis.Addr)
 			assert.Equal(t, "json", cfg.Logging.Format)
 			assert.Equal(t, []string{"stderr", "file"}, cfg.Logging.Output)
-			assert.Equal(t, "gpt-4o-mini", cfg.DefaultModelName())
 
 			fromFile, err := Load(writeTempYAML(t, body), tt.role)
 			require.NoError(t, err)

@@ -154,7 +154,7 @@ func TestIntegration_UserMCPFullTurn(t *testing.T) {
 	}}
 
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{APIKey: "test", Models: testCatalog()},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: config.AgentsConfig{
 			Confucius: config.AgentConfig{
@@ -192,7 +192,7 @@ func TestIntegration_UserMCPFullTurn(t *testing.T) {
 	}
 	sessSvc := service.NewSessionService(deps)
 	msgSvc := service.NewMessageService(deps, sessSvc.SaveMessage)
-	titleSvc := service.NewTitleService(llm, mysqlFake, config.OpenAIConfig{TitleModel: "title-model"})
+	titleSvc := service.NewTitleService(llm, mysqlFake, "title-model")
 
 	baseReg := tool.NewRegistry()
 	orch, err := agent.NewOrchestrator(llm, cfg, baseReg, nil, nil, nil, mysqlFake)
@@ -200,7 +200,7 @@ func TestIntegration_UserMCPFullTurn(t *testing.T) {
 
 	runMgr := run.NewManager(redisSvc.RunStore(), run.NewRegistry())
 	turnRunH := handler.NewTurnRunHandler(runMgr)
-	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(cfg), 0)
+	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(testCatalogSnapshot(t), cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), 0)
 
 	r := gin.New()
 	r.Use(middleware.TraceMiddleware())

@@ -8,6 +8,7 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/stream"
 	"go.uber.org/zap"
 )
@@ -104,7 +105,7 @@ type roundResult struct {
 // caller's streaming closures, invoked for every attempt — the continuation
 // stream is seamless by design (no event between attempts).
 func runLLMRound(ctx context.Context, client LLMClient, hub stream.EventHub, agentName string,
-	req LLMRequest, round *[]Message, lc config.LengthContinueConfig, retry config.AgentRetryConfig,
+	req LLMRequest, round *[]Message, lc modelcatalog.LengthContinue, retry config.AgentRetryConfig,
 	rebuild func([]Message) []Message, dispatch lengthRoundDispatch,
 	onToken, onReasoning func(string) error) (roundResult, error) {
 

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/tool/xizhi"
 )
 
@@ -14,17 +14,17 @@ import (
 // webfetchPromptClient).
 type visionClient struct {
 	llm             LLMClient
-	entry           config.ModelCatalogEntry
+	entry           modelcatalog.Entry
 	maxOutputTokens int
 }
 
-// NewVisionClient resolves the configured vision model in the mandatory
-// catalog and returns the client used by xizhi.RegisterAll for the
-// xizhi_view_image tool. maxOutputTokens bounds the description length.
-func NewVisionClient(llm LLMClient, openAI config.OpenAIConfig, model string, maxOutputTokens int) (xizhi.VisionClient, error) {
-	entry, ok := openAI.FindModelCatalogEntry(model)
+// NewVisionClient resolves the configured vision model in the process startup
+// snapshot and returns the client used by xizhi.RegisterAll. maxOutputTokens
+// bounds the description length.
+func NewVisionClient(llm LLMClient, snapshot modelcatalog.Snapshot, model string, maxOutputTokens int) (xizhi.VisionClient, error) {
+	entry, ok := snapshot.FindEntry(model)
 	if !ok {
-		return nil, fmt.Errorf("agent: vision model %q not found in openai.models", model)
+		return nil, fmt.Errorf("agent: vision model %q not found in model_catalog_entries startup snapshot", model)
 	}
 	return visionClient{llm: llm, entry: entry, maxOutputTokens: maxOutputTokens}, nil
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
@@ -114,7 +113,7 @@ func newPersistTestEnv(t *testing.T, stub *stubOrchestrator) *persistTestEnv {
 	}
 	sessSvc := service.NewSessionService(deps)
 	msgSvc := service.NewMessageService(deps, sessSvc.SaveMessage)
-	titleSvc := service.NewTitleService(nil, mysql, config.OpenAIConfig{TitleModel: "title-model"})
+	titleSvc := service.NewTitleService(nil, mysql, "title-model")
 	store := &recordingRunStore{Store: run.NewMemStore(), log: log}
 	reg := run.NewRegistry()
 	streamH := NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, stub,

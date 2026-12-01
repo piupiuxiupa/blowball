@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -17,12 +18,15 @@ import (
 )
 
 type fakeScheduledSessions struct {
-	summaries []service.ScheduledSessionSummary
-	detail    *service.ScheduledSessionDetail
-	messages  []model.Message
-	calls     []model.ToolCall
-	err       error
-	deleted   []string
+	summaries  []service.ScheduledSessionSummary
+	detail     *service.ScheduledSessionDetail
+	messages   []model.Message
+	calls      []model.ToolCall
+	err        error
+	deleted    []string
+	convertID  string
+	convertErr error
+	converted  []string
 }
 
 func (f *fakeScheduledSessions) List(context.Context, string, string, int, int) ([]service.ScheduledSessionSummary, error) {
@@ -41,6 +45,10 @@ func (f *fakeScheduledSessions) Delete(_ context.Context, _, sessionID string) e
 	f.deleted = append(f.deleted, sessionID)
 	return f.err
 }
+func (f *fakeScheduledSessions) Convert(_ context.Context, _, sessionID string) (string, error) {
+	f.converted = append(f.converted, sessionID)
+	return f.convertID, f.convertErr
+}
 
 type fakeOccurrenceLookup struct {
 	resp *schedulerv1.GetOccurrenceResponse
@@ -52,7 +60,7 @@ func (f fakeOccurrenceLookup) GetOccurrence(context.Context, *schedulerv1.GetOcc
 
 func scheduledSessionEnv(authenticated bool, svc *fakeScheduledSessions, occ ScheduledOccurrenceLookup) *gin.Engine {
 	gin.SetMode(gin.TestMode)
-	h := NewScheduledSessionHandler(svc, occ, "model-default")
+	h := NewScheduledSessionHandler(svc, occ, "model-default").WithConverter(svc)
 	r := gin.New()
 	r.Use(func(c *gin.Context) {
 		if authenticated {
@@ -64,6 +72,7 @@ func scheduledSessionEnv(authenticated bool, svc *fakeScheduledSessions, occ Sch
 	r.GET("/api/v1/scheduled-sessions/:session_id", h.Get)
 	r.GET("/api/v1/scheduled-sessions/:session_id/messages", h.Messages)
 	r.DELETE("/api/v1/scheduled-sessions/:session_id", h.Delete)
+	r.POST("/api/v1/scheduled-sessions/:session_id/convert", h.Convert)
 	return r
 }
 
@@ -120,6 +129,55 @@ func TestScheduledSessionHandlerDeleteStates(t *testing.T) {
 	svc.err = service.ErrScheduledSessionNotFound
 	w = scheduledTaskRequest(engine, http.MethodDelete, "/api/v1/scheduled-sessions/ss-1", "")
 	require.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestScheduledSessionHandlerConvert(t *testing.T) {
+	svc := &fakeScheduledSessions{convertID: "interactive-copy"}
+	engine := scheduledSessionEnv(true, svc, nil)
+	w := scheduledTaskRequest(engine, http.MethodPost, "/api/v1/scheduled-sessions/ss-1/convert", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.JSONEq(t, `{"session_id":"interactive-copy"}`, w.Body.String())
+	require.Equal(t, []string{"ss-1"}, svc.converted)
+
+	for _, tc := range []struct {
+		name    string
+		err     error
+		status  int
+		code    string
+		message string
+	}{
+		{name: "not found", err: service.ErrScheduledSessionNotFound, status: http.StatusNotFound, code: "NOT_FOUND"},
+		{name: "not stopped", err: service.ErrScheduledSessionActive, status: http.StatusConflict, code: "EXECUTION_STOP_NOT_PROVEN", message: "before converting"},
+		{name: "internal", err: errors.New("copy failed"), status: http.StatusInternalServerError, code: "INTERNAL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc.convertErr = tc.err
+			w := scheduledTaskRequest(engine, http.MethodPost, "/api/v1/scheduled-sessions/ss-1/convert", "")
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), `"code":"`+tc.code+`"`)
+			if tc.message != "" {
+				require.Contains(t, w.Body.String(), tc.message)
+				require.NotContains(t, w.Body.String(), "before deleting")
+			}
+		})
+	}
+}
+
+func TestScheduledSessionHandlerConvertRequiresAuth(t *testing.T) {
+	svc := &fakeScheduledSessions{convertID: "interactive-copy"}
+	engine := scheduledSessionEnv(false, svc, nil)
+	w := scheduledTaskRequest(engine, http.MethodPost, "/api/v1/scheduled-sessions/ss-1/convert", "")
+	require.Equal(t, http.StatusUnauthorized, w.Code)
+	require.Empty(t, svc.converted)
+}
+
+func TestScheduledSessionHandlerDeleteErrorTextUnchanged(t *testing.T) {
+	svc := &fakeScheduledSessions{err: service.ErrScheduledSessionActive}
+	engine := scheduledSessionEnv(true, svc, nil)
+	w := scheduledTaskRequest(engine, http.MethodDelete, "/api/v1/scheduled-sessions/ss-1", "")
+	require.Equal(t, http.StatusConflict, w.Code)
+	require.Contains(t, w.Body.String(), "before deleting")
+	require.NotContains(t, w.Body.String(), "before converting")
 }
 
 func TestScheduledSessionHandlerRequiresAuth(t *testing.T) {

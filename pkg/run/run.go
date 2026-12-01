@@ -110,9 +110,10 @@ type RunMeta struct {
 // QueueEntry is one queued message snapshot (session-message-queue): the
 // resolved-request equivalent stored in the Redis LIST `queue:{sid}` until a
 // pump starts it as the next turn. The snapshot (not the raw request
-// parameters) is what travels, so the pumping process — which may be a
-// different replica — never re-resolves the request against its own config
-// reading order. RunID is the enqueueing request's trace_id, so the SSE
+// parameters) travels alongside the resolved presentation selection. The
+// pumping process — which may be a different replica — revalidates those raw
+// axes against its fixed startup snapshot.
+// RunID is the enqueueing request's trace_id, so the SSE
 // response of the queued POST and any later resume attach to the same run.
 //
 // RawToken carries the enqueueing request's login JWT so the pumped turn can
@@ -123,16 +124,22 @@ type RunMeta struct {
 // the standing fail-closed path — identical to a long turn whose request token
 // expired mid-flight.
 type QueueEntry struct {
-	RunID        string                       `json:"run_id"`
-	SessionID    string                       `json:"session_id"`
-	UserID       string                       `json:"user_id"`
-	Content      string                       `json:"content"`
-	OutputFormat string                       `json:"output_format,omitempty"`
-	Model        string                       `json:"model"`
-	Selection    QueueSelection               `json:"selection"`
-	Attachments  []model.MessageAttachmentRef `json:"attachments,omitempty"`
-	RawToken     string                       `json:"raw_token,omitempty"`
-	EnqueuedAt   time.Time                    `json:"enqueued_at"`
+	RunID        string `json:"run_id"`
+	SessionID    string `json:"session_id"`
+	UserID       string `json:"user_id"`
+	Content      string `json:"content"`
+	OutputFormat string `json:"output_format,omitempty"`
+	Model        string `json:"model"`
+	// RequestedModel/RequestedEffort retain the two raw request axes so the
+	// pumping process validates them against its own fixed startup snapshot.
+	// Nil means a legacy entry; its resolved Model/Selection.Effort remain the
+	// explicit values to validate rather than silently selecting a new default.
+	RequestedModel  *string                      `json:"requested_model,omitempty"`
+	RequestedEffort *string                      `json:"requested_effort,omitempty"`
+	Selection       QueueSelection               `json:"selection"`
+	Attachments     []model.MessageAttachmentRef `json:"attachments,omitempty"`
+	RawToken        string                       `json:"raw_token,omitempty"`
+	EnqueuedAt      time.Time                    `json:"enqueued_at"`
 }
 
 // QueueSelection is the queue-entry form of a turn's resolved model selection
@@ -191,6 +198,8 @@ type Store interface {
 	InitMeta(ctx context.Context, runID string, m RunMeta) error
 	// SetStatus updates the meta status field (refreshing the TTL).
 	SetStatus(ctx context.Context, runID, status string) error
+	// SetModel updates only the meta model field after queue-time re-resolution.
+	SetModel(ctx context.Context, runID, model string) error
 	// GetMeta loads the meta hash; ok=false when the key does not exist.
 	GetMeta(ctx context.Context, runID string) (RunMeta, bool, error)
 

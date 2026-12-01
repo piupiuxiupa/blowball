@@ -1,11 +1,16 @@
 package apiserver
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lush/blowball/pkg/configsource/configsourcetest"
+	mysqlstore "github.com/lush/blowball/pkg/store/mysql"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,4 +60,90 @@ func TestRunSeedDryRunDoesNotLoadConfiguration(t *testing.T) {
 	t.Setenv("BLOWBALL_NACOS_ENABLED", "not-a-boolean")
 	err := RunSeed("blowball-api", []string{"-f", "missing-local.yaml", "--username", "seed-test", "--password", "test-password", "--cost", "4", "--dry-run"})
 	require.NoError(t, err)
+}
+
+func TestRunSeedCreatesUserWithEmptyModelCatalog(t *testing.T) {
+	dsn := os.Getenv("MYSQL_TEST_DSN")
+	if dsn == "" {
+		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed seed test")
+	}
+	store, err := mysqlstore.New(dsn)
+	require.NoError(t, err)
+	ctx := t.Context()
+	conn, err := store.DB().Connx(ctx)
+	require.NoError(t, err)
+	var locked sql.NullInt64
+	require.NoError(t, conn.GetContext(ctx, &locked, "SELECT GET_LOCK('blowball_test_store_schema', 60)"))
+	require.True(t, locked.Valid && locked.Int64 == 1)
+	t.Cleanup(func() {
+		for _, table := range []string{"users", "model_catalog_settings", "model_catalog_entries"} {
+			_, _ = store.DB().ExecContext(context.Background(), "DROP TABLE IF EXISTS "+table)
+		}
+		_, _ = conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK('blowball_test_store_schema')")
+		_ = conn.Close()
+		_ = store.Close()
+	})
+	for _, table := range []string{"users", "model_catalog_settings", "model_catalog_entries"} {
+		_, err = store.DB().ExecContext(ctx, "DROP TABLE IF EXISTS "+table)
+		require.NoError(t, err)
+	}
+	_, err = store.DB().ExecContext(ctx, `CREATE TABLE users (
+		user_id CHAR(36) NOT NULL,
+		username VARCHAR(64) NOT NULL,
+		password VARCHAR(255) NOT NULL,
+		status VARCHAR(16) NOT NULL DEFAULT 'active',
+		update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+		create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (user_id), UNIQUE KEY uk_users_username (username)
+	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
+	require.NoError(t, err)
+	execSeedSQLFile(t, store, "../../migrations/033_model_catalog.sql")
+
+	path := filepath.Join(t.TempDir(), "api.yaml")
+	body := fmt.Sprintf("mysql:\n  dsn: %q\njwt:\n  secret: seed-test\n", dsn)
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	err = RunSeed("blowball-api", []string{"-f", path, "--username", "seed-empty-catalog", "--password", "test-password", "--cost", "4"})
+	require.NoError(t, err)
+	user, err := store.GetUserByUsername(ctx, "seed-empty-catalog")
+	require.NoError(t, err)
+	require.NotNil(t, user)
+	assert.Equal(t, "active", user.Status)
+}
+
+func TestRunSeedRejectsMigratedModelKeys(t *testing.T) {
+	t.Setenv("BLOWBALL_NACOS_ENABLED", "false")
+	path := filepath.Join(t.TempDir(), "api.yaml")
+	body := `mysql:
+  dsn: "user:pass@tcp(127.0.0.1:1)/db"
+jwt:
+  secret: seed-test
+openai:
+  default_model: legacy-model
+`
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	err := RunSeed("blowball-api", []string{"-f", path, "--username", "seed-test", "--password", "test-password", "--cost", "4"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "model_catalog_settings")
+	assert.NotContains(t, err.Error(), "legacy-model")
+}
+
+func execSeedSQLFile(t *testing.T, store *mysqlstore.Store, path string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var statement strings.Builder
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+			continue
+		}
+		statement.WriteString(line)
+		statement.WriteString("\n")
+		if strings.HasSuffix(trimmed, ";") {
+			_, err := store.DB().ExecContext(t.Context(), statement.String())
+			require.NoError(t, err, path)
+			statement.Reset()
+		}
+	}
+	require.Empty(t, strings.TrimSpace(statement.String()), path)
 }

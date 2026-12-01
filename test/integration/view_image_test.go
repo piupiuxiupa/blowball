@@ -2,6 +2,8 @@ package integration
 
 import (
 	"encoding/json"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,20 +37,23 @@ func viewImageAgentsConfig() config.AgentsConfig {
 
 func viewImageTestConfig() *config.Config {
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{
-			APIKey: "test",
-			Models: append(testCatalog(), config.ModelCatalogEntry{
-				Name:                viewImageModel,
-				MaxContextTokens:    8192,
-				MaxCompletionTokens: 2048,
-				Thinking:            true, // lets the agent pick a reasoning effort per call
-			}),
-		},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: viewImageAgentsConfig(),
 	}
 	cfg.Tools.Xizhi.ViewImage = config.ViewImageConfig{Enabled: true, Model: viewImageModel}
 	return cfg
+}
+
+func viewImageTestSnapshot(t testing.TB) modelcatalog.Snapshot {
+	t.Helper()
+	return modelcatalogtest.New(t, append(testCatalog(), modelcatalog.Entry{
+		Name:                viewImageModel,
+		Display:             "Vision Model",
+		MaxContextTokens:    8192,
+		MaxCompletionTokens: 2048,
+		Thinking:            true, // lets the agent pick a reasoning effort per call
+	}), modelcatalog.Settings{TitleModel: "title-model"})
 }
 
 func seedWorkspaceImage(t *testing.T, env *testEnv) {
@@ -115,7 +120,7 @@ func TestViewImage_ToolTurnDescribesWorkspaceImage(t *testing.T) {
 			usage:        agent.Usage{PromptTokens: 40, CompletionTokens: 3, TotalTokens: 43},
 		},
 	)
-	env := newTestEnvWithConfig(t, llm, viewImageTestConfig())
+	env := newTestEnvWithConfig(t, llm, viewImageTestConfig(), viewImageTestSnapshot(t))
 	seedWorkspaceImage(t, env)
 	token := authToken(t, defaultUserID)
 
@@ -198,7 +203,7 @@ func TestViewImage_VisionFailureDoesNotBreakTurn(t *testing.T) {
 			usage:        agent.Usage{PromptTokens: 35, CompletionTokens: 3, TotalTokens: 38},
 		},
 	)
-	env := newTestEnvWithConfig(t, llm, viewImageTestConfig())
+	env := newTestEnvWithConfig(t, llm, viewImageTestConfig(), viewImageTestSnapshot(t))
 	seedWorkspaceImage(t, env)
 	token := authToken(t, defaultUserID)
 

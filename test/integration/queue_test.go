@@ -10,6 +10,8 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,21 +27,22 @@ import (
 	"github.com/lush/blowball/pkg/run"
 )
 
-// queueCatalogConfig is a two-model catalog so each queued message can carry
-// a distinct model (per-request-model-selection independence end to end).
+// queueCatalogConfig and queueCatalogSnapshot let each queued message select a
+// distinct model while execution revalidates against the same fixed snapshot.
 func queueCatalogConfig() *config.Config {
 	return &config.Config{
-		OpenAI: config.OpenAIConfig{
-			APIKey: "test",
-			Models: []config.ModelCatalogEntry{
-				{Name: "gpt-5", MaxContextTokens: 400000, Thinking: true, MaxCompletionTokens: 512},
-				{Name: "glm-4.7", MaxContextTokens: 200000, Thinking: false, MaxCompletionTokens: 512},
-			},
-			DefaultModel: "gpt-5",
-		},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: agentConfig(),
 	}
+}
+
+func queueCatalogSnapshot(t testing.TB) modelcatalog.Snapshot {
+	t.Helper()
+	return modelcatalogtest.New(t, []modelcatalog.Entry{
+		{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, Thinking: true, MaxCompletionTokens: 512},
+		{Name: "glm-4.7", Display: "GLM 4.7", MaxContextTokens: 200000, Thinking: false, MaxCompletionTokens: 512},
+	}, modelcatalog.Settings{DefaultModel: "gpt-5", TitleModel: "title-model"})
 }
 
 // newQueueEnv builds the full harness with the session message queue enabled
@@ -47,7 +50,7 @@ func queueCatalogConfig() *config.Config {
 // and the turn goroutine pumps the head after Finalize.
 func newQueueEnv(t *testing.T, llm agent.LLMClient, cfg *config.Config, maxDepth int) *testEnv {
 	t.Helper()
-	env := newTestEnvWithConfig(t, llm, cfg)
+	env := newTestEnvWithConfig(t, llm, cfg, queueCatalogSnapshot(t))
 	env.streamH.EnableMessageQueue(maxDepth)
 	env.sessH.EnableQueueInfo()
 	return env
@@ -315,7 +318,7 @@ func TestQueue_DisabledKeeps409(t *testing.T) {
 		scriptedLLMResponse{tokens: []string{"answer A"}, finishReason: "stop"},
 	)
 	gated := newGatedLLM(scripted)
-	env := newTestEnvWithConfig(t, gated, queueCatalogConfig()) // queue OFF
+	env := newTestEnvWithConfig(t, gated, queueCatalogConfig(), queueCatalogSnapshot(t)) // queue OFF
 	token := authToken(t, "")
 
 	wA := env.postMessageAsync(`{"content":"question A","model":"gpt-5"}`, token)

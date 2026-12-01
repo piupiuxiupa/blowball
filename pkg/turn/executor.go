@@ -32,13 +32,13 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/lush/blowball/pkg/agent"
+	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/memory"
 	"github.com/lush/blowball/pkg/model"
-	"github.com/lush/blowball/pkg/logger"
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/skillmarket"
 	"github.com/lush/blowball/pkg/stream"
+	"github.com/lush/blowball/pkg/trace"
 )
 
 // Start runs the full turn pipeline for a request whose session claim is
@@ -297,7 +297,7 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	// the cancel / events endpoints' ownership checks 404-ing (review fix,
 	// round 1). Best-effort throughout: a failed write costs cancel/resume
 	// for this run, never the turn itself.
-	if _, ok, err := e.runs.Store.GetMeta(ctx, tid); err != nil || !ok {
+	if meta, ok, err := e.runs.Store.GetMeta(ctx, tid); err != nil || !ok {
 		if err := e.runs.Store.InitMeta(ctx, tid, run.RunMeta{
 			SessionID: sessionID,
 			UserID:    userID,
@@ -306,6 +306,15 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 			CreatedAt: req.MetaCreatedAt.Format(time.RFC3339),
 		}); err != nil {
 			logger.FromContext(ctx).Warn("run meta init failed",
+				zap.String("op", "handler.send_message"),
+				zap.String("run_id", tid),
+				zap.Error(err))
+		}
+	} else if req.FromQueue && meta.Model != turnModel {
+		// Queue admission recorded the old resolved default. Synchronize only
+		// the model; ownership, status, and creation time belong to the run.
+		if err := e.runs.Store.SetModel(ctx, tid, turnModel); err != nil {
+			logger.FromContext(ctx).Warn("run meta model sync failed",
 				zap.String("op", "handler.send_message"),
 				zap.String("run_id", tid),
 				zap.Error(err))

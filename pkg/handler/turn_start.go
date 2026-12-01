@@ -3,12 +3,12 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/trace"
@@ -114,9 +114,8 @@ func (h *MessageStreamHandler) requeueAbortedPump(entry run.QueueEntry) {
 }
 
 // turnRequestFromQueueEntry rebuilds a start-ready turn request from a
-// queued entry snapshot (design D1: the snapshot — not the raw request
-// parameters — is what travels, so the pumping process never re-resolves
-// the request). userMsgTime is minted HERE (pump time): the ordering
+// queued entry snapshot. Raw model/effort axes are revalidated against the
+// pumping process's fixed startup snapshot. userMsgTime is minted HERE (pump time): the ordering
 // decision from design D4 — a queued row dated at arrival would sort before
 // the previous turn's assistant rows in (msg_time, msg_index) history
 // ordering.
@@ -131,6 +130,24 @@ func (h *MessageStreamHandler) turnRequestFromQueueEntry(ctx context.Context, en
 	if sess == nil || sess.UserID != entry.UserID {
 		return nil, errors.New("session no longer exists or no longer belongs to the queueing user")
 	}
+	requestedModel := entry.Model
+	if requestedModel == "" {
+		requestedModel = entry.Selection.Model
+	}
+	requestedEffort := entry.Selection.Effort
+	if entry.RequestedModel != nil {
+		requestedModel = *entry.RequestedModel
+	}
+	if entry.RequestedEffort != nil {
+		requestedEffort = *entry.RequestedEffort
+	}
+	selection, code, message := resolveModelSelection(h.selection, requestedModel, requestedEffort)
+	if code != "" {
+		return nil, fmt.Errorf("queued model selection is invalid (%s): %s", code, message)
+	}
+	if len(entry.Attachments) > 0 && !selection.Vision {
+		return nil, fmt.Errorf("queued model selection is invalid (MODEL_NOT_VISION): model %q does not support image attachments", selection.Model)
+	}
 	return &turnRequest{
 		sessionID:        entry.SessionID,
 		userID:           entry.UserID,
@@ -138,7 +155,7 @@ func (h *MessageStreamHandler) turnRequestFromQueueEntry(ctx context.Context, en
 		content:          entry.Content,
 		outputFormat:     turnexec.OutputFormat(entry.OutputFormat),
 		attachments:      entry.Attachments,
-		sel:              selectionFromQueue(entry.Selection),
+		sel:              selection,
 		rawToken:         entry.RawToken,
 		userMsgTime:      time.Now(),
 		contextCompacted: sess.ContextCompacted,
@@ -154,16 +171,18 @@ func (h *MessageStreamHandler) turnRequestFromQueueEntry(ctx context.Context, en
 // time, see turnRequestFromQueueEntry).
 func queueEntryFromRequest(req *turnRequest, enqueuedAt time.Time) run.QueueEntry {
 	return run.QueueEntry{
-		RunID:        req.traceID,
-		SessionID:    req.sessionID,
-		UserID:       req.userID,
-		Content:      req.content,
-		OutputFormat: string(req.outputFormat),
-		Model:        req.sel.Model,
-		Selection:    selectionToQueue(req.sel),
-		Attachments:  req.attachments,
-		RawToken:     req.rawToken,
-		EnqueuedAt:   enqueuedAt,
+		RunID:           req.traceID,
+		SessionID:       req.sessionID,
+		UserID:          req.userID,
+		Content:         req.content,
+		OutputFormat:    string(req.outputFormat),
+		Model:           req.sel.Model,
+		RequestedModel:  new(req.requestedModel),
+		RequestedEffort: new(req.requestedEffort),
+		Selection:       selectionToQueue(req.sel),
+		Attachments:     req.attachments,
+		RawToken:        req.rawToken,
+		EnqueuedAt:      enqueuedAt,
 	}
 }
 
@@ -179,20 +198,5 @@ func selectionToQueue(sel modelSelection) run.QueueSelection {
 		MaxCompletionTokens: sel.MaxCompletionTokens,
 		LengthExpandStep:    sel.LengthContinue.ExpandStep,
 		LengthMaxRetries:    sel.LengthContinue.MaxRetries,
-	}
-}
-
-func selectionFromQueue(q run.QueueSelection) modelSelection {
-	return modelSelection{
-		Model:               q.Model,
-		Thinking:            q.Thinking,
-		Vision:              q.Vision,
-		Effort:              q.Effort,
-		MaxContextTokens:    q.MaxContextTokens,
-		MaxCompletionTokens: q.MaxCompletionTokens,
-		LengthContinue: config.LengthContinueConfig{
-			ExpandStep: q.LengthExpandStep,
-			MaxRetries: q.LengthMaxRetries,
-		},
 	}
 }

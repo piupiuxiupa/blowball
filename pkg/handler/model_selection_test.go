@@ -1,9 +1,10 @@
 package handler
 
 import (
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"testing"
 
-	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,10 +18,10 @@ import (
 // (per-model-completion-budget).
 func selectionTestCatalog() ModelSelectionConfig {
 	return ModelSelectionConfig{
-		Catalog: []config.ModelCatalogEntry{
-			{Name: "gpt-5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true,
-				LengthContinue: config.LengthContinueConfig{ExpandStep: 8192, MaxRetries: 2}},
-			{Name: "glm-4.7", MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false},
+		Catalog: []modelcatalog.Entry{
+			{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true,
+				LengthContinue: modelcatalog.LengthContinue{ExpandStep: 8192, MaxRetries: 2}},
+			{Name: "glm-4.7", Display: "GLM 4.7", MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false},
 		},
 		Default:       "gpt-5",
 		DefaultEffort: "none",
@@ -60,7 +61,7 @@ func TestResolveModelSelection_NoParameters(t *testing.T) {
 }
 
 // TestResolveModelSelection_DeploymentDefaultEffort: a configured
-// openai.default_reasoning_effort feeds parameter-less turns (the effort
+// snapshot default effort feeds parameter-less turns (the effort
 // axis's only fallback).
 func TestResolveModelSelection_DeploymentDefaultEffort(t *testing.T) {
 	msc := selectionTestCatalog()
@@ -113,6 +114,21 @@ func TestResolveModelSelection_ModelOnly(t *testing.T) {
 	hi.DefaultEffort = "xhigh"
 	sel = requireResolve(t, hi, "", "")
 	assert.Equal(t, "xhigh", sel.Effort)
+}
+
+func TestResolveModelSelection_DisplayIsNotModelID(t *testing.T) {
+	msc := ModelSelectionConfig{
+		Catalog: []modelcatalog.Entry{{
+			Name: "glm-5.3", Display: "GLM 5.3", MaxContextTokens: 200000, MaxCompletionTokens: 8192,
+		}},
+		Default:       "glm-5.3",
+		DefaultEffort: "none",
+	}
+
+	sel := requireResolve(t, msc, "glm-5.3", "")
+	assert.Equal(t, "glm-5.3", sel.Model)
+	assert.Equal(t, "glm-5.3", sel.override().Model)
+	requireReject(t, msc, "GLM 5.3", "", "INVALID_MODEL")
 }
 
 // TestResolveModelSelection_PerEntryQuotaAndContinuation: the resolved
@@ -245,46 +261,31 @@ func TestResolveModelSelection_WhitespaceTolerance(t *testing.T) {
 // TestNewModelSelectionConfig verifies the derivation from a loaded config:
 // the catalog, default entry, and normalized deployment default effort;
 // AnyOutputSchema scans all three agents.
+// TestNewModelSelectionConfig verifies direct derivation from the fixed
+// snapshot plus the shared output-schema flag.
 func TestNewModelSelectionConfig(t *testing.T) {
 	t.Run("full derivation", func(t *testing.T) {
-		cfg := &config.Config{
-			OpenAI: config.OpenAIConfig{
-				Models:                 []config.ModelCatalogEntry{{Name: "m-a", MaxContextTokens: 100000, Thinking: true}, {Name: "m-b", MaxContextTokens: 50000, Thinking: false}},
-				DefaultModel:           "m-b",
-				DefaultReasoningEffort: "high",
-			},
-			Agents: config.AgentsConfig{
-				Confucius: config.AgentConfig{Name: "Confucius"},
-				Subagent:  config.SubAgentConfig{AgentConfig: config.AgentConfig{Name: "Subagent"}},
-			},
-		}
-		msc := NewModelSelectionConfig(cfg)
+		snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{
+			{Name: "m-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 1000, Thinking: true},
+			{Name: "m-b", Display: "Model B", MaxContextTokens: 50000, MaxCompletionTokens: 500, Thinking: false},
+		}, modelcatalog.Settings{DefaultModel: "m-b", DefaultReasoningEffort: "high"})
+		msc := NewModelSelectionConfig(snapshot, false)
 		assert.Equal(t, "m-b", msc.Default)
 		assert.Equal(t, "high", msc.DefaultEffort)
 		assert.False(t, msc.AnyOutputSchema)
+		assert.Equal(t, snapshot.Entries, msc.Catalog)
 	})
 
 	t.Run("empty effort normalizes to none", func(t *testing.T) {
-		cfg := &config.Config{
-			OpenAI: config.OpenAIConfig{
-				Models: []config.ModelCatalogEntry{{Name: "m-a", MaxContextTokens: 100000}},
-			},
-			Agents: config.AgentsConfig{
-				Subagent: config.SubAgentConfig{
-					AgentConfig:      config.AgentConfig{Name: "Liang", OutputSchema: `{"type":"object"}`},
-					MaxDepth:         1,
-					MaxConcurrent:    4,
-					MaxTotalPerTurn:  12,
-					MaxSnapshotBytes: 1 << 20,
-				},
-			},
-		}
-		msc := NewModelSelectionConfig(cfg)
+		snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{
+			{Name: "m-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 1000},
+		}, modelcatalog.Settings{})
+		msc := NewModelSelectionConfig(snapshot, true)
 		assert.Equal(t, "none", msc.DefaultEffort)
-		assert.True(t, msc.AnyOutputSchema, "Liang's output_schema must set the flag")
+		assert.True(t, msc.AnyOutputSchema)
 	})
 
-	t.Run("nil config", func(t *testing.T) {
-		assert.Equal(t, ModelSelectionConfig{}, NewModelSelectionConfig(nil))
+	t.Run("zero snapshot", func(t *testing.T) {
+		assert.Equal(t, ModelSelectionConfig{DefaultEffort: "none"}, NewModelSelectionConfig(modelcatalog.Snapshot{}, false))
 	})
 }

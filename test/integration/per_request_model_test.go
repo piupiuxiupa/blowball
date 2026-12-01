@@ -8,32 +8,30 @@ import (
 
 	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// modelCatalogConfig builds a config carrying the two-entry openai.models
-// catalog (per-request-model-selection / model-effort-v2): a thinking default
-// and a non-thinking alternative. defaultReasoningEffort overrides the
-// deployment effort default (empty → none).
-func modelCatalogConfig(defaultReasoningEffort string) *config.Config {
-	openai := config.OpenAIConfig{
-		APIKey: "test",
-		Models: []config.ModelCatalogEntry{
-			{Name: "gpt-5", MaxContextTokens: 400000, Thinking: true},
-			{Name: "glm-4.7", MaxContextTokens: 200000, Thinking: false},
-		},
-		DefaultModel:           "gpt-5",
-		DefaultReasoningEffort: defaultReasoningEffort,
-	}
-	if openai.DefaultReasoningEffort == "" {
-		openai.DefaultReasoningEffort = "none"
-	}
+// modelCatalogConfig and modelCatalogSnapshot supply the two-model test
+// environment: a thinking default and a non-thinking alternative.
+func modelCatalogConfig() *config.Config {
 	return &config.Config{
-		OpenAI: openai,
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: agentConfig(),
 	}
+}
+
+func modelCatalogSnapshot(t testing.TB, defaultReasoningEffort string) modelcatalog.Snapshot {
+	t.Helper()
+	return modelcatalogtest.New(t, []modelcatalog.Entry{
+		{Name: "gpt-5", Display: "GPT 5", SortOrder: 0, MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true},
+		{Name: "glm-4.7", Display: "GLM 4.7", SortOrder: 10, MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false},
+	}, modelcatalog.Settings{
+		DefaultModel: "gpt-5", DefaultReasoningEffort: defaultReasoningEffort, TitleModel: "title-model",
+	})
 }
 
 // dispatchAllScript is the 4-round LLM script that drives Confucius to
@@ -62,7 +60,7 @@ func dispatchAllScript() []scriptedLLMResponse {
 // records it.
 func TestPerRequestModel_NonThinkingSelectionDrivesAllAgents(t *testing.T) {
 	llm := newScriptedLLMClient(dispatchAllScript()...)
-	env := newTestEnvWithConfig(t, llm, modelCatalogConfig(""))
+	env := newTestEnvWithConfig(t, llm, modelCatalogConfig(), modelCatalogSnapshot(t, ""))
 
 	w := env.postMessage(`{"content":"hi","model":"glm-4.7"}`, authToken(t, defaultUserID))
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -88,7 +86,7 @@ func TestPerRequestModel_NonThinkingSelectionDrivesAllAgents(t *testing.T) {
 // default catalog entry + the deployment default effort (model-effort-v2).
 func TestPerRequestModel_NoParamsResolveToDeploymentDefaults(t *testing.T) {
 	llm := newScriptedLLMClient(dispatchAllScript()...)
-	env := newTestEnvWithConfig(t, llm, modelCatalogConfig("xhigh"))
+	env := newTestEnvWithConfig(t, llm, modelCatalogConfig(), modelCatalogSnapshot(t, "xhigh"))
 
 	w := env.postMessage(`{"content":"hi"}`, authToken(t, defaultUserID))
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -109,7 +107,7 @@ func TestPerRequestModel_NoParamsResolveToDeploymentDefaults(t *testing.T) {
 // glm keeps-thinking-on-its-own-default bug).
 func TestPerRequestModel_NoneEffortSentLiterallyOnThinkingEntry(t *testing.T) {
 	llm := newScriptedLLMClient(dispatchAllScript()...)
-	env := newTestEnvWithConfig(t, llm, modelCatalogConfig("high"))
+	env := newTestEnvWithConfig(t, llm, modelCatalogConfig(), modelCatalogSnapshot(t, "high"))
 
 	w := env.postMessage(`{"content":"hi","reasoning_effort":"none"}`, authToken(t, defaultUserID))
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -128,7 +126,7 @@ func TestPerRequestModel_NoneEffortSentLiterallyOnThinkingEntry(t *testing.T) {
 // (WARN) and the turn proceeds — no 400 (spec: "部署默认撞上非思考条目时钳制").
 func TestPerRequestModel_DeploymentDefaultClampedOnNonThinkingEntry(t *testing.T) {
 	llm := newScriptedLLMClient(dispatchAllScript()...)
-	env := newTestEnvWithConfig(t, llm, modelCatalogConfig("high"))
+	env := newTestEnvWithConfig(t, llm, modelCatalogConfig(), modelCatalogSnapshot(t, "high"))
 
 	w := env.postMessage(`{"content":"hi","model":"glm-4.7"}`, authToken(t, defaultUserID))
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -146,7 +144,7 @@ func TestPerRequestModel_DeploymentDefaultClampedOnNonThinkingEntry(t *testing.T
 // in the thinking direction.
 func TestPerRequestModel_ThinkingSelectionWithEffort(t *testing.T) {
 	llm := newScriptedLLMClient(dispatchAllScript()...)
-	env := newTestEnvWithConfig(t, llm, modelCatalogConfig(""))
+	env := newTestEnvWithConfig(t, llm, modelCatalogConfig(), modelCatalogSnapshot(t, ""))
 
 	w := env.postMessage(`{"content":"hi","model":"gpt-5","reasoning_effort":"high"}`, authToken(t, defaultUserID))
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
@@ -160,10 +158,21 @@ func TestPerRequestModel_ThinkingSelectionWithEffort(t *testing.T) {
 	}
 }
 
+func TestPerRequestModel_DisplayNameRejected(t *testing.T) {
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "glm-5.3", Display: "GLM 5.3", MaxContextTokens: 200000, MaxCompletionTokens: 8192,
+	}}, modelcatalog.Settings{})
+	env := newTestEnvWithConfig(t, newScriptedLLMClient(), modelCatalogConfig(), snapshot)
+
+	w := env.postMessage(`{"content":"hi","model":"GLM 5.3"}`, authToken(t, defaultUserID))
+	require.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
+	assert.Contains(t, w.Body.String(), "INVALID_MODEL")
+}
+
 // TestPerRequestModel_UnknownModelRejected verifies a name outside the catalog
 // is a 400 INVALID_MODEL on the real route.
 func TestPerRequestModel_UnknownModelRejected(t *testing.T) {
-	env := newTestEnvWithConfig(t, newScriptedLLMClient(), modelCatalogConfig(""))
+	env := newTestEnvWithConfig(t, newScriptedLLMClient(), modelCatalogConfig(), modelCatalogSnapshot(t, ""))
 
 	w := env.postMessage(`{"content":"hi","model":"gpt-99"}`, authToken(t, defaultUserID))
 	require.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
@@ -174,7 +183,7 @@ func TestPerRequestModel_UnknownModelRejected(t *testing.T) {
 // model-capability gate on the real route: a non-"none" effort EXPLICITLY
 // requested on the thinking:false catalog entry is a 400 INVALID_EFFORT.
 func TestPerRequestModel_EffortOnNonThinkingModelRejected(t *testing.T) {
-	env := newTestEnvWithConfig(t, newScriptedLLMClient(), modelCatalogConfig(""))
+	env := newTestEnvWithConfig(t, newScriptedLLMClient(), modelCatalogConfig(), modelCatalogSnapshot(t, ""))
 
 	w := env.postMessage(`{"content":"hi","model":"glm-4.7","reasoning_effort":"high"}`, authToken(t, defaultUserID))
 	require.Equal(t, http.StatusBadRequest, w.Code, "body: %s", w.Body.String())
@@ -185,7 +194,7 @@ func TestPerRequestModel_EffortOnNonThinkingModelRejected(t *testing.T) {
 // full-route engine returns the catalog, default, and deployment default
 // effort, JWT-gated.
 func TestPerRequestModel_ModelsEndpoint(t *testing.T) {
-	env := newTestEnvWithConfig(t, newScriptedLLMClient(), modelCatalogConfig("high"))
+	env := newTestEnvWithConfig(t, newScriptedLLMClient(), modelCatalogConfig(), modelCatalogSnapshot(t, "high"))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+authToken(t, defaultUserID))

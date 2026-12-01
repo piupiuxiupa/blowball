@@ -20,7 +20,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
@@ -703,7 +702,7 @@ func TestSessionQueuedCount(t *testing.T) {
 	buildEngine := func(queueInfo bool) *gin.Engine {
 		h := NewSessionHandler(
 			newSessionSvc(sessionDeps(env.mysql, env.redis, env.fs)),
-			service.NewTitleService(nil, env.mysql, config.OpenAIConfig{TitleModel: "title-model"}),
+			service.NewTitleService(nil, env.mysql, "title-model"),
 			store,
 		)
 		if queueInfo {
@@ -1096,7 +1095,7 @@ func TestQueue_StartTurnShutdownCheckpoint(t *testing.T) {
 
 	req := &turnRequest{
 		sessionID: "sess-1", userID: "user-1", traceID: "trace-9",
-		content: "queued", sel: selectionFromQueue(run.QueueSelection{Model: "test-model"}),
+		content: "queued", sel: modelSelection{Model: "test-model"},
 		fromQueue: true, metaCreatedAt: time.Unix(1700000000, 0).UTC(),
 	}
 	started := env.streamH.startTurn(context.Background(), req)

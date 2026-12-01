@@ -8,7 +8,7 @@ A Go backend for a multi-agent chat workspace. It exposes a JWT-secured HTTP API
 - **Session management** — create, list, update titles (manual or AI-generated), fetch paginated message history, delete (archived to mirror tables). Optional per-session FIFO message queue so a busy session admits and auto-continues instead of returning 409.
 - **Server-Sent Events (SSE)** streaming with fine-grained event types — `agent_start`, `token`, `reasoning`, `tool_call`, `tool_result`, `agent_end`, `agent_error`, `artifact`, `done` — plus detach/resume: a turn survives client disconnects and its stream can be replayed by run id.
 - **Agent orchestration** — a root `Confucius` agent runs a tool-calling loop with parallel tool dispatch, a semantic plan tool, and **dynamic sub-agents**: every spawn goes through the synthetic `spawn_subagent` tool and builds a fresh generic sub-agent from a task prompt + narrowed tool set, bounded by tree budgets (depth, concurrency, total per turn).
-- **Per-request model selection** — a mandatory `openai.models` catalog (context window, completion quota, `thinking`, `vision`, optional length-continuation) with model + reasoning effort chosen per request; one model/quota per turn across the whole spawn tree.
+- **Per-request model selection** — a MySQL-backed startup catalog with a stable `name` model ID used by requests/providers, a separate `display` UI label, context window, completion quota, `thinking`, `vision`, and optional length-continuation; model + reasoning effort are chosen per request, with one model/quota per turn across the whole spawn tree. API and Agent restart to load a new generation.
 - **Per-user LLM tokens** — each user can configure their own gateway token (masked in all responses); unset users share the deployment key.
 - **Long-context support** — automatic context compaction into merging checkpoint summaries at ~80% of the input budget, with byte-identical prefix stability for provider prompt caching; optional `finish_reason=length` continuation; optional stream idle watchdog.
 - **Cross-session memory** (optional, external [OpenViking](https://github.com/volcengine/OpenViking)) — turn-start recall injected into context, turn-end capture as a background side effect.
@@ -49,24 +49,27 @@ cp services/apiserver/config.example.yaml config.yaml        # api service
 cp services/agent/config.example.yaml agent-config.yaml      # agent service
 ```
 
-The two files must agree on `mysql`, `redis`, `jwt`, and the `openai.models`
-catalog. At minimum set (in the agent config):
+The two files must agree on `mysql`, `redis`, `jwt`, and
+`openai.any_output_schema`. At minimum set the Agent's gateway credential and
+both JWT secrets:
 
 ```yaml
 openai:
   api_key: ${OPENAI_API_KEY}
-  models:            # the mandatory model catalog — see the example file
-    - name: gpt-5
-      max_context_tokens: 400000
-      max_completion_tokens: 16384
-      thinking: true
-      vision: true
+  any_output_schema: false
 
 jwt:
   secret: ${JWT_SECRET}
 ```
 
 All values support `${VAR}` and `${VAR:default}` environment substitution.
+Models are no longer YAML keys. Apply `migrations/033_model_catalog.sql`, then
+review and load [`docs/model-catalog.example.sql`](docs/model-catalog.example.sql)
+(or deployment-specific INSERTs) before starting API/Agent. Every row needs a
+non-empty `display` label in addition to its unique `name` model ID; the frontend
+shows `display` and submits `name`. An empty `model_catalog_entries` table
+deliberately fails startup; `blowball-api seed` does not depend on the catalog.
+See [`docs/model-catalog.md`](docs/model-catalog.md).
 
 ### 4. Create a user
 
@@ -423,12 +426,12 @@ HTTPS/authentication, coordinated API/Agent publication and rollback.
 Key sections:
 
 - `server.port` (api config) / `server.agent_port` (agent config) — HTTP listeners.
-- `openai` — the mandatory `models` catalog lives in BOTH files and must match;
-  the gateway credentials (`api_key`, `base_url`, `title_model`,
-  `stream_idle_timeout`) are agent-config only.
+- `openai` — gateway credentials (`api_key`, `base_url`, `stream_idle_timeout`)
+  are agent-config only; `any_output_schema` is shared. Models, default model,
+  default effort, and title model live in MySQL, not YAML.
 - `mysql` / `redis` — connection settings.
 - `jwt` — signing secret and token expiry (e.g. `7d`).
-- `agents` — per-agent system prompts, `tools` lists, MCP permissions, skill lists, `max_rounds`, retry policy, and the `subagent` tree budgets/presets. Agents carry **no** model fields — models live in the `openai.models` catalog.
+- `agents` — per-agent system prompts, `tools` lists, MCP permissions, skill lists, `max_rounds`, retry policy, and the `subagent` tree budgets/presets. Agents carry **no** model fields — models live in the MySQL startup snapshot.
 - `messages` — input token limit (`max_input_tokens`) and the optional per-session queue (`queue.enabled`, `max_depth`).
 - `memory` — optional OpenViking cross-session memory.
 - `artifact` — turn-artifact snapshot size cap.

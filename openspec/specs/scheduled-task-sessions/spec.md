@@ -4,6 +4,8 @@
 
 Define physically isolated scheduled conversation storage, stable occurrence sessions, source-bound persistence and caches, canonical runtime behavior, read-only history, immutable snapshots, independent lifecycles, and legacy provenance.
 
+The separate `scheduled-session-conversion` capability defines the explicit copy-only exit to interactive chat. It does not make scheduled sessions writable: the source remains in this table group, and only the new ordinary UUID accepts subsequent turns.
+
 ## Requirements
 
 ### Requirement: Physically separate scheduled conversation storage

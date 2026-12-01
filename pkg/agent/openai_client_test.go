@@ -10,12 +10,33 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestOpenAIClient_RequestUsesCatalogEntryNameNotDisplay(t *testing.T) {
+	snapshot, err := modelcatalog.NewSnapshot([]modelcatalog.Entry{{
+		Name: "glm-5.3", Display: "GLM 5.3", MaxContextTokens: 200000, MaxCompletionTokens: 8192,
+	}}, modelcatalog.Settings{})
+	require.NoError(t, err)
+	entry, ok := snapshot.FindEntry("glm-5.3")
+	require.True(t, ok)
+
+	body := captureRequestBody(t, LLMRequest{
+		Model:    entry.Name,
+		Messages: []Message{{Role: "user", Content: "hi"}},
+	})
+	var payload struct {
+		Model string `json:"model"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &payload))
+	assert.Equal(t, "glm-5.3", payload.Model)
+	assert.NotContains(t, body, "GLM 5.3")
+}
 
 // TestOpenAIClient_StreamChat_CapturesReasoningContent verifies that the client
 // extracts reasoning_content deltas from the streaming response and surfaces

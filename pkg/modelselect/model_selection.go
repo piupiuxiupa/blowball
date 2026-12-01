@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"go.uber.org/zap"
 )
 
@@ -20,14 +20,13 @@ import (
 // (resolution cannot find the default entry), which only hand-built tests can
 // produce.
 type Config struct {
-	// Catalog is the effective model catalog (the mandatory openai.models
-	// list).
-	Catalog []config.ModelCatalogEntry
-	// Default is the default model name (openai.default_model / first
+	// Catalog is the fixed startup snapshot's ordered entry list.
+	Catalog []modelcatalog.Entry
+	// Default is the default model name (snapshot default / ordered first
 	// entry) — the model axis's fallback.
 	Default string
 	// DefaultEffort is the deployment-level default reasoning effort
-	// (openai.default_reasoning_effort, normalized to "none" when unset) —
+	// (snapshot default effort, normalized to "none" when unset) —
 	// the effort axis's fallback.
 	DefaultEffort string
 	// AnyOutputSchema includes the shared API/Agent validation flag and any
@@ -39,26 +38,19 @@ type Config struct {
 	AnyOutputSchema bool
 }
 
-// NewConfig derives the handler's model-selection state from a
-// loaded config. Every turn resolves against this state — parameter-less
-// requests take the default entry plus the deployment default effort.
-func NewConfig(cfg *config.Config) Config {
-	if cfg == nil {
-		return Config{}
+// NewConfig derives resolver state from the fixed startup snapshot and the
+// shared structured-output flag. It never reads YAML, MySQL, Redis, or a gateway.
+func NewConfig(snapshot modelcatalog.Snapshot, anyOutputSchema bool) Config {
+	defaultEffort := strings.TrimSpace(snapshot.DefaultReasoningEffort)
+	if defaultEffort == "" {
+		defaultEffort = "none"
 	}
-	msc := Config{
-		Catalog:         cfg.ModelCatalog(),
-		Default:         cfg.DefaultModelName(),
-		AnyOutputSchema: cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema(),
+	return Config{
+		Catalog:         snapshot.Entries,
+		Default:         snapshot.DefaultModel,
+		DefaultEffort:   defaultEffort,
+		AnyOutputSchema: anyOutputSchema,
 	}
-	// Config load normalizes an unset default_reasoning_effort to "none";
-	// hand-built configs (tests) get the same normalization here so the
-	// closed-set validation below never trips on an empty fallback.
-	msc.DefaultEffort = strings.TrimSpace(cfg.OpenAI.DefaultReasoningEffort)
-	if msc.DefaultEffort == "" {
-		msc.DefaultEffort = "none"
-	}
-	return msc
 }
 
 // Selection is the resolution result of one chat request's model
@@ -92,7 +84,7 @@ type Selection struct {
 	// LengthContinue is the resolved entry's finish_reason=length
 	// continuation policy: zero when the entry does not configure the
 	// sub-block (continuation off for that model).
-	LengthContinue config.LengthContinueConfig
+	LengthContinue modelcatalog.LengthContinue
 }
 
 // Override renders the selection as the agent-layer turn config. The value is
@@ -118,7 +110,7 @@ var requestEfforts = map[string]bool{
 // chat request:
 //
 //	model  = request.model            || default catalog entry
-//	effort = request.reasoning_effort || openai.default_reasoning_effort
+//	effort = request.reasoning_effort || snapshot default effort
 //
 //	model    unknown to the catalog                 → 400 INVALID_MODEL
 //	effort   outside none|low|medium|high|xhigh|max → 400 INVALID_EFFORT
@@ -141,7 +133,7 @@ func Resolve(msc Config, model, effort string) (Selection, string, string) {
 	}
 	entry, ok := FindEntry(msc.Catalog, name)
 	if !ok {
-		return Selection{}, "INVALID_MODEL", "unknown model " + strconv.Quote(name) + ": not in the configured openai.models catalog"
+		return Selection{}, "INVALID_MODEL", "unknown model " + strconv.Quote(name) + ": not in model_catalog_entries startup snapshot"
 	}
 
 	// Effort axis: the requested level or the deployment default, then gate
@@ -186,11 +178,11 @@ func Resolve(msc Config, model, effort string) (Selection, string, string) {
 }
 
 // FindEntry resolves a name against the catalog.
-func FindEntry(catalog []config.ModelCatalogEntry, name string) (config.ModelCatalogEntry, bool) {
+func FindEntry(catalog []modelcatalog.Entry, name string) (modelcatalog.Entry, bool) {
 	for _, e := range catalog {
 		if e.Name == name {
 			return e, true
 		}
 	}
-	return config.ModelCatalogEntry{}, false
+	return modelcatalog.Entry{}, false
 }

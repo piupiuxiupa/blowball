@@ -204,14 +204,14 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	llmClient := agent.NewClientResolver(openAIClient, cfg.OpenAI, rawSink, rt.MySQLStore)
 	var webfetchDigester webfetch.ContentDigester
 	if cfg.Tools.Webfetch.Digest.Enabled {
-		promptClient, err := agent.NewWebfetchPromptClient(llmClient, cfg.OpenAI, cfg.Tools.Webfetch.Digest.Model)
+		promptClient, err := agent.NewWebfetchPromptClient(llmClient, rt.ModelCatalog, cfg.Tools.Webfetch.Digest.Model)
 		if err != nil {
 			log.Fatal("webfetch digest model resolution failed", zap.Error(err))
 		}
 		webfetchDigester = webfetch.NewDigester(
 			promptClient,
 			cfg.Tools.Webfetch.Digest,
-			cfg.DefaultModelName(),
+			rt.ModelCatalog.DefaultModel,
 			func(userID string) string { return fsStore.UserWorkspace(userID) },
 		)
 	}
@@ -224,7 +224,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	// the catalog at config load, so resolution here cannot fail.
 	var visionClient xizhi.VisionClient
 	if cfg.Tools.Xizhi.ViewImage.Enabled {
-		vc, err := agent.NewVisionClient(llmClient, cfg.OpenAI, cfg.Tools.Xizhi.ViewImage.Model, cfg.Tools.Xizhi.ViewImage.Resolve().MaxOutputTokens)
+		vc, err := agent.NewVisionClient(llmClient, rt.ModelCatalog, cfg.Tools.Xizhi.ViewImage.Model, cfg.Tools.Xizhi.ViewImage.Resolve().MaxOutputTokens)
 		if err != nil {
 			log.Fatal("xizhi view_image model resolution failed", zap.Error(err))
 		}
@@ -232,12 +232,11 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	}
 	xizhi.RegisterAll(reg, dataDir, cfg.Tools.Xizhi, visionClient, rt.ResourceGuard)
 
-	// Title generation runs on its own resolved model (openai.title_model or
-	// the default catalog entry) over the shared resolver-wrapped client, so
+	// Title generation uses the snapshot's resolved title model over the shared
+	// resolver-wrapped client, so
 	// the title call bills to the triggering user's token.
-	titleCfg := cfg.OpenAI
-	titleCfg.TitleModel = cfg.TitleModelName()
-	titleSvc := service.NewTitleService(llmClient, rt.MySQLStore, titleCfg)
+	titleModel := rt.ModelCatalog.TitleModel
+	titleSvc := service.NewTitleService(llmClient, rt.MySQLStore, titleModel)
 
 	// Context-compaction service (context-compaction capability): reuses the
 	// shared OpenAI client (summary calls land in llm_raw_log). The summary
@@ -246,13 +245,13 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	// mandatory, so compaction is always armed). The handler substitutes the
 	// request-resolved model's window per turn.
 	defaultMaxContext := 0
-	if e, ok := cfg.OpenAI.FindModelCatalogEntry(cfg.DefaultModelName()); ok {
+	if e, ok := rt.ModelCatalog.FindEntry(rt.ModelCatalog.DefaultModel); ok {
 		defaultMaxContext = e.MaxContextTokens
 	}
 	compSvc := service.NewCompactionService(
 		service.SessionDeps{MySQL: rt.MySQLStore, Redis: rt.RedisStore, FS: fsStore},
 		llmClient,
-		cfg.DefaultModelName(),
+		rt.ModelCatalog.DefaultModel,
 		defaultMaxContext,
 	)
 
@@ -287,11 +286,12 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	if err != nil {
 		log.Fatal("orchestrator init failed", zap.Error(err))
 	}
+	orch.WithModelCatalog(rt.ModelCatalog)
 	orch.WithMCPMarket(rt.MCPMarket)
 	orch.SetResourceGuard(rt.ResourceGuard)
 	if rt.SchedulerClient != nil {
 		management := scheduledcontrol.NewSchedulerManagementClient(rt.SchedulerClient)
-		taskTools := scheduledtask.NewTools(management, rt.ResourceSvc, cfg.DefaultModelName())
+		taskTools := scheduledtask.NewTools(management, rt.ResourceSvc, rt.ModelCatalog.DefaultModel)
 		if rerr := scheduledtask.RegisterAll(reg, taskTools); rerr != nil {
 			log.Fatal("register scheduled task tools failed", zap.Error(rerr))
 		}
@@ -312,8 +312,8 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	runMgr := run.NewManager(rt.RedisStore.RunStore(), run.NewRegistry())
 	streamHandler := handler.NewMessageStreamHandler(
 		sessSvc, msgSvc, titleSvc, compSvc, memSvc, orchAdapter, dataDir, runMgr,
-		handler.NewModelSelectionConfig(cfg), cfg.Messages.MaxInputTokensLimit(),
-		newScheduledTurnServices(rt, llmClient, titleCfg, defaultMaxContext),
+		handler.NewModelSelectionConfig(rt.ModelCatalog, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), cfg.Messages.MaxInputTokensLimit(),
+		newScheduledTurnServices(rt, llmClient, titleModel, defaultMaxContext),
 	).
 		WithRuntimeStatusStore(rt.RedisStore).
 		WithAttachmentStore(rt.MySQLStore).
@@ -338,7 +338,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 			Observer:    runObserver{mgr: runMgr},
 			Resources:   rt.ResourceSvc,
 			Tokens:      service.NewExecutionTokenIssuer(cfg.JWT.Secret, time.Hour),
-			Selection:   handler.NewModelSelectionConfig(cfg),
+			Selection:   handler.NewModelSelectionConfig(rt.ModelCatalog, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()),
 			Config: scheduledruntime.Config{
 				PollInterval: poll, LeaseDuration: lease, MaxConcurrent: concurrent,
 				MaxPrepareAttempts: attempts, ScanBatch: scan, DefaultRunDuration: 10 * time.Minute,
@@ -401,15 +401,15 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 
 // newScheduledTurnServices binds every persistence surface of a scheduled turn
 // to the same table group while retaining the shared cache, filesystem and LLM.
-func newScheduledTurnServices(rt *boot.Runtime, llmClient agent.LLMClient, titleCfg config.OpenAIConfig, defaultMaxContext int) *turn.ScheduledServices {
+func newScheduledTurnServices(rt *boot.Runtime, llmClient agent.LLMClient, titleModel string, defaultMaxContext int) *turn.ScheduledServices {
 	scheduledStore := rt.MySQLStore.ForSource(model.SessionSourceScheduled)
 	deps := service.SessionDeps{MySQL: scheduledStore, Redis: rt.RedisStore, FS: rt.FSStore}
 	sessions := service.NewSessionService(deps)
 	return &turn.ScheduledServices{
 		Sessions:   sessions,
 		Messages:   service.NewMessageService(deps, sessions.SaveMessage),
-		Titles:     service.NewTitleService(llmClient, scheduledStore, titleCfg),
-		Compaction: service.NewCompactionService(deps, llmClient, rt.Cfg.DefaultModelName(), defaultMaxContext),
+		Titles:     service.NewTitleService(llmClient, scheduledStore, titleModel),
+		Compaction: service.NewCompactionService(deps, llmClient, rt.ModelCatalog.DefaultModel, defaultMaxContext),
 		Snapshots:  scheduledStore,
 	}
 }

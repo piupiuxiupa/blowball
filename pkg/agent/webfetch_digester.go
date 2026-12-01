@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/tool/webfetch"
 )
 
@@ -13,22 +13,19 @@ import (
 // package from importing agent and creating a dependency cycle.
 type webfetchPromptClient struct {
 	llm   LLMClient
-	entry config.ModelCatalogEntry
+	entry modelcatalog.Entry
 }
 
-// NewWebfetchPromptClient resolves model in the mandatory catalog and returns the
-// prompt client used by webfetch.NewDigester.
-func NewWebfetchPromptClient(llm LLMClient, openAI config.OpenAIConfig, model string) (webfetch.PromptClient, error) {
+// NewWebfetchPromptClient resolves model in the process startup snapshot and
+// returns the prompt client used by webfetch.NewDigester.
+func NewWebfetchPromptClient(llm LLMClient, snapshot modelcatalog.Snapshot, model string) (webfetch.PromptClient, error) {
 	name := model
 	if name == "" {
-		name = openAI.DefaultModel
-		if name == "" && len(openAI.Models) > 0 {
-			name = openAI.Models[0].Name
-		}
+		name = snapshot.DefaultModel
 	}
-	entry, ok := openAI.FindModelCatalogEntry(name)
+	entry, ok := snapshot.FindEntry(name)
 	if !ok {
-		return nil, fmt.Errorf("agent: webfetch digest model %q not found in openai.models", name)
+		return nil, fmt.Errorf("agent: webfetch digest model %q not found in model_catalog_entries startup snapshot", name)
 	}
 	return webfetchPromptClient{llm: llm, entry: entry}, nil
 }

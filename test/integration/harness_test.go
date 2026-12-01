@@ -10,6 +10,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -1060,21 +1062,22 @@ func newTestEnvWithAgents(t *testing.T, llm agent.LLMClient, agents config.Agent
 	msgSvc := service.NewMessageService(deps, sessSvc.SaveMessage)
 	// TitleService is given the same scripted LLM; for these tests we never
 	// script a title round so it falls back to the first-20-chars heuristic.
-	titleSvc := service.NewTitleService(llm, mysqlFake, config.OpenAIConfig{TitleModel: "title-model"})
-
+	snapshot := testCatalogSnapshot(t)
+	titleSvc := service.NewTitleService(llm, mysqlFake, snapshot.TitleModel)
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{APIKey: "test", Models: testCatalog()},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: agents,
 	}
 	baseReg := tool.NewRegistry()
 	orch, err := agent.NewOrchestrator(llm, cfg, baseReg, nil, skill.NewLoader("", nil), nil, mysqlFake)
 	require.NoError(t, err)
+	orch.WithModelCatalog(snapshot)
 
 	sessH := handler.NewSessionHandler(sessSvc, titleSvc, redisSvc.RunStore())
 	runMgr := run.NewManager(redisSvc.RunStore(), run.NewRegistry())
 	turnRunH := handler.NewTurnRunHandler(runMgr)
-	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(cfg), 0).
+	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(snapshot, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), 0).
 		WithRuntimeStatusStore(redisSvc).
 		WithAttachmentStore(mysqlFake)
 	wsH := handler.NewWorkspaceHandler(fsSvc, 1<<20, handler.OnlyOfficeSettings{})
@@ -1115,7 +1118,7 @@ func newTestEnvWithAgents(t *testing.T, llm agent.LLMClient, agents config.Agent
 		WorkspaceCreate:        wsH.Create,
 		MCPTools:               mcpH.Tools,
 		SkillsList:             skillH.List,
-		ModelsList:             handler.NewModelListHandler(cfg.ModelCatalog(), cfg.DefaultModelName(), cfg.OpenAI.DefaultReasoningEffort).List,
+		ModelsList:             handler.NewModelListHandler(snapshot).List,
 	})
 
 	return &testEnv{
@@ -1169,20 +1172,21 @@ func newTestEnvWithRegistry(t *testing.T, llm agent.LLMClient, baseReg *tool.Reg
 	}
 	sessSvc := service.NewSessionService(deps).WithAttachmentDir(fsSvc.UserAttachmentDir)
 	msgSvc := service.NewMessageService(deps, sessSvc.SaveMessage)
-	titleSvc := service.NewTitleService(llm, mysqlFake, config.OpenAIConfig{TitleModel: "title-model"})
-
+	snapshot := testCatalogSnapshot(t)
+	titleSvc := service.NewTitleService(llm, mysqlFake, snapshot.TitleModel)
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{APIKey: "test", Models: testCatalog()},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: agentConfigWithTools(confuciusTools),
 	}
 	orch, err := agent.NewOrchestrator(llm, cfg, baseReg, nil, skill.NewLoader("", nil), nil, mysqlFake)
 	require.NoError(t, err)
+	orch.WithModelCatalog(snapshot)
 
 	sessH := handler.NewSessionHandler(sessSvc, titleSvc, redisSvc.RunStore())
 	runMgr := run.NewManager(redisSvc.RunStore(), run.NewRegistry())
 	turnRunH := handler.NewTurnRunHandler(runMgr)
-	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(cfg), 0).
+	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(snapshot, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), 0).
 		WithRuntimeStatusStore(redisSvc).
 		WithAttachmentStore(mysqlFake)
 	wsH := handler.NewWorkspaceHandler(fsSvc, 1<<20, handler.OnlyOfficeSettings{})
@@ -1223,7 +1227,7 @@ func newTestEnvWithRegistry(t *testing.T, llm agent.LLMClient, baseReg *tool.Reg
 		WorkspaceCreate:        wsH.Create,
 		MCPTools:               mcpH.Tools,
 		SkillsList:             skillH.List,
-		ModelsList:             handler.NewModelListHandler(cfg.ModelCatalog(), cfg.DefaultModelName(), cfg.OpenAI.DefaultReasoningEffort).List,
+		ModelsList:             handler.NewModelListHandler(snapshot).List,
 	})
 
 	return &testEnv{
@@ -1252,10 +1256,10 @@ func agentConfigWithTools(confuciusTools []string) config.AgentsConfig {
 }
 
 // newTestEnvWithConfig is the general newTestEnv variant taking a full config
-// (e.g. with an openai.models catalog for per-request-model-selection tests).
+// plus an explicit model snapshot for per-request-model-selection tests.
 // The config drives the orchestrator, the streaming handler's model-selection
 // state, and the models list endpoint, mirroring production wiring.
-func newTestEnvWithConfig(t *testing.T, llm agent.LLMClient, cfg *config.Config) *testEnv {
+func newTestEnvWithConfig(t *testing.T, llm agent.LLMClient, cfg *config.Config, snapshot modelcatalog.Snapshot) *testEnv {
 	t.Helper()
 
 	t.Cleanup(func() { goleak.VerifyNone(t) })
@@ -1285,23 +1289,24 @@ func newTestEnvWithConfig(t *testing.T, llm agent.LLMClient, cfg *config.Config)
 	}
 	sessSvc := service.NewSessionService(deps).WithAttachmentDir(fsSvc.UserAttachmentDir)
 	msgSvc := service.NewMessageService(deps, sessSvc.SaveMessage)
-	titleSvc := service.NewTitleService(llm, mysqlFake, config.OpenAIConfig{TitleModel: "title-model"})
+	titleSvc := service.NewTitleService(llm, mysqlFake, snapshot.TitleModel)
 
 	baseReg := tool.NewRegistry()
 	orch, err := agent.NewOrchestrator(llm, cfg, baseReg, nil, skill.NewLoader("", nil), nil, mysqlFake)
 	require.NoError(t, err)
+	orch.WithModelCatalog(snapshot)
 
 	sessH := handler.NewSessionHandler(sessSvc, titleSvc, redisSvc.RunStore())
 	runMgr := run.NewManager(redisSvc.RunStore(), run.NewRegistry())
 	turnRunH := handler.NewTurnRunHandler(runMgr)
-	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(cfg), 0).
+	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(snapshot, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), 0).
 		WithRuntimeStatusStore(redisSvc).
 		WithAttachmentStore(mysqlFake)
 	wsH := handler.NewWorkspaceHandler(fsSvc, 1<<20, handler.OnlyOfficeSettings{})
 	attachmentH := handler.NewAttachmentHandler(mysqlFake, sessSvc, fsSvc)
 	mcpH := handler.NewMCPHandler(tool.NewRegistry(), nil, fsSvc.UserWorkspace, nil)
 	skillH := handler.NewSkillHandler(fsSvc, nil)
-	modelsH := handler.NewModelListHandler(cfg.ModelCatalog(), cfg.DefaultModelName(), cfg.OpenAI.DefaultReasoningEffort)
+	modelsH := handler.NewModelListHandler(snapshot)
 
 	r := gin.New()
 	r.Use(middleware.TraceMiddleware())
@@ -1452,9 +1457,13 @@ func requireEventPresent(t *testing.T, events []string, evt string) {
 	require.Greaterf(t, n, 0, "expected SSE event %q in %v", evt, events)
 }
 
-// testCatalog is the mandatory single-entry model catalog every integration
-// env carries (model-effort-v2): a non-thinking default so parameter-less
-// requests resolve to gpt-test / effort none.
-func testCatalog() []config.ModelCatalogEntry {
-	return []config.ModelCatalogEntry{{Name: "gpt-test", MaxContextTokens: 128000, MaxCompletionTokens: 512, Thinking: false}}
+// testCatalog is the standard single-entry integration fixture: a non-thinking
+// default so parameter-less requests resolve to gpt-test / effort none.
+func testCatalog() []modelcatalog.Entry {
+	return []modelcatalog.Entry{{Name: "gpt-test", Display: "GPT Test", MaxContextTokens: 128000, MaxCompletionTokens: 512, Thinking: false}}
+}
+
+func testCatalogSnapshot(t testing.TB) modelcatalog.Snapshot {
+	t.Helper()
+	return modelcatalogtest.New(t, testCatalog(), modelcatalog.Settings{TitleModel: "title-model"})
 }

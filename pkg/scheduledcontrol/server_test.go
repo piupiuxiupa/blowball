@@ -13,6 +13,8 @@ import (
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/lush/blowball/pkg/modelselect"
 	"github.com/lush/blowball/pkg/resource"
 )
@@ -53,10 +55,10 @@ func controlFixture(t *testing.T) (*Service, *fakeUsers, *fakeResources) {
 	t.Helper()
 	users := &fakeUsers{user: &model.User{UserID: "user-1", Status: model.UserStatusActive}}
 	res := &fakeResources{}
-	svc := New(users, res, modelselect.Config{
-		Catalog: []config.ModelCatalogEntry{{Name: "model-a", MaxContextTokens: 100000, MaxCompletionTokens: 8000}},
-		Default: "model-a", DefaultEffort: "none",
-	})
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true,
+	}}, modelcatalog.Settings{})
+	svc := New(users, res, modelselect.NewConfig(snapshot, false))
 	return svc, users, res
 }
 
@@ -100,12 +102,6 @@ func TestValidateTaskConfigSharedOutputSchemaMatchesAgentAdmission(t *testing.T)
 	const sharedConfig = `
 openai:
   any_output_schema: %t
-  default_reasoning_effort: none
-  models:
-    - name: model-a
-      thinking: true
-      max_context_tokens: 100000
-      max_completion_tokens: 8000
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 jwt:
@@ -124,8 +120,11 @@ jwt:
 			}
 			agentConfig, err := config.Parse([]byte(agentBody), "agent.yaml", config.RoleAgent)
 			require.NoError(t, err)
-			apiSelection := modelselect.NewConfig(apiConfig)
-			agentSelection := modelselect.NewConfig(agentConfig)
+			snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+				Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true,
+			}}, modelcatalog.Settings{})
+			apiSelection := modelselect.NewConfig(snapshot, apiConfig.OpenAI.AnyOutputSchema)
+			agentSelection := modelselect.NewConfig(snapshot, agentConfig.OpenAI.AnyOutputSchema || agentConfig.Agents.HasOutputSchema())
 			assert.Equal(t, enabled, apiSelection.AnyOutputSchema)
 			assert.Equal(t, apiSelection.AnyOutputSchema, agentSelection.AnyOutputSchema)
 			assert.Empty(t, apiConfig.Agents.Confucius.OutputSchema)

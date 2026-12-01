@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/agent"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/run"
 )
 
@@ -126,4 +127,91 @@ func TestQueuePump_OutputFormatRestored(t *testing.T) {
 			assert.Zero(t, depth)
 		})
 	}
+}
+
+func TestQueuePump_RejectsAttachmentsAfterModelLosesVision(t *testing.T) {
+	env := newAttachmentSendEnv(t)
+	env.stream.EnableMessageQueue(8)
+	env.stream.writeRunEvents = waitOutputFormatTurn
+	env.plant(t, att1, "shot.png", "image/png", pngBytes, "user-1")
+	_, claimed, err := env.runs.Store.ClaimSession(t.Context(), "sess-1", "active")
+	require.NoError(t, err)
+	require.True(t, claimed)
+	response := env.post(t, attachmentBody(att1))
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	entries, err := env.runs.Store.QueueEntries(t.Context(), "sess-1")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.True(t, entries[0].Selection.Vision, "the enqueue-time catalog must accept the image")
+	require.Empty(t, env.stub.messages())
+
+	// Simulate the pumping process's new fixed catalog snapshot: the same model
+	// still exists, but is no longer vision-capable.
+	env.stream.selection = testSelectionConfig()
+	require.NoError(t, env.runs.Store.ReleaseSession(t.Context(), "sess-1", "active"))
+	env.stream.pumpQueuedNext("sess-1")
+
+	require.Eventually(t, func() bool {
+		meta, ok, err := env.runs.Store.GetMeta(t.Context(), "trace-1")
+		return err == nil && ok && run.Terminal(meta.Status)
+	}, 3*time.Second, time.Millisecond)
+	meta, ok, err := env.runs.Store.GetMeta(t.Context(), "trace-1")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, run.StatusError, meta.Status)
+	assert.Empty(t, env.stub.messages(), "a non-vision selection must never reach the orchestrator")
+	assert.Empty(t, env.redis.dualBatches, "queue-start rejection must precede durable message writes")
+}
+
+func TestQueuePump_UpdatesRunMetaAfterDefaultModelChanges(t *testing.T) {
+	env := newAttachmentSendEnv(t)
+	env.stream.EnableMessageQueue(8)
+	entry := run.QueueEntry{
+		RunID:           "queued-model",
+		SessionID:       "sess-1",
+		UserID:          "user-1",
+		Content:         "use the new default",
+		Model:           "old-model",
+		RequestedModel:  new(""),
+		RequestedEffort: new(""),
+		Selection:       run.QueueSelection{Model: "old-model", Effort: "none", MaxContextTokens: 128000},
+		EnqueuedAt:      time.Date(2026, 8, 20, 1, 2, 3, 0, time.UTC),
+	}
+	_, claimed, err := env.runs.Store.ClaimSession(t.Context(), "sess-1", "active")
+	require.NoError(t, err)
+	require.True(t, claimed)
+	admitted, err := env.runs.Store.AdmitMessage(t.Context(), "sess-1", entry, 8)
+	require.NoError(t, err)
+	require.Equal(t, run.AdmitQueued, admitted.Outcome)
+	before, ok, err := env.runs.Store.GetMeta(t.Context(), entry.RunID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "old-model", before.Model)
+
+	env.stream.selection = ModelSelectionConfig{
+		Catalog: []modelcatalog.Entry{
+			{Name: "old-model", Display: "Old Model", MaxContextTokens: 128000},
+			{Name: "new-model", Display: "New Model", MaxContextTokens: 128000},
+		},
+		Default:       "new-model",
+		DefaultEffort: "none",
+	}
+	require.NoError(t, env.runs.Store.ReleaseSession(t.Context(), "sess-1", "active"))
+	env.stream.pumpQueuedNext("sess-1")
+
+	require.Eventually(t, func() bool {
+		meta, ok, err := env.runs.Store.GetMeta(t.Context(), entry.RunID)
+		return err == nil && ok && meta.Status == run.StatusDone
+	}, 3*time.Second, time.Millisecond)
+	env.stub.mu.Lock()
+	override := env.stub.gotModelOverride
+	env.stub.mu.Unlock()
+	assert.Equal(t, "new-model", override.Model, "the turn must execute the re-resolved default")
+	after, ok, err := env.runs.Store.GetMeta(t.Context(), entry.RunID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	expected := before
+	expected.Status = run.StatusDone
+	expected.Model = "new-model"
+	assert.Equal(t, expected, after, "only status and re-resolved model may change")
 }

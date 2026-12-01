@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/memory"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
@@ -74,7 +73,7 @@ func newCompactionHandlerEnv(t *testing.T, stub *stubOrchestrator, llm agent.LLM
 	deps := sessionDeps(mysql, redis, fs)
 	sessSvc := newSessionSvc(deps)
 	msgSvc := newMessageSvc(deps)
-	titleSvc := service.NewTitleService(nil, mysql, config.OpenAIConfig{TitleModel: "title-model"})
+	titleSvc := service.NewTitleService(nil, mysql, "title-model")
 
 	compSvc := service.NewCompactionService(deps, llm, "gpt-test", maxContextTokens)
 

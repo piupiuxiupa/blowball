@@ -14,8 +14,6 @@ func baseInternalRPCYAML(extra string) string {
 	return `
 openai:
   api_key: sk-test
-  models:
-    - {name: gpt-test, max_context_tokens: 10000, max_completion_tokens: 1000}
 mysql: {dsn: "user:pass@tcp(127.0.0.1:3306)/db"}
 jwt: {secret: "ok"}
 internal_rpc:
@@ -30,8 +28,6 @@ internal_rpc:
 const plaintextInternalRPCYAML = `
 openai:
   api_key: sk-test
-  models:
-    - {name: gpt-test, max_context_tokens: 10000, max_completion_tokens: 1000}
 mysql: {dsn: "user:pass@tcp(127.0.0.1:3306)/db"}
 jwt: {secret: "ok"}
 internal_rpc:
@@ -144,8 +140,6 @@ func TestInternalRPCConfigRequiresTLSAndEndpoints(t *testing.T) {
 	path := writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - {name: gpt-test, max_context_tokens: 10000, max_completion_tokens: 1000}
 mysql: {dsn: "user:pass@tcp(127.0.0.1:3306)/db"}
 jwt: {secret: "ok"}
 internal_rpc:
@@ -187,8 +181,6 @@ func TestInternalRPCConfigDisabledIsZeroBehaviorChange(t *testing.T) {
 	cfg, err := Load(writeTempYAML(t, `
 openai:
   api_key: sk-test
-  models:
-    - {name: gpt-test, max_context_tokens: 10000, max_completion_tokens: 1000}
 mysql: {dsn: "user:pass@tcp(127.0.0.1:3306)/db"}
 jwt: {secret: "ok"}
 `), RoleAgent)

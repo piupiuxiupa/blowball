@@ -32,6 +32,7 @@ import (
 	"github.com/lush/blowball/pkg/mcpmarket"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/modelselect"
 	"github.com/lush/blowball/pkg/resource"
 	"github.com/lush/blowball/pkg/rpcx"
@@ -131,6 +132,10 @@ type Runtime struct {
 	MySQLStore   *mysql.Store
 	RedisStore   *redis.Store
 	FSStore      *fs.Store
+	// ModelCatalog is the immutable-by-convention startup generation shared by
+	// every model consumer in this process. Setup assigns it only after MySQL
+	// validation, role cross-checks, and Redis publication all succeed.
+	ModelCatalog modelcatalog.Snapshot
 	// Market is the skill-market client (skill-market capability), nil when
 	// the skill_market config block is off. Constructed here in the shared
 	// setup because BOTH roles consume it: the api role for the skills list
@@ -151,7 +156,10 @@ type Runtime struct {
 	ResourceSvc       *resource.Service
 	ResourceGuard     *resource.Guard
 	ScheduledSessions *service.ScheduledSessions
-	ControlSvc        *scheduledcontrol.Service
+	// ScheduledExecutionStopGuard is shared by scheduled-session deletion and
+	// explicit conversion so both require the same reliable stop proof.
+	ScheduledExecutionStopGuard func(ctx context.Context, sessionID string) (string, error)
+	ControlSvc                  *scheduledcontrol.Service
 }
 
 // LoadConfig shares the startup source selection and role-aware parser with seed.
@@ -276,6 +284,14 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 	}
 	rt.RedisStore = redisStore
 
+	// The model catalog is a hard startup dependency. Both stores are ready,
+	// but no business assembly or listener has started at this point.
+	if err := initModelCatalog(context.Background(), rt, mysqlStore, redisStore); err != nil {
+		_ = redisStore.Close()
+		_ = mysqlStore.Close()
+		return nil, err
+	}
+
 	// FS store for per-user session files, workspace and skills directories. fs.New creates dataDir.
 	fsStore, err := fs.New(dataDir)
 	if err != nil {
@@ -309,21 +325,22 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 	}
 	rt.ResourceSvc = resource.New(rt.MySQLStore, owner, fsStore.UserWorkspace, resLimits)
 	rt.ResourceGuard = resource.NewGuard(rt.ResourceSvc)
-	rt.ControlSvc = scheduledcontrol.New(rt.MySQLStore, rt.ResourceSvc, modelselect.NewConfig(cfg))
+	rt.ControlSvc = scheduledcontrol.New(rt.MySQLStore, rt.ResourceSvc, modelselect.NewConfig(rt.ModelCatalog, cfg.OpenAI.AnyOutputSchema))
+	rt.ScheduledExecutionStopGuard = func(ctx context.Context, sessionID string) (string, error) {
+		rec, gerr := rt.MySQLStore.GetScheduledExecutionBySession(ctx, sessionID)
+		if gerr != nil {
+			return "", gerr
+		}
+		// Any non-terminal execution fact means a stop proof is still
+		// missing (accepted/preparing may start any moment; start_intent/
+		// running/uncertain may be side-effecting).
+		if rec != nil && !rec.Terminal() {
+			return rec.Status + ":" + rec.Reason, nil
+		}
+		return "", nil
+	}
 	rt.ScheduledSessions = service.NewScheduledSessions(rt.MySQLStore.ForSource(model.SessionSourceScheduled), rt.RedisStore).
-		WithDeletionGuard(func(ctx context.Context, sessionID string) (string, error) {
-			rec, gerr := rt.MySQLStore.GetScheduledExecutionBySession(ctx, sessionID)
-			if gerr != nil {
-				return "", gerr
-			}
-			// Any non-terminal execution fact means a stop proof is still
-			// missing (accepted/preparing may start any moment; start_intent/
-			// running/uncertain may be side-effecting).
-			if rec != nil && !rec.Terminal() {
-				return rec.Status + ":" + rec.Reason, nil
-			}
-			return "", nil
-		})
+		WithDeletionGuard(rt.ScheduledExecutionStopGuard)
 
 	// Shared POSIX filesystem backend startup health check (see the
 	// workspace-shared-storage spec). When storage.workspace.backend == "shared",

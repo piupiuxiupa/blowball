@@ -108,6 +108,7 @@ type RouteDeps struct {
 	ScheduledSessionGet      gin.HandlerFunc
 	ScheduledSessionMessages gin.HandlerFunc
 	ScheduledSessionDelete   gin.HandlerFunc
+	ScheduledSessionConvert  gin.HandlerFunc
 
 	// SessionUpdateTitle handles PATCH /api/v1/sessions/:session_id. Required.
 	SessionUpdateTitle gin.HandlerFunc
@@ -279,6 +280,7 @@ func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 	authed.GET("/scheduled-sessions/:session_id", deps.ScheduledSessionGet)
 	authed.GET("/scheduled-sessions/:session_id/messages", deps.ScheduledSessionMessages)
 	authed.DELETE("/scheduled-sessions/:session_id", deps.ScheduledSessionDelete)
+	authed.POST("/scheduled-sessions/:session_id/convert", deps.ScheduledSessionConvert)
 
 	// Attachment content read (add-image-attachments): browser-native
 	// elements (<img>) cannot send the Authorization header, so this one
@@ -336,7 +338,7 @@ func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 
 	authed.GET("/skills", deps.SkillsList)
 
-	// Model catalog list (per-request-model-selection): pure config echo, so
+	// Model catalog list (per-request-model-selection): fixed startup snapshot echo, so
 	// it sits in the api partition with the skills list. The agent role does
 	// not register it (frontend model pickers talk to the api port).
 	authed.GET("/models", deps.ModelsList)

@@ -101,15 +101,7 @@ storage:
   workspace:
     backend: local
 openai:
-  default_model: example-model
-  default_reasoning_effort: none
   any_output_schema: false
-  models:
-    - name: example-model
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
-      thinking: false
-      vision: true
 internal_rpc:
   enabled: false
 logging:
@@ -138,15 +130,7 @@ storage:
 openai:
   api_key: "${OPENAI_API_KEY}"
   base_url: "${OPENAI_BASE_URL:https://llm.example.invalid/v1}"
-  default_model: example-model
-  default_reasoning_effort: none
   any_output_schema: false
-  models:
-    - name: example-model
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
-      thinking: false
-      vision: true
 agents:
   confucius:
     name: Confucius
@@ -216,18 +200,18 @@ Scheduler 当前对两个 main-service 连接使用同一 TLS 配置；根据现
 
 ### 结构化输出共享校验标志
 
-`openai.any_output_schema` 是 API/Agent 必须一致的布尔标志，默认 `false`；实际 `agents.confucius.output_schema` 和 `agents.subagent.output_schema` 仍只放在 Agent 配置中。任一 schema 非空时，两份配置都须设为 `true`，并保持 `default_reasoning_effort: none`。API 据此在保存定时任务前拒绝非 `none` effort，与 Agent 执行准入保持一致。
+`openai.any_output_schema` 是 API/Agent 必须一致的布尔标志，默认 `false`；实际 `agents.confucius.output_schema` 和 `agents.subagent.output_schema` 仍只放在 Agent 配置中。任一 schema 非空时，两份配置都须设为 `true`，且数据库 `model_catalog_settings.default_reasoning_effort` 必须为 `none`；该交叉条件在模型快照启动校验时失败。API 据此在保存定时任务前拒绝非 `none` effort，与 Agent 执行准入保持一致。
 
 启用 schema 的旧部署必须补充该标志：Agent 启动会核对它是否匹配实际 schema，缺失或错误的值会使加载失败并指向 `openai.any_output_schema`。从无 schema 切换到有 schema（或反向切换）时，协调更新两份本地文件或 Data ID 并重启 API/Agent；只改变非空 schema 的内容、不改变其是否存在时，无需改变共享标志。未启用 schema 的旧配置无需新增该字段。回滚到不认识此 key 的旧二进制前，应从回滚配置中移除它。
 
 ## 发布、重启与回滚
 
 1. **准备受控回滚文件。** 为三个服务保存已验证的本地 YAML 版本，限制权限；不要提交真实配置或密钥。将同一完整 YAML 发布到角色专属 Data ID，保留进程环境占位符。
-2. **核对共享字段。** API/Agent 的 MySQL、Redis、JWT、workspace backend、`openai.models/default_model/default_reasoning_effort/any_output_schema`、调度连接/安全契约、资源限制和 skill-market 配置需要协调。Nacos 不提供跨 Data ID 原子发布，本程序也不读取其他服务的 Data ID 做一致性检查。
+2. **核对共享字段。** API/Agent 的 MySQL、Redis、JWT、workspace backend、`openai.any_output_schema`、调度连接/安全契约、资源限制和 skill-market 配置需要协调。模型目录/默认项不在 Data ID 中，通过 MySQL 维护；详见 [model-catalog.md](model-catalog.md)。Nacos 不提供跨 Data ID 原子发布，本程序也不读取其他服务的 Data ID 做一致性检查。
 3. **注入 bootstrap 和业务环境。** 核对 namespace ID、group、默认/覆盖 Data ID、HTTPS 信任根、HTTP 与 gRPC 端口，以及认证身份的读权限。保留 `-f` 仅作为人工切回本地模式时的路径。
-4. **协调重启。** 先发布所有受影响 Data ID，再按部署计划 drain/重启对应服务。更改共享 JWT/数据库/模型目录时必须协调 API 和 Agent，避免暂时的 401、INVALID_MODEL 或不同数据面。Scheduler 重启使用原 drain/lease 流程，不重放未知执行。
+4. **协调重启。** 先发布所有受影响 Data ID，再按部署计划 drain/重启对应服务。更改共享 JWT/数据库时必须协调 API 和 Agent，避免暂时的 401 或不同数据面。模型目录修改通过 SQL 完成，并重启所有 API/Agent 副本取得新启动快照；不要误以为发布 Nacos 会热更新模型。Scheduler 重启使用原 drain/lease 流程，不重放未知执行。
 5. **核对启动来源。** API/Agent 的 `runtime layout.config`、Scheduler 的 `scheduler starting.config`、非 dry-run seed 的 stderr 显示 `nacos:<namespace>/<group>/<data_id>`，public 显示 `nacos:public/...`。不打印业务 YAML 或认证字段。
 6. **验收。** 检查健康、登录与 Agent JWT、模型目录/发送、MySQL/Redis 访问及 Scheduler RPC。需要验收 seed 时使用受控测试账号；它会写数据库，`--dry-run` 不证明配置加载。修改 Nacos 后确认旧进程不变化，再重启取得新版本。
 7. **回滚二选一。** 恢复 Nacos 的上一份完整 YAML 并重启；或显式设置 `BLOWBALL_NACOS_ENABLED=false`（也可移除该变量），再以原 `-f /etc/blowball/<service>.yaml` 重启。恢复本地模式不是 Nacos 故障时的自动行为。
 
-本变更不涉及 HTTP/OpenAPI、gRPC 合约、数据库 schema 或 `officevers` 部署迁移。Nacos 故障只阻断 Nacos 模式的新启动/配置加载命令；已经启动的进程不依赖后续 Nacos 可用性，本地文件模式保持独立。
+模型目录使用独立 MySQL schema 和启动快照，迁移、Redis TTL=-1 检查、滚动重启与旧二进制/旧配置回滚见 [model-catalog.md](model-catalog.md)。Nacos 故障只阻断 Nacos 模式的新启动/配置加载命令；已经启动的进程不依赖后续 Nacos 可用性，本地文件模式保持独立。

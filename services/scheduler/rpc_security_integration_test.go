@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"math/big"
 	"net"
 	"os"
@@ -20,7 +21,6 @@ import (
 
 	scheduledruntimev1 "github.com/lush/blowball/api/gen/go/scheduledruntime/v1"
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelselect"
 	"github.com/lush/blowball/pkg/rpcx"
@@ -119,7 +119,7 @@ func TestScheduledRPCSecurityLifecycle(t *testing.T) {
 			schedulerConn := lifecycleDial(t, mode, files[rpcx.IdentityScheduler], lifecycleSchedulerToken, mainListener)
 			mainClient := schedulerv1.NewSchedulerServiceClient(mainConn)
 			selection := modelselect.Config{
-				Catalog: []config.ModelCatalogEntry{{Name: "model-a", MaxContextTokens: 100000, MaxCompletionTokens: 8000}},
+				Catalog: []modelcatalog.Entry{{Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000}},
 				Default: "model-a", DefaultEffort: "none",
 			}
 			turns := &fakeTurn{}

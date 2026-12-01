@@ -13,10 +13,6 @@ server:
   agent_port: 9091
 openai:
   api_key: sk-test
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 redis:
@@ -30,10 +26,6 @@ const minimalAPIYAML = `
 server:
   port: 9090
 openai:
-  models:
-    - name: gpt-4o-mini
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
 mysql:
   dsn: "user:pass@tcp(127.0.0.1:3306)/db"
 redis:
@@ -56,7 +48,7 @@ func TestLoadRoleSharedOutputSchema(t *testing.T) {
 		{name: "api enabled", role: RoleAPI, openai: "  any_output_schema: true\n"},
 		{name: "api disabled", role: RoleAPI, openai: "  any_output_schema: false\n"},
 		{name: "api omitted", role: RoleAPI},
-		{name: "api rejects reasoning default", role: RoleAPI, openai: "  any_output_schema: true\n  default_reasoning_effort: high\n", wantErr: "openai.any_output_schema conflicts with openai.default_reasoning_effort"},
+		{name: "api rejects migrated reasoning default", role: RoleAPI, openai: "  any_output_schema: true\n  default_reasoning_effort: high\n", wantErr: "model_catalog_settings"},
 		{name: "api still rejects private schema", role: RoleAPI, openai: "  any_output_schema: true\n", agents: "  confucius:\n    output_schema: '{}'\n", wantErr: "agents is an agent-service"},
 		{name: "agent root schema", role: RoleAgent, openai: "  any_output_schema: true\n", agents: "  confucius:\n    output_schema: '{}'\n"},
 		{name: "agent subagent schema", role: RoleAgent, openai: "  any_output_schema: true\n", agents: "  subagent:\n    output_schema: '{}'\n"},
@@ -72,7 +64,6 @@ func TestLoadRoleSharedOutputSchema(t *testing.T) {
 				body = minimalAPIYAML
 			}
 			body = strings.Replace(body, "openai:\n", "openai:\n"+tt.openai, 1)
-			body = strings.Replace(body, "      max_context_tokens:", "      thinking: true\n      max_context_tokens:", 1)
 			if tt.agents != "" {
 				body += "agents:\n" + tt.agents
 			}
@@ -156,10 +147,10 @@ func TestLoadRoleExclusiveSections(t *testing.T) {
 			wantErr: "openai.api_key is an agent-service (blowball-agent) config field",
 		},
 		{
-			name:    "api rejects openai.title_model",
+			name:    "api rejects migrated openai.title_model",
 			role:    RoleAPI,
 			extra:   "openai:\n  title_model: gpt-4o-mini\n",
-			wantErr: "openai.title_model is an agent-service (blowball-agent) config field",
+			wantErr: "model_catalog_settings",
 		},
 		{
 			name:    "api rejects messages.max_input_tokens",
@@ -215,7 +206,7 @@ func TestLoadRoleExclusiveSections(t *testing.T) {
 				body = strings.Replace(minimalAgentYAML, "  agent_port: 9091\n", "  port: 9090\n  agent_port: 9091\n", 1)
 			case "api rejects openai.api_key":
 				body = strings.Replace(minimalAPIYAML, "openai:\n", "openai:\n  api_key: sk-test\n", 1)
-			case "api rejects openai.title_model":
+			case "api rejects migrated openai.title_model":
 				body = strings.Replace(minimalAPIYAML, "openai:\n", "openai:\n  title_model: gpt-4o-mini\n", 1)
 			}
 			_, err := Load(writeTempYAML(t, body), tt.role)

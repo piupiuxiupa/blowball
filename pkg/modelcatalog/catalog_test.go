@@ -1,0 +1,148 @@
+package modelcatalog
+
+import (
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestNewSnapshotSortsAndAppliesFallbacks(t *testing.T) {
+	entries := []Entry{
+		{Name: "zeta", Display: "Zeta", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: 20},
+		{Name: "beta", Display: "Beta", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: 20},
+		{Name: "alpha", Display: "Alpha", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: -10},
+	}
+
+	snapshot, err := NewSnapshot(entries, Settings{})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"alpha", "beta", "zeta"}, entryNames(snapshot.Entries))
+	assert.Equal(t, "alpha", snapshot.DefaultModel)
+	assert.Equal(t, "none", snapshot.DefaultReasoningEffort)
+	assert.Equal(t, "alpha", snapshot.TitleModel)
+
+	// The constructor owns its ordered copy; later fixture mutation cannot
+	// rewrite a live process snapshot through the input slice.
+	entries[0].Name = "mutated"
+	assert.Equal(t, "zeta", snapshot.Entries[2].Name)
+}
+
+func TestNewSnapshotAcceptsExplicitSettingsAndExternalTitleModel(t *testing.T) {
+	snapshot, err := NewSnapshot([]Entry{
+		{Name: "alpha", Display: "Alpha", MaxContextTokens: 1000, MaxCompletionTokens: 100},
+		{Name: "beta", Display: "Beta", MaxContextTokens: 2000, MaxCompletionTokens: 200, Thinking: true, Vision: true},
+	}, Settings{
+		DefaultModel:           "beta",
+		DefaultReasoningEffort: "high",
+		TitleModel:             "title-only-gateway-model",
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, "beta", snapshot.DefaultModel)
+	assert.Equal(t, "high", snapshot.DefaultReasoningEffort)
+	assert.Equal(t, "title-only-gateway-model", snapshot.TitleModel)
+	entry, ok := snapshot.FindEntry("beta")
+	require.True(t, ok)
+	assert.Equal(t, 2000, entry.MaxContextTokens)
+	assert.True(t, entry.Thinking)
+	assert.True(t, entry.Vision)
+	_, ok = snapshot.FindEntry("title-only-gateway-model")
+	assert.False(t, ok)
+}
+
+func TestNewSnapshotNormalizesLengthContinuation(t *testing.T) {
+	tests := []struct {
+		name          string
+		continueWith  LengthContinue
+		expectedStep  int
+		expectedTries int
+	}{
+		{name: "both zero disable continuation"},
+		{name: "zero retry count uses default", continueWith: LengthContinue{ExpandStep: 4096}, expectedStep: 4096, expectedTries: 3},
+		{name: "zero expand step uses default", continueWith: LengthContinue{MaxRetries: 2}, expectedStep: 8192, expectedTries: 2},
+		{name: "explicit pair is retained", continueWith: LengthContinue{ExpandStep: 16384, MaxRetries: 1}, expectedStep: 16384, expectedTries: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot, err := NewSnapshot([]Entry{{
+				Name:                "model",
+				Display:             "Model",
+				MaxContextTokens:    1000,
+				MaxCompletionTokens: 100,
+				LengthContinue:      tt.continueWith,
+			}}, Settings{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.expectedStep, snapshot.Entries[0].LengthContinue.ExpandStep)
+			assert.Equal(t, tt.expectedTries, snapshot.Entries[0].LengthContinue.MaxRetries)
+			assert.Equal(t, tt.expectedStep > 0 || tt.expectedTries > 0,
+				snapshot.Entries[0].LengthContinue.Enabled())
+		})
+	}
+}
+
+func TestNewSnapshotRejectsBlankDisplay(t *testing.T) {
+	for _, display := range []string{"", " \t\n"} {
+		t.Run("display "+strconv.Quote(display), func(t *testing.T) {
+			_, err := NewSnapshot([]Entry{{
+				Name: "model", Display: display, MaxContextTokens: 1000, MaxCompletionTokens: 100,
+			}}, Settings{})
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrInvalidSnapshot)
+			assert.ErrorContains(t, err, "display")
+		})
+	}
+}
+
+func TestNewSnapshotDisplayDoesNotDefineIdentityOrOrder(t *testing.T) {
+	snapshot, err := NewSnapshot([]Entry{
+		{Name: "zeta", Display: "Shared label", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: 20},
+		{Name: "beta", Display: "Shared label", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: 20},
+	}, Settings{})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"beta", "zeta"}, entryNames(snapshot.Entries))
+	assert.Equal(t, "Shared label", snapshot.Entries[0].Display)
+	_, ok := snapshot.FindEntry("Shared label")
+	assert.False(t, ok, "display labels are not catalog lookup keys")
+}
+
+func TestNewSnapshotRejectsInvalidInput(t *testing.T) {
+	valid := Entry{Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100}
+	tests := []struct {
+		name     string
+		entries  []Entry
+		settings Settings
+		want     string
+	}{
+		{name: "empty catalog", want: "at least one"},
+		{name: "empty name", entries: []Entry{{Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100}}, want: "name"},
+		{name: "whitespace name", entries: []Entry{{Name: "  ", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100}}, want: "name"},
+		{name: "duplicate name", entries: []Entry{valid, valid}, want: "duplicate"},
+		{name: "zero context quota", entries: []Entry{{Name: "model", Display: "Model", MaxCompletionTokens: 100}}, want: "max_context_tokens"},
+		{name: "negative context quota", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: -1, MaxCompletionTokens: 100}}, want: "max_context_tokens"},
+		{name: "zero completion quota", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: 1000}}, want: "max_completion_tokens"},
+		{name: "negative completion quota", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: -1}}, want: "max_completion_tokens"},
+		{name: "negative continuation step", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, LengthContinue: LengthContinue{ExpandStep: -1}}}, want: "length_continue"},
+		{name: "negative continuation retries", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, LengthContinue: LengthContinue{MaxRetries: -1}}}, want: "length_continue"},
+		{name: "unknown default model", entries: []Entry{valid}, settings: Settings{DefaultModel: "missing"}, want: "default_model"},
+		{name: "invalid default effort", entries: []Entry{valid}, settings: Settings{DefaultReasoningEffort: "ultra"}, want: "default_reasoning_effort"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewSnapshot(tt.entries, tt.settings)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrInvalidSnapshot)
+			assert.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+func entryNames(entries []Entry) []string {
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name)
+	}
+	return names
+}

@@ -11,13 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/trace"
 )
 
 func newTitleSvc(m *fakeMySQLStore, llm agent.LLMClient) *TitleService {
-	return NewTitleService(llm, m, config.OpenAIConfig{TitleModel: "gpt-4o-mini"})
+	return NewTitleService(llm, m, "gpt-4o-mini")
 }
 
 func TestGenerateTitle_Success(t *testing.T) {
@@ -35,6 +34,7 @@ func TestGenerateTitle_Success(t *testing.T) {
 	assert.Equal(t, "tid-1", m.upsertTitleArg.TraceID)
 
 	require.True(t, llm.gotCall)
+	assert.Equal(t, "gpt-4o-mini", llm.lastReq.Model)
 	require.Len(t, llm.lastReq.Messages, 2)
 	assert.Equal(t, "system", llm.lastReq.Messages[0].Role)
 	assert.Equal(t, "user", llm.lastReq.Messages[1].Role)

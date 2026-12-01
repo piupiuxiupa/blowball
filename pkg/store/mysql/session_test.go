@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/lush/blowball/pkg/model"
 )
 
 // setupArchiveTestStore opens a connection and creates the live sessions /
@@ -37,6 +39,7 @@ func setupArchiveTestStore(t *testing.T) (*Store, func()) {
 			session_id  CHAR(36)  NOT NULL,
 			user_id     CHAR(36)  NOT NULL,
 			trace_id    CHAR(36)  NOT NULL,
+			context_compacted TINYINT(1) NOT NULL DEFAULT 0,
 			update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 			create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY (session_id)
@@ -132,6 +135,8 @@ func setupArchiveTestStore(t *testing.T) (*Store, func()) {
 		_, err := store.db.ExecContext(context.Background(), q)
 		require.NoError(t, err)
 	}
+	execSQLFile(t, store, conversionMigration)
+	execSQLFile(t, store, "../../../migrations/034_conversion_attachment_archive.sql")
 
 	cleanup := func() {
 		ctx := context.Background()
@@ -174,10 +179,11 @@ func seedSession(t *testing.T, s *Store, sessionID, userID string, title string,
 
 // archivedSession mirrors the columns tests read back from sessions_deleted.
 type archivedSession struct {
-	SessionID  string    `db:"session_id"`
-	UserID     string    `db:"user_id"`
-	DeletionID string    `db:"deletion_id"`
-	DeletedAt  time.Time `db:"deleted_at"`
+	SessionID                       string    `db:"session_id"`
+	UserID                          string    `db:"user_id"`
+	DeletionID                      string    `db:"deletion_id"`
+	DeletedAt                       time.Time `db:"deleted_at"`
+	ConvertedFromScheduledSessionID *string   `db:"converted_from_scheduled_session_id"`
 }
 
 // archivedMessage mirrors the columns tests read back from messages_deleted.
@@ -186,6 +192,50 @@ type archivedMessage struct {
 	SessionID  string `db:"session_id"`
 	Content    string `db:"content"`
 	DeletionID string `db:"deletion_id"`
+}
+
+func TestCreateSession_LeavesConversionSourceEmpty(t *testing.T) {
+	store, cleanup := setupArchiveTestStore(t)
+	defer cleanup()
+
+	const sessionID = "bbbbbbbb-0000-7000-8000-000000000010"
+	require.NoError(t, store.CreateSession(context.Background(), model.Session{
+		SessionID: sessionID,
+		UserID:    "bbbbbbbb-0000-7000-8000-000000000098",
+		TraceID:   "bbbbbbbb-0000-7000-8000-000000000099",
+	}))
+	got, err := store.GetSessionByID(context.Background(), sessionID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Nil(t, got.ConvertedFromScheduledSessionID)
+}
+
+func TestDeleteSession_ArchivesConversionSourceAndReleasesMapping(t *testing.T) {
+	store, cleanup := setupArchiveTestStore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	const (
+		sourceID = "cccccccc-0000-7000-8000-000000000001"
+		firstID  = "bbbbbbbb-0000-7000-8000-000000000011"
+		secondID = "bbbbbbbb-0000-7000-8000-000000000012"
+	)
+	_, err := store.db.ExecContext(ctx, `INSERT INTO sessions
+		(session_id, user_id, trace_id, converted_from_scheduled_session_id)
+		VALUES (?, 'user-1', 'trace-1', ?)`, firstID, sourceID)
+	require.NoError(t, err)
+	require.NoError(t, store.DeleteSession(ctx, firstID))
+
+	var archived archivedSession
+	require.NoError(t, store.db.GetContext(ctx, &archived, `SELECT session_id, user_id, deletion_id, deleted_at, converted_from_scheduled_session_id
+		FROM sessions_deleted WHERE session_id = ?`, firstID))
+	require.NotNil(t, archived.ConvertedFromScheduledSessionID)
+	assert.Equal(t, sourceID, *archived.ConvertedFromScheduledSessionID)
+
+	_, err = store.db.ExecContext(ctx, `INSERT INTO sessions
+		(session_id, user_id, trace_id, converted_from_scheduled_session_id)
+		VALUES (?, 'user-1', 'trace-1', ?)`, secondID, sourceID)
+	require.NoError(t, err, "deleting a converted copy must release its live source mapping")
 }
 
 // TestDeleteSession_ArchivesAndPurges verifies that deleting a session copies the

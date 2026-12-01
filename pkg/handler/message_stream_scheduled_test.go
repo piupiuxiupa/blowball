@@ -80,10 +80,10 @@ func TestMessageStreamScheduledServicesReachExecutor(t *testing.T) {
 	scheduledSessions := service.NewSessionService(scheduledDeps)
 	snapshots := &scheduledSnapshotStore{}
 	titleCalls := make(chan string, 1)
-	titleCfg := config.OpenAIConfig{TitleModel: "test-model"}
+	titleCfg := "test-model"
 	titleClient := agent.NewClientResolver(
 		&scheduledTitleClient{key: "global-token", calls: titleCalls},
-		titleCfg, nil, &scheduledTitleTokenStore{},
+		config.OpenAIConfig{}, nil, &scheduledTitleTokenStore{},
 	)
 	titleClient.SetClientFactory(func(cfg config.OpenAIConfig, _ agent.RawCaptureSink) agent.LLMClient {
 		return &scheduledTitleClient{key: cfg.APIKey, calls: titleCalls}

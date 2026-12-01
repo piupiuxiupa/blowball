@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -159,32 +160,26 @@ func newCompactionTestEnv(
 	}
 	sessSvc := service.NewSessionService(deps)
 	msgSvc := service.NewMessageService(deps, sessSvc.SaveMessage)
-	titleSvc := service.NewTitleService(llm, mysqlFake, config.OpenAIConfig{TitleModel: "title-model"})
+	titleSvc := service.NewTitleService(llm, mysqlFake, "title-model")
 
+	snapshot := modelcatalogtest.CompactionSnapshot("gpt-test", maxContextTokens, maxCompletionTokens)
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{
-			APIKey: "test",
-			Models: []config.ModelCatalogEntry{
-				{
-					Name:                "gpt-test",
-					MaxContextTokens:    maxContextTokens,
-					MaxCompletionTokens: maxCompletionTokens,
-					Thinking:            false,
-				},
-			},
-		},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: agentConfigWithTools(confuciusTools),
 	}
 	orch, err := agent.NewOrchestrator(llm, cfg, baseReg, nil, skill.NewLoader("", nil), nil, mysqlFake)
 	require.NoError(t, err)
 
-	compSvc := service.NewCompactionService(deps, llm, "gpt-test", maxContextTokens)
+	var compSvc *service.CompactionService
+	if maxContextTokens > 0 {
+		compSvc = service.NewCompactionService(deps, llm, "gpt-test", maxContextTokens)
+	}
 
 	sessH := handler.NewSessionHandler(sessSvc, titleSvc, redisSvc.RunStore())
 	runMgr := run.NewManager(redisSvc.RunStore(), run.NewRegistry())
 	turnRunH := handler.NewTurnRunHandler(runMgr)
-	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, compSvc, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(cfg), 0).
+	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, compSvc, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(snapshot, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), 0).
 		WithRuntimeStatusStore(redisSvc)
 	wsH := handler.NewWorkspaceHandler(fsSvc, 1<<20, handler.OnlyOfficeSettings{})
 	mcpH := handler.NewMCPHandler(baseReg, nil, fsSvc.UserWorkspace, nil)

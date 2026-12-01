@@ -9,9 +9,9 @@ import (
 
 	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/artifact"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/memory"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
 	"github.com/lush/blowball/pkg/stream"
@@ -25,7 +25,7 @@ type Selection struct {
 	Effort              string
 	MaxContextTokens    int
 	MaxCompletionTokens int
-	LengthContinue      config.LengthContinueConfig
+	LengthContinue      modelcatalog.LengthContinue
 }
 
 func (s Selection) Override() agent.ModelOverride {

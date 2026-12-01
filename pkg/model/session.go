@@ -61,6 +61,10 @@ type Session struct {
 	// stitched-context reconstruction on subsequent turns and is never reset
 	// to 0.
 	ContextCompacted bool `db:"context_compacted" json:"context_compacted"`
+	// ConvertedFromScheduledSessionID is the persistent idempotency mapping for
+	// an explicit scheduled-session copy. It is nil for ordinary sessions and is
+	// retained in sessions_deleted without a unique constraint.
+	ConvertedFromScheduledSessionID *string `db:"converted_from_scheduled_session_id" json:"-"`
 
 	// Scheduled-task linkage (scheduled_sessions only).
 	TaskID       string `db:"task_id"       json:"task_id,omitempty"`

@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 )
@@ -38,8 +37,8 @@ func TestWebfetchDigestConfig_ResolveKeepsSingleShotAboveThreshold(t *testing.T)
 	}
 }
 
-func TestLoad_WebfetchDigestModelMustExistInCatalog(t *testing.T) {
-	yaml := fmt.Sprintf(cataloglessBaseYAML, twoModelCatalog) + `
+func TestLoad_WebfetchDigestDefersModelReferencesToSnapshotValidation(t *testing.T) {
+	yaml := fmt.Sprintf(validBaseYAML, "") + `
 tools:
   webfetch:
     enabled: true
@@ -47,11 +46,7 @@ tools:
       enabled: true
       model: missing-model
 `
-	_, err := Load(writeTempYAML(t, yaml), RoleAgent)
-	if err == nil {
-		t.Fatal("Load accepted an unknown webfetch digest model")
-	}
-	if !strings.Contains(err.Error(), "tools.webfetch.digest.model") || !strings.Contains(err.Error(), "missing-model") {
-		t.Fatalf("error %q does not identify the invalid digest model", err)
+	if _, err := Load(writeTempYAML(t, yaml), RoleAgent); err != nil {
+		t.Fatalf("config load must defer catalog reference validation: %v", err)
 	}
 }

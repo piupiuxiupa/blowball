@@ -24,10 +24,7 @@ redis:
 jwt:
   secret: "${STARTUP_TEST_JWT}"
 openai:
-  models:
-    - name: test-model
-      max_context_tokens: 128000
-      max_completion_tokens: 8192
+  any_output_schema: false
 `
 
 func disableNacos(t *testing.T) {
@@ -54,7 +51,6 @@ func TestLoadConfigUsesSharedSource(t *testing.T) {
 			cfg, source, err := LoadConfig("missing-local.yaml", role)
 			require.NoError(t, err)
 			assert.Equal(t, "MAY_LEAK_SECRET_startup_jwt", cfg.JWT.Secret)
-			assert.Equal(t, "test-model", cfg.DefaultModelName())
 			assert.Equal(t, "nacos:public/BLOWBALL/blowball-"+string(role)+".yaml", source)
 			assert.Equal(t, []configsourcetest.Request{{DataID: "blowball-" + string(role) + ".yaml", Group: "BLOWBALL"}}, server.Queries())
 		})

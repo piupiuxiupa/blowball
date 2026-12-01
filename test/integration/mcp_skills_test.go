@@ -109,7 +109,7 @@ func TestIntegration_AgentMCPToolVisibility(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{APIKey: "test", Models: testCatalog()},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: config.AgentsConfig{
 			Confucius: config.AgentConfig{
@@ -198,7 +198,7 @@ func TestIntegration_AgentSkillCatalog(t *testing.T) {
 	}
 
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{APIKey: "test", Models: testCatalog()},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: config.AgentsConfig{
 			Confucius: config.AgentConfig{
@@ -273,7 +273,7 @@ func setupMCPIntegrationServer(t *testing.T, llm agent.LLMClient, cfg *config.Co
 	}
 	sessSvc := service.NewSessionService(deps)
 	msgSvc := service.NewMessageService(deps, sessSvc.SaveMessage)
-	titleSvc := service.NewTitleService(llm, mysqlFake, config.OpenAIConfig{TitleModel: "title-model"})
+	titleSvc := service.NewTitleService(llm, mysqlFake, "title-model")
 
 	orch, err := agent.NewOrchestrator(llm, cfg, baseReg, serverTools, loader, nil, mysqlFake)
 	require.NoError(t, err)
@@ -281,11 +281,11 @@ func setupMCPIntegrationServer(t *testing.T, llm agent.LLMClient, cfg *config.Co
 	sessH := handler.NewSessionHandler(sessSvc, titleSvc, redisSvc.RunStore())
 	runMgr := run.NewManager(redisSvc.RunStore(), run.NewRegistry())
 	turnRunH := handler.NewTurnRunHandler(runMgr)
-	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(cfg), 0)
+	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(testCatalogSnapshot(t), cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), 0)
 	wsH := handler.NewWorkspaceHandler(fsSvc, 1<<20, handler.OnlyOfficeSettings{})
 	mcpH := handler.NewMCPHandler(baseReg, serverTools, fsSvc.UserWorkspace, nil)
 	skillH := handler.NewSkillHandler(fsSvc, nil)
-	modelsH := handler.NewModelListHandler(cfg.ModelCatalog(), cfg.DefaultModelName(), "none")
+	modelsH := handler.NewModelListHandler(testCatalogSnapshot(t))
 
 	r := gin.New()
 	r.Use(middleware.TraceMiddleware())

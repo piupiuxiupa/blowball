@@ -25,7 +25,7 @@ The message request's `output_format` is a conditional current-turn preference (
 ```bash
 docker compose -f deploy/compose/mysql-redis.yaml up -d   # Start MySQL and Redis; initializes migrations on a fresh volume
 cp services/apiserver/config.example.yaml config.yaml     # api service config (per-service files)
-cp services/agent/config.example.yaml agent-config.yaml   # agent service config (both must share mysql/redis/jwt/models/any_output_schema)
+cp services/agent/config.example.yaml agent-config.yaml   # agent config (share mysql/redis/jwt/any_output_schema; models live in MySQL)
 make build-all             # Build blowball-api, blowball-agent, blowball-scheduler (bare-run CLIs, no serve subcommand)
 make run-api               # Run the api service
 make run-agent             # Run the agent service
@@ -55,4 +55,4 @@ Commit immediately after finishing each feature (or self-contained piece of one)
 
 ## Security & Configuration
 
-Never commit `config.yaml`, credentials, runtime data, logs, or build artifacts (e.g. `bin/`). Keep secret examples in the per-service `services/*/config.example.yaml` files and use `${ENV_VAR}` expansion. Duplicated fields (mysql/redis/jwt/openai.models/openai.any_output_schema) must stay identical across the two service configs. The shared schema flag must match the Agent's actual root/SubAgent `output_schema`; keep schema bodies agent-only. Preserve JWT checks and per-user workspace path scoping when changing handlers or tools.
+Never commit `config.yaml`, credentials, runtime data, logs, or build artifacts (e.g. `bin/`). Keep secret examples in the per-service `services/*/config.example.yaml` files and use `${ENV_VAR}` expansion. Duplicated fields (mysql/redis/jwt/openai.any_output_schema) must stay identical across the two service configs; model entries/defaults/title model live only in MySQL `model_catalog_entries`/`model_catalog_settings`. Each catalog entry has a stable `name` (client selection value and provider model ID) and a non-empty `display` label; `display` is presentation-only and must never become a request/task/history reference or LLM wire value. The shared schema flag must match the Agent's actual root/SubAgent `output_schema`; keep schema bodies agent-only. Preserve JWT checks and per-user workspace path scoping when changing handlers or tools.

@@ -2,7 +2,7 @@ package handler
 
 import (
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/modelselect"
 )
 
@@ -10,8 +10,8 @@ import (
 // resolver configuration shared with scheduled-task services.
 type ModelSelectionConfig = modelselect.Config
 
-func NewModelSelectionConfig(cfg *config.Config) ModelSelectionConfig {
-	return modelselect.NewConfig(cfg)
+func NewModelSelectionConfig(snapshot modelcatalog.Snapshot, anyOutputSchema bool) ModelSelectionConfig {
+	return modelselect.NewConfig(snapshot, anyOutputSchema)
 }
 
 // modelSelection is the HTTP/queue adapter's resolved selection shape.
@@ -22,7 +22,7 @@ type modelSelection struct {
 	Effort              string
 	MaxContextTokens    int
 	MaxCompletionTokens int
-	LengthContinue      config.LengthContinueConfig
+	LengthContinue      modelcatalog.LengthContinue
 }
 
 func (s modelSelection) override() agent.ModelOverride {

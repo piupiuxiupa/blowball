@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"sync"
 	"testing"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelselect"
 	"github.com/lush/blowball/pkg/rpcx"
@@ -23,7 +23,8 @@ import (
 type fakeReceiptStore struct {
 	mu       sync.Mutex
 	receipts map[string]*model.ScheduledExecutionReceipt
-	sessions map[string]model.Session}
+	sessions map[string]model.Session
+}
 
 func newFakeReceiptStore() *fakeReceiptStore {
 	return &fakeReceiptStore{
@@ -225,7 +226,7 @@ func (f *fakeReceiptStore) FinishScheduledReceipt(_ context.Context, occurrenceI
 	return true, nil
 }
 
-func (f *fakeReceiptStore) FinishScheduledReceiptBeforeStart(_ context.Context, occurrenceID string, generation uint64, worker, status, reason, _ string, now time.Time) (bool, error) {
+func (f *fakeReceiptStore) FinishScheduledReceiptBeforeStart(_ context.Context, occurrenceID string, generation uint64, worker, status, reason, lastError string, now time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	rec, ok := f.receipts[occurrenceID]
@@ -237,6 +238,7 @@ func (f *fakeReceiptStore) FinishScheduledReceiptBeforeStart(_ context.Context, 
 	}
 	rec.Status = status
 	rec.Reason = reason
+	rec.LastError = lastError
 	rec.StopProofPresent = true
 	rec.StopProofGen = generation
 	rec.StopProofKind = model.ScheduledStopProofNotStarted
@@ -488,7 +490,7 @@ func runtimeFixture(t *testing.T) (*Runtime, *fakeReceiptStore, *fakeOccurrences
 		Observer:  &fakeObserver{alive: true},
 		Tokens:    &fakeTokens{},
 		Selection: modelselect.Config{
-			Catalog: []config.ModelCatalogEntry{{Name: "model-a", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true}},
+			Catalog: []modelcatalog.Entry{{Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true}},
 			Default: "model-a", DefaultEffort: "none",
 		},
 		Config:   Config{PollInterval: time.Hour},
@@ -570,6 +572,33 @@ func TestSubmitRejectsUnavailableOwnerAndUnknownModel(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, rpcx.CodeInvalidModel, mustCode(t, err))
+}
+
+func TestExecuteRejectsRemovedModelWithoutRewritingHistory(t *testing.T) {
+	rt, store, _, turns, _ := runtimeFixture(t)
+	ctx := context.Background()
+	rec := seedAccepted(t, rt)
+	occ := rt.occurrences.(*fakeOccurrences).occ
+
+	// Simulate a catalog delete/rename after the occurrence was accepted. The
+	// stored snapshot is historical input and must remain byte-identical.
+	var snap model.ScheduledTaskSnapshot
+	require.NoError(t, json.Unmarshal([]byte(occ.SnapshotJSON), &snap))
+	snap.Model = "removed-model"
+	raw, err := json.Marshal(snap)
+	require.NoError(t, err)
+	occ.SnapshotJSON = string(raw)
+	originalSnapshot := occ.SnapshotJSON
+
+	rt.execute(ctx, *rec)
+
+	require.Nil(t, turns.lastRequest(), "an invalid model must fail before any turn starts")
+	assert.Equal(t, originalSnapshot, occ.SnapshotJSON)
+	got, err := store.GetScheduledExecution(ctx, rec.OccurrenceID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ScheduledReceiptError, got.Status)
+	assert.Equal(t, model.ScheduledReasonStartRejected, got.Reason)
+	assert.Contains(t, got.LastError, "INVALID_MODEL")
 }
 
 func TestExecuteRunsScheduledTurnAndWritesTerminalFact(t *testing.T) {

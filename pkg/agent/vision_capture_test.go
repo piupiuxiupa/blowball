@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/tool/skill"
+	"github.com/lush/blowball/pkg/trace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +35,7 @@ func TestVisionClient_RawCaptureAttribution(t *testing.T) {
 	sink := &fakeCaptureSink{}
 	client := newCapturingClient(sink, srv.URL)
 
-	vc, err := NewVisionClient(client, visionCatalog(false), "glm-4v-flash", 2048)
+	vc, err := NewVisionClient(client, visionCatalog(t, false), "glm-4v-flash", 2048)
 	require.NoError(t, err)
 
 	ctx := trace.WithContext(context.Background(), "trace-vision")

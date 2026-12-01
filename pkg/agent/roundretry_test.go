@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func retryMarkerEvents(events []stream.StreamEvent) []stream.StreamEvent {
 // under collectEvents, with the plain rebuild/onToken closures every test uses.
 // round is a pointer so scaffold appends are visible to the caller.
 func runRound(t *testing.T, ctx context.Context, client *fakeLLMClient, agentName string,
-	round *[]Message, req LLMRequest, lc config.LengthContinueConfig, retry config.AgentRetryConfig) (roundResult, error, []stream.StreamEvent) {
+	round *[]Message, req LLMRequest, lc modelcatalog.LengthContinue, retry config.AgentRetryConfig) (roundResult, error, []stream.StreamEvent) {
 	t.Helper()
 	var res roundResult
 	var err error
@@ -82,7 +83,7 @@ func TestRunLLMRound_TransientRetrySucceeds(t *testing.T) {
 	round := []Message{{Role: "user", Content: "q"}}
 	req := LLMRequest{Model: "m", Messages: withSystem("sys", round), MaxCompletionTokens: 1000}
 
-	res, err, events := runRound(t, context.Background(), client, "Liang", &round, req, config.LengthContinueConfig{}, fastRetryPolicy(3))
+	res, err, events := runRound(t, context.Background(), client, "Liang", &round, req, modelcatalog.LengthContinue{}, fastRetryPolicy(3))
 	require.NoError(t, err)
 
 	// The retry re-issued the byte-identical request.
@@ -119,7 +120,7 @@ func TestRunLLMRound_CancelNeverRetried(t *testing.T) {
 	round := []Message{{Role: "user", Content: "q"}}
 	req := LLMRequest{Model: "m", Messages: round, MaxCompletionTokens: 100}
 
-	res, err, events := runRound(t, ctx, client, "Liang", &round, req, config.LengthContinueConfig{}, hugeRetryPolicy(3))
+	res, err, events := runRound(t, ctx, client, "Liang", &round, req, modelcatalog.LengthContinue{}, hugeRetryPolicy(3))
 	assert.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, client.requestCount(), "cancelled context must not retry")
 	assert.Empty(t, retryMarkerEvents(events))
@@ -145,7 +146,7 @@ func TestRunLLMRound_NonTransientNotRetried(t *testing.T) {
 			round := []Message{{Role: "user", Content: "q"}}
 			req := LLMRequest{Model: "m", Messages: round, MaxCompletionTokens: 100}
 
-			_, err, events := runRound(t, context.Background(), client, "Liang", &round, req, config.LengthContinueConfig{}, fastRetryPolicy(3))
+			_, err, events := runRound(t, context.Background(), client, "Liang", &round, req, modelcatalog.LengthContinue{}, fastRetryPolicy(3))
 			assert.ErrorIs(t, err, tc.err)
 			assert.Equal(t, 1, client.requestCount(), "non-transient error must fail fast")
 			assert.Empty(t, retryMarkerEvents(events))
@@ -164,7 +165,7 @@ func TestRunLLMRound_AttemptsExhausted(t *testing.T) {
 	round := []Message{{Role: "user", Content: "q"}}
 	req := LLMRequest{Model: "m", Messages: round, MaxCompletionTokens: 100}
 
-	res, err, events := runRound(t, context.Background(), client, "Liang", &round, req, config.LengthContinueConfig{}, fastRetryPolicy(3))
+	res, err, events := runRound(t, context.Background(), client, "Liang", &round, req, modelcatalog.LengthContinue{}, fastRetryPolicy(3))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "connection reset")
 	assert.Equal(t, 3, client.requestCount(), "max_attempts counts the original call")
@@ -224,7 +225,7 @@ func TestRunLLMRound_BudgetStopsRetry(t *testing.T) {
 	round := []Message{{Role: "user", Content: "q"}}
 	req := LLMRequest{Model: "m", Messages: round, MaxCompletionTokens: 100}
 
-	_, err, events := runRound(t, ctx, client, "Liang", &round, req, config.LengthContinueConfig{}, fastRetryPolicy(3))
+	_, err, events := runRound(t, ctx, client, "Liang", &round, req, modelcatalog.LengthContinue{}, fastRetryPolicy(3))
 	require.Error(t, err)
 	assert.Equal(t, 1, client.requestCount(), "exhausted budget must stop the retry")
 	assert.Empty(t, retryMarkerEvents(events))

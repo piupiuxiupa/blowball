@@ -2,12 +2,12 @@ package handler
 
 import (
 	"context"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"slices"
 	"sync"
 	"testing"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/service"
 )
 
@@ -68,7 +68,7 @@ func (c *fakeTitleLLM) lastUserContent() string {
 func newTitleSvcWithFake(t *testing.T, deps service.SessionDeps, llmContent string) *service.TitleService {
 	t.Helper()
 	llm := &fakeTitleLLM{resp: agent.LLMResponse{Content: llmContent}}
-	cfg := config.OpenAIConfig{TitleModel: "title-model"}
+	cfg := "title-model"
 	return service.NewTitleService(llm, deps.MySQL, cfg)
 }
 
@@ -78,8 +78,8 @@ func newTitleSvcWithFake(t *testing.T, deps service.SessionDeps, llmContent stri
 // requests resolve exactly as production's minimal deployment would.
 func testSelectionConfig() ModelSelectionConfig {
 	return ModelSelectionConfig{
-		Catalog: []config.ModelCatalogEntry{
-			{Name: "test-model", MaxContextTokens: 128000, Thinking: false},
+		Catalog: []modelcatalog.Entry{
+			{Name: "test-model", Display: "Test Model", MaxContextTokens: 128000, Thinking: false},
 		},
 		Default:       "test-model",
 		DefaultEffort: "none",

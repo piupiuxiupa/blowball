@@ -47,11 +47,11 @@ func TestRoundRetry_TransientFailureRecoveredEndToEnd(t *testing.T) {
 		MaxBackoff:     2 * time.Millisecond,
 	}
 	cfg := &config.Config{
-		OpenAI: config.OpenAIConfig{APIKey: "test", Models: testCatalog()},
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
 		JWT:    config.JWTConfig{Secret: integrationTestSecret, Expire: "1h"},
 		Agents: agents,
 	}
-	env := newTestEnvWithConfig(t, llm, cfg)
+	env := newTestEnvWithConfig(t, llm, cfg, testCatalogSnapshot(t))
 
 	token := authToken(t, defaultUserID)
 	w := env.postMessage(`{"content":"hello"}`, token)

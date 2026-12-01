@@ -6,6 +6,7 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/stream"
 	"go.uber.org/zap"
 )
@@ -42,7 +43,7 @@ const wrapUpInstruction = "The tool-call round limit for this task has been reac
 // caller's round_cap_exhausted path applies (the length_exhausted code belongs
 // to the main loops, which own their agent_error emission).
 func runWrapUpRound(ctx context.Context, client LLMClient, agentName string, hub stream.EventHub,
-	req LLMRequest, round *[]Message, lc config.LengthContinueConfig, retry config.AgentRetryConfig,
+	req LLMRequest, round *[]Message, lc modelcatalog.LengthContinue, retry config.AgentRetryConfig,
 	rebuild func([]Message) []Message) (string, Usage, error) {
 	req.Messages = rebuild(*round)
 

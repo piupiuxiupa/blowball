@@ -6,7 +6,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,27 +30,26 @@ func (f *fakeVisionLLM) StreamChat(ctx context.Context, req LLMRequest, _ func(s
 	return f.resp, nil
 }
 
-func visionCatalog(thinking bool) config.OpenAIConfig {
-	return config.OpenAIConfig{
-		Models: []config.ModelCatalogEntry{
-			{Name: "glm-4v-flash", Thinking: thinking},
-		},
-	}
+func visionCatalog(t *testing.T, thinking bool) modelcatalog.Snapshot {
+	t.Helper()
+	return modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "glm-4v-flash", Display: "GLM 4V Flash", MaxContextTokens: 1000, MaxCompletionTokens: 100, Thinking: thinking,
+	}}, modelcatalog.Settings{})
 }
 
 func TestNewVisionClient_ResolvesCatalogEntry(t *testing.T) {
-	vc, err := NewVisionClient(&fakeVisionLLM{}, visionCatalog(false), "glm-4v-flash", 1234)
+	vc, err := NewVisionClient(&fakeVisionLLM{}, visionCatalog(t, false), "glm-4v-flash", 1234)
 	require.NoError(t, err)
 	require.NotNil(t, vc)
 
-	_, err = NewVisionClient(&fakeVisionLLM{}, visionCatalog(false), "missing", 1234)
+	_, err = NewVisionClient(&fakeVisionLLM{}, visionCatalog(t, false), "missing", 1234)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing")
 }
 
 func TestVisionClient_DescribeBuildsSidecarRequest(t *testing.T) {
 	llm := &fakeVisionLLM{resp: LLMResponse{Content: "a chart showing 42%"}}
-	vc, err := NewVisionClient(llm, visionCatalog(false), "glm-4v-flash", 2048)
+	vc, err := NewVisionClient(llm, visionCatalog(t, false), "glm-4v-flash", 2048)
 	require.NoError(t, err)
 
 	img := []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2}
@@ -72,7 +72,7 @@ func TestVisionClient_DescribeBuildsSidecarRequest(t *testing.T) {
 func TestVisionClient_EffortAxis(t *testing.T) {
 	t.Run("thinking entry defaults to literal none", func(t *testing.T) {
 		llm := &fakeVisionLLM{resp: LLMResponse{Content: "ok"}}
-		vc, err := NewVisionClient(llm, visionCatalog(true), "glm-4v-flash", 64)
+		vc, err := NewVisionClient(llm, visionCatalog(t, true), "glm-4v-flash", 64)
 		require.NoError(t, err)
 
 		_, err = vc.Describe(context.Background(), "q", "", []byte("x"), "image/png")
@@ -83,7 +83,7 @@ func TestVisionClient_EffortAxis(t *testing.T) {
 
 	t.Run("agent-chosen high effort rides the request", func(t *testing.T) {
 		llm := &fakeVisionLLM{resp: LLMResponse{Content: "ok"}}
-		vc, err := NewVisionClient(llm, visionCatalog(true), "glm-4v-flash", 64)
+		vc, err := NewVisionClient(llm, visionCatalog(t, true), "glm-4v-flash", 64)
 		require.NoError(t, err)
 
 		_, err = vc.Describe(context.Background(), "q", "high", []byte("x"), "image/png")
@@ -94,7 +94,7 @@ func TestVisionClient_EffortAxis(t *testing.T) {
 
 	t.Run("non-thinking model rejects non-none effort", func(t *testing.T) {
 		llm := &fakeVisionLLM{resp: LLMResponse{Content: "ok"}}
-		vc, err := NewVisionClient(llm, visionCatalog(false), "glm-4v-flash", 64)
+		vc, err := NewVisionClient(llm, visionCatalog(t, false), "glm-4v-flash", 64)
 		require.NoError(t, err)
 
 		_, err = vc.Describe(context.Background(), "q", "high", []byte("x"), "image/png")
@@ -104,7 +104,7 @@ func TestVisionClient_EffortAxis(t *testing.T) {
 
 	t.Run("non-thinking model accepts none", func(t *testing.T) {
 		llm := &fakeVisionLLM{resp: LLMResponse{Content: "ok"}}
-		vc, err := NewVisionClient(llm, visionCatalog(false), "glm-4v-flash", 64)
+		vc, err := NewVisionClient(llm, visionCatalog(t, false), "glm-4v-flash", 64)
 		require.NoError(t, err)
 
 		_, err = vc.Describe(context.Background(), "q", "none", []byte("x"), "image/png")
@@ -115,7 +115,7 @@ func TestVisionClient_EffortAxis(t *testing.T) {
 
 func TestVisionClient_DescribeSurfacesModelError(t *testing.T) {
 	llm := &fakeVisionLLM{err: assert.AnError}
-	vc, err := NewVisionClient(llm, visionCatalog(false), "glm-4v-flash", 64)
+	vc, err := NewVisionClient(llm, visionCatalog(t, false), "glm-4v-flash", 64)
 	require.NoError(t, err)
 
 	_, err = vc.Describe(context.Background(), "q", "", []byte("x"), "image/png")

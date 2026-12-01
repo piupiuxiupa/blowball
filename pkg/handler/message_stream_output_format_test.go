@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
 	"github.com/lush/blowball/pkg/store/fs"
@@ -112,7 +111,7 @@ func TestSendMessage_OutputFormatRawContentConsumers(t *testing.T) {
 	env := newMemoryHandlerEnv(t, stub, server.URL)
 	env.stream.writeRunEvents = waitOutputFormatTurn
 	titleLLM := &fakeTitleLLM{resp: agent.LLMResponse{Content: "Title"}}
-	env.stream.titleSvc = service.NewTitleService(titleLLM, env.mysql, config.OpenAIConfig{TitleModel: "title-model"})
+	env.stream.titleSvc = service.NewTitleService(titleLLM, env.mysql, "title-model")
 	const original = "generate a quarterly report"
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/sess-1/messages",
 		strings.NewReader(`{"content":"generate a quarterly report","output_format":"docx"}`))

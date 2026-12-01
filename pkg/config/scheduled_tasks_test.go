@@ -10,8 +10,6 @@ func baseScheduledConfig(extra string) string {
 	return `
 openai:
   api_key: sk-test
-  models:
-    - {name: gpt-test, max_context_tokens: 10000, max_completion_tokens: 1000}
 mysql: {dsn: "user:pass@tcp(127.0.0.1:3306)/db"}
 jwt: {secret: "ok"}
 scheduled_tasks:

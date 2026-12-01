@@ -16,6 +16,7 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/stream"
 	"go.uber.org/zap"
 )
@@ -315,7 +316,7 @@ type visionImage struct {
 }
 
 // ModelOverride is the per-turn model/effort configuration resolved from the
-// chat request against the mandatory openai.models catalog (per-request-model-
+// chat request against the MySQL startup snapshot (per-request-model-
 // selection, model-effort-v2). The name is historical — since agents no
 // longer carry model fields, this is not an "override" of agent config but
 // the turn's ONLY source of model and effort; the structure survives so the
@@ -337,7 +338,7 @@ type ModelOverride struct {
 	ReasoningEffort     string
 	MaxContextTokens    int
 	MaxCompletionTokens int
-	LengthContinue      config.LengthContinueConfig
+	LengthContinue      modelcatalog.LengthContinue
 }
 
 // LLMResponse is the aggregated result of one streaming chat completion call.

@@ -25,6 +25,8 @@ type turnRequest struct {
 	outputFormat     turnexec.OutputFormat
 	attachments      []model.MessageAttachmentRef
 	sel              modelSelection
+	requestedModel   string
+	requestedEffort  string
 	rawToken         string
 	userMsgTime      time.Time
 	contextCompacted bool

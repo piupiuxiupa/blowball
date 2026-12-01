@@ -86,7 +86,7 @@ func newMemoryHandlerEnv(t *testing.T, stub *stubOrchestrator, ovSrvURL string) 
 	deps := sessionDeps(mysql, redis, fs)
 	sessSvc := newSessionSvc(deps)
 	msgSvc := newMessageSvc(deps)
-	titleSvc := service.NewTitleService(nil, mysql, config.OpenAIConfig{TitleModel: "title-model"})
+	titleSvc := service.NewTitleService(nil, mysql, "title-model")
 	memSvc := memory.NewService(config.MemoryConfig{
 		Enabled:           true,
 		BaseURL:           ovSrvURL,

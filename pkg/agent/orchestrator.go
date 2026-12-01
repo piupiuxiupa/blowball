@@ -9,6 +9,7 @@ import (
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/mcpmarket"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/prompt"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool"
@@ -56,6 +57,7 @@ type TurnCloser func()
 // config and rebuilds the per-agent tool registry and system prompt per request.
 type orchestratorFactory struct {
 	cfg           *config.Config
+	modelCatalog  modelcatalog.Snapshot
 	client        LLMClient
 	baseRegistry  *tool.Registry       // holds process-wide tools (webfetch, MCP proxies, luban skill tools)
 	serverTools   map[string][]string  // server name -> prefixed tool names
@@ -215,7 +217,7 @@ func (f *orchestratorFactory) buildAgentRegistry(ctx context.Context, cfg config
 	reg.SetTimeouts(f.cfg.Tools.Timeouts)
 	var vision xizhi.VisionClient
 	if f.cfg.Tools.Xizhi.ViewImage.Enabled {
-		vc, err := NewVisionClient(f.client, f.cfg.OpenAI, f.cfg.Tools.Xizhi.ViewImage.Model, f.cfg.Tools.Xizhi.ViewImage.Resolve().MaxOutputTokens)
+		vc, err := NewVisionClient(f.client, f.modelCatalog, f.cfg.Tools.Xizhi.ViewImage.Model, f.cfg.Tools.Xizhi.ViewImage.Resolve().MaxOutputTokens)
 		if err != nil {
 			return nil, cfg, fmt.Errorf("agent factory: vision client: %w", err)
 		}
@@ -541,6 +543,15 @@ func NewOrchestrator(client LLMClient, cfg *config.Config, baseRegistry *tool.Re
 		snapshots:    snapshots,
 	}
 	return &Orchestrator{factory: factory, workspaceRootForUser: workspaceRootForUser}, nil
+}
+
+// WithModelCatalog attaches the fixed startup snapshot used by catalog-aware
+// sidecars constructed for each turn. It does not install a refresh mechanism.
+func (o *Orchestrator) WithModelCatalog(snapshot modelcatalog.Snapshot) *Orchestrator {
+	if f, ok := o.factory.(*orchestratorFactory); ok {
+		f.modelCatalog = snapshot
+	}
+	return o
 }
 
 // WithMCPMarket attaches the MCP-market client (mcp-market capability) used

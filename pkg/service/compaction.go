@@ -85,7 +85,7 @@ type CompactionService struct {
 // NewCompactionService wires a CompactionService from the shared store deps,
 // the LLM client (the same OpenAIClient the agents use, so summary calls land
 // in llm_raw_log like any other call), the fallback summary model name (the
-// deployment default — pass Config.DefaultModelName()), and the fallback max
+// deployment default — pass Snapshot.DefaultModel), and the fallback max
 // context window.
 func NewCompactionService(deps SessionDeps, llm agent.LLMClient, defaultSummaryModel string, maxContextTokens int) *CompactionService {
 	return &CompactionService{

@@ -76,7 +76,7 @@ func (s *SessionStore) GetSessionByID(ctx context.Context, sessionID string) (*m
 	if s.scheduled() {
 		return s.GetScheduledSessionByID(ctx, sessionID)
 	}
-	query := `SELECT session_id, user_id, trace_id, update_time, create_time, context_compacted
+	query := `SELECT session_id, user_id, trace_id, update_time, create_time, context_compacted, converted_from_scheduled_session_id
 FROM ` + s.tables.Sessions + `
 WHERE session_id = ?
 LIMIT 1`
@@ -254,8 +254,8 @@ func (s *SessionStore) DeleteSession(ctx context.Context, sessionID string) erro
 		query string
 		args  []any
 	}{
-		{`INSERT INTO ` + s.tables.SessionsDeleted + ` (session_id, user_id, trace_id, update_time, create_time, deletion_id, deleted_at)
-SELECT session_id, user_id, trace_id, update_time, create_time, ?, ? FROM ` + s.tables.Sessions + ` WHERE session_id = ?`,
+		{`INSERT INTO ` + s.tables.SessionsDeleted + ` (session_id, user_id, trace_id, update_time, create_time, converted_from_scheduled_session_id, deletion_id, deleted_at)
+SELECT session_id, user_id, trace_id, update_time, create_time, converted_from_scheduled_session_id, ?, ? FROM ` + s.tables.Sessions + ` WHERE session_id = ?`,
 			[]any{deletionID, deletedAt, sessionID}},
 		{`INSERT INTO ` + s.tables.TitlesDeleted + ` (session_id, title, trace_id, update_time, create_time, deletion_id, deleted_at)
 SELECT session_id, title, trace_id, update_time, create_time, ?, ? FROM ` + s.tables.Titles + ` WHERE session_id = ?`,

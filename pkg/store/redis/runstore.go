@@ -165,6 +165,20 @@ func (s *RunStore) SetStatus(ctx context.Context, runID, status string) error {
 	return nil
 }
 
+// SetModel implements run.Store.
+func (s *RunStore) SetModel(ctx context.Context, runID, model string) error {
+	key := runMetaKey(runID)
+	logCmd(ctx, "run.set_model", key)
+	pipe := s.client.Pipeline()
+	pipe.HSet(ctx, key, "model", model)
+	pipe.Expire(ctx, key, run.RunKeyTTLWithJitter())
+	_, err := pipe.Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("runstore: set model: %w", err)
+	}
+	return nil
+}
+
 // GetMeta implements run.Store.
 func (s *RunStore) GetMeta(ctx context.Context, runID string) (run.RunMeta, bool, error) {
 	vals, err := s.client.HGetAll(ctx, runMetaKey(runID)).Result()

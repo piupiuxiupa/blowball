@@ -43,11 +43,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService) handler.RouteDeps {
 
 	// The api role never calls the LLM; a nil client is safe because
 	// SetManualTitle only touches MySQL (see TitleService.SetManualTitle).
-	// The title config carries the wiring-resolved title model (title_model
-	// or the default catalog entry) — see TitleModelName.
-	titleCfg := cfg.OpenAI
-	titleCfg.TitleModel = cfg.TitleModelName()
-	titleSvc := service.NewTitleService(nil, rt.MySQLStore, titleCfg)
+	titleSvc := service.NewTitleService(nil, rt.MySQLStore, rt.ModelCatalog.TitleModel)
 	// The run store feeds the session list's generating flag; the api role
 	// reads the shared Redis claims but never constructs a run registry.
 	sessionHandler := handler.NewSessionHandler(sessSvc, titleSvc, rt.RedisStore.RunStore())
@@ -67,7 +63,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService) handler.RouteDeps {
 		VersionServiceURL: cfg.Artifact.VersionServiceURL,
 	}).WithResourceGuard(rt.ResourceGuard)
 	skillHandler := handler.NewSkillHandler(rt.FSStore, rt.Market)
-	modelListHandler := handler.NewModelListHandler(cfg.ModelCatalog(), cfg.DefaultModelName(), cfg.OpenAI.DefaultReasoningEffort)
+	modelListHandler := handler.NewModelListHandler(rt.ModelCatalog)
 	llmTokenHandler := handler.NewLLMTokenHandler(service.NewLLMTokenService(rt.MySQLStore))
 	var taskRPC handler.ScheduledTaskRPC = scheduledcontrol.UnavailableScheduledTaskRPC{}
 	var occurrenceLookup handler.ScheduledOccurrenceLookup
@@ -76,11 +72,14 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService) handler.RouteDeps {
 		taskRPC = adapter
 		occurrenceLookup = adapter
 	}
-	scheduledTaskHandler := handler.NewScheduledTaskHandler(taskRPC, cfg.DefaultModelName()).
+	scheduledTaskHandler := handler.NewScheduledTaskHandler(taskRPC, rt.ModelCatalog.DefaultModel).
 		WithContentExistence(func(ctx context.Context, source, sessionID string) (bool, error) {
 			return rt.MySQLStore.SessionContentExists(ctx, model.SessionSource(source), sessionID)
 		})
-	scheduledSessionHandler := handler.NewScheduledSessionHandler(rt.ScheduledSessions, occurrenceLookup, cfg.DefaultModelName())
+	converter := service.NewScheduledSessionConverter(rt.MySQLStore, rt.FSStore).
+		WithExecutionGuard(rt.ScheduledExecutionStopGuard)
+	scheduledSessionHandler := handler.NewScheduledSessionHandler(rt.ScheduledSessions, occurrenceLookup, rt.ModelCatalog.DefaultModel).
+		WithConverter(converter)
 	resourceHandler := handler.NewScheduledResourceHandler(rt.ResourceSvc)
 	artifactHandler := handler.NewArtifactHandler(boot.NewArtifactService(rt))
 	attachmentHandler := handler.NewAttachmentHandler(rt.MySQLStore, sessSvc, rt.FSStore)
@@ -113,6 +112,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService) handler.RouteDeps {
 		ScheduledSessionGet:              scheduledSessionHandler.Get,
 		ScheduledSessionMessages:         scheduledSessionHandler.Messages,
 		ScheduledSessionDelete:           scheduledSessionHandler.Delete,
+		ScheduledSessionConvert:          scheduledSessionHandler.Convert,
 		SessionUpdateTitle:               sessionHandler.UpdateTitle,
 		WorkspaceList:                    workspaceHandler.List,
 		WorkspaceUpload:                  workspaceHandler.Upload,

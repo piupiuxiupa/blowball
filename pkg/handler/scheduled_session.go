@@ -11,11 +11,11 @@ import (
 	"github.com/gin-gonic/gin"
 
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
+	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
-	"github.com/lush/blowball/pkg/logger"
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/trace"
 	"go.uber.org/zap"
 )
 
@@ -26,6 +26,12 @@ type ScheduledSessionsService interface {
 	Messages(ctx context.Context, userID, sessionID, cursorStr string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
 	ToolCalls(ctx context.Context, userID, sessionID string) ([]model.ToolCall, error)
 	Delete(ctx context.Context, userID, sessionID string) error
+}
+
+// ScheduledSessionConversionService is the explicit copy-only exit from the
+// read-only scheduled table group.
+type ScheduledSessionConversionService interface {
+	Convert(ctx context.Context, userID, sessionID string) (string, error)
 }
 
 // ScheduledOccurrenceLookup is the Scheduler occurrence read used to enrich a
@@ -39,6 +45,7 @@ type ScheduledOccurrenceLookup interface {
 // re-run route.
 type ScheduledSessionHandler struct {
 	sessions     ScheduledSessionsService
+	converter    ScheduledSessionConversionService
 	occurrences  ScheduledOccurrenceLookup
 	defaultModel string
 }
@@ -46,6 +53,12 @@ type ScheduledSessionHandler struct {
 // NewScheduledSessionHandler wires the handler.
 func NewScheduledSessionHandler(sessions ScheduledSessionsService, occurrences ScheduledOccurrenceLookup, defaultModel string) *ScheduledSessionHandler {
 	return &ScheduledSessionHandler{sessions: sessions, occurrences: occurrences, defaultModel: defaultModel}
+}
+
+// WithConverter wires the explicit scheduled-to-interactive copy operation.
+func (h *ScheduledSessionHandler) WithConverter(converter ScheduledSessionConversionService) *ScheduledSessionHandler {
+	h.converter = converter
+	return h
 }
 
 type scheduledSessionListEntry struct {
@@ -231,6 +244,40 @@ func (h *ScheduledSessionHandler) Messages(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"messages": items, "next_page_token": nextCursor})
+}
+
+// Convert handles POST /api/v1/scheduled-sessions/:session_id/convert.
+func (h *ScheduledSessionHandler) Convert(c *gin.Context) {
+	userID := middleware.UserIDFromCtx(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, errorBody("UNAUTHORIZED", "authentication required"))
+		return
+	}
+	ctx := trace.WithContext(c.Request.Context(), middleware.TraceIDFromCtx(c))
+	if h.converter == nil {
+		writeScheduledSessionConversionError(c, ctx, errors.New("scheduled session converter is not configured"))
+		return
+	}
+	sessionID, err := h.converter.Convert(ctx, userID, c.Param("session_id"))
+	if err != nil {
+		writeScheduledSessionConversionError(c, ctx, err)
+		return
+	}
+	c.JSON(http.StatusOK, createSessionResponse{SessionID: sessionID})
+}
+
+func writeScheduledSessionConversionError(c *gin.Context, ctx context.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrScheduledSessionNotFound):
+		c.JSON(http.StatusNotFound, errorBody("NOT_FOUND", "scheduled session not found"))
+	case errors.Is(err, service.ErrScheduledSessionActive):
+		c.JSON(http.StatusConflict, errorBody("EXECUTION_STOP_NOT_PROVEN",
+			"execution may still be running; cancel and obtain a stop proof before converting"))
+	default:
+		logger.FromContext(ctx).Error("scheduled session conversion failed",
+			zap.String("op", "handler.scheduled_session.convert"), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, errorBody("INTERNAL", "scheduled session conversion failed"))
+	}
 }
 
 // Delete handles DELETE /api/v1/scheduled-sessions/:session_id.

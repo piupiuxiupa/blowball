@@ -1213,7 +1213,7 @@ components:
         tells clients whether `reasoning_effort` values other than `none` are
         valid for the model (and which wire family the model uses).
         `default_reasoning_effort` is the deployment-level default thinking
-        effort (`openai.default_reasoning_effort`, `"none"` when unset) — the
+        effort (`model_catalog_settings.default_reasoning_effort`, `"none"` when unset) — the
         natural preselection for an effort picker. Each turn's resolved model
         is recorded in run meta (`GET .../turns/{run_id}/events` payloads) and
         the `turn_usage` table's `model` column (NULL on pre-migration rows)
@@ -1225,18 +1225,24 @@ components:
             $ref: '#/components/schemas/ModelEntry'
         default:
           type: string
-          description: The default model name (openai.default_model, else the first catalog entry).
+          description: The default entry's model ID (`model_catalog_settings.default_model`, else the first catalog entry's `name`).
         default_reasoning_effort:
           type: string
           enum: [none, low, medium, high, xhigh, max]
           description: The deployment default reasoning effort applied to requests that omit `reasoning_effort`.
     ModelEntry:
       type: object
-      required: [name, max_context_tokens, max_completion_tokens, thinking, vision]
+      required: [name, display, max_context_tokens, max_completion_tokens, thinking, vision]
       properties:
         name:
           type: string
-          description: Model name — the value a request's `model` parameter accepts.
+          description: Stable model ID — the value a request's `model` parameter accepts and the backend sends to the model provider.
+          example: glm-5.3
+        display:
+          type: string
+          minLength: 1
+          description: Non-blank user-facing model label. Display-only; not accepted as a `model` alias and never sent to the provider.
+          example: GLM 5.3
         max_context_tokens:
           type: integer
           description: The model's context window; the context-compaction threshold for turns selecting it (0.8 × this value).
@@ -1258,8 +1264,8 @@ components:
             Whether the model accepts image attachments on user messages
             (add-image-attachments). Requests carrying `attachment_ids` that
             resolve to a `vision: false` entry are rejected with 400
-            `MODEL_NOT_VISION`. Defaults to false in configuration
-            (`openai.models[].vision`).
+            `MODEL_NOT_VISION`. Defaults to false in the database catalog
+            (`model_catalog_entries.vision`).
     LLMTokenStatus:
       type: object
       required: [configured]
@@ -3490,11 +3496,12 @@ paths:
       tags: [Models]
       summary: List the selectable model catalog (per-request-model-selection).
       description: |
-        Returns the deployment's model catalog (`openai.models`, mandatory),
-        the default model name, and the deployment default reasoning effort
-        (`default_reasoning_effort`) for chat-request `model`/`reasoning_effort`
-        selection. Served by the api role only (the agent role does not
-        register this endpoint).
+        Returns the deployment's fixed MySQL model-catalog startup snapshot,
+        including each entry's provider/request model ID (`name`) and UI label
+        (`display`), plus the default model ID and deployment default reasoning
+        effort (`default_reasoning_effort`) for chat-request
+        `model`/`reasoning_effort` selection. Served by the api role only (the
+        agent role does not register this endpoint).
       responses:
         '200':
           description: Model catalog and default.
@@ -3733,6 +3740,44 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '409':
           description: EXECUTION_STOP_NOT_PROVEN — cancel and obtain a stop proof first.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/v1/scheduled-sessions/{session_id}/convert:
+    parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      tags: [scheduled-sessions]
+      summary: Copy a stopped task session into an interactive session
+      description: |
+        Owner-only, non-destructive conversion. The scheduled source remains
+        read-only and unchanged. The first successful call creates a complete
+        interactive copy with a new UUID v7; repeated or concurrent calls for
+        the same source return the existing live copy. Deleting that copy
+        releases the mapping and permits a later, fresh conversion. Attachment
+        files are copied before the database transaction; any file, guard, or
+        database failure leaves no visible partial copy. No run claim, event
+        stream, queue, runtime status, source cache, workspace file, or artifact
+        version is copied.
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: The new or existing interactive session ID.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreateSessionResponse'}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Missing, deleted, ordinary, or another user's scheduled session (NOT_FOUND).
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409':
+          description: EXECUTION_STOP_NOT_PROVEN — the source is running, uncertain, on hold, or otherwise lacks a reliable stop proof.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '500':
+          description: INTERNAL — execution facts, attachment files, or the transactional copy failed; no partial interactive copy is visible.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /api/v1/scheduled-sessions/{session_id}/messages:
     parameters:

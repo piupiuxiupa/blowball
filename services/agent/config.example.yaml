@@ -15,10 +15,11 @@
 # onlyoffice are api-service sections and are rejected at load here.
 #
 # MUST MATCH the api service's config (services/apiserver/config.example.yaml):
-#   mysql, redis, jwt, storage, openai.models/default_model (the api service
-#   echoes the catalog at GET /api/v1/models; a drift surfaces as
-#   400 INVALID_MODEL for models missing here), internal_rpc security
+#   mysql, redis, jwt, storage, openai.any_output_schema, internal_rpc security
 #   material + scheduler_endpoint, scheduled_resources, skill_market.
+# The model catalog and defaults are NOT in either YAML file: populate MySQL
+# model_catalog_entries/model_catalog_settings before boot (see
+# docs/model-catalog.example.sql). Each process loads one fixed startup snapshot.
 #
 # Unknown keys are always errors. Values support ${VAR} substitution from
 # environment variables.
@@ -28,41 +29,19 @@ server:
   # api service's config file.
   agent_port: 8081
 
+# MySQL model_catalog_entries/model_catalog_settings supply the model catalog,
+# default model/effort and title model. Removed openai.models/default_model/
+# default_reasoning_effort/title_model keys fail load with migration guidance.
 openai:
   api_key: ${OPENAI_API_KEY}
   base_url: https://api.openai.com/v1
-  # Title-generation model: used ONLY by the async TitleService. Unset → the
-  # default catalog entry. Title calls run on the non-thinking wire family.
-  title_model: gpt-4o-mini
-  # Deployment-level default thinking effort; overridden per request by the
-  # POST /messages `reasoning_effort` parameter. Closed set
-  # none|low|medium|high|xhigh|max; unset (the default) → none.
-  default_reasoning_effort: none
   # MUST MATCH the api service and the presence of an agent output_schema.
-  # Agent startup rejects a mismatch; enable it in BOTH configs with a schema.
+  # Agent config load rejects a mismatch; enable it in BOTH configs with a schema.
   any_output_schema: false
   # Stream idle watchdog: the maximum allowed gap between consecutive SSE
   # frames of a streaming chat call (first gap included). Zero/unset
   # disables it; a negative value fails config load.
   stream_idle_timeout: 2m
-  # Model catalog — MUST MATCH the api service's openai.models entry for
-  # entry. max_context_tokens is the compaction threshold base;
-  # max_completion_tokens is the per-turn output quota; vision gates image
-  # attachments; length_continue enables finish_reason=length continuation.
-  models:
-    - name: gpt-5
-      max_context_tokens: 400000
-      max_completion_tokens: 16384
-      thinking: true
-      vision: true
-      length_continue:
-        expand_step: 8192
-        max_retries: 3
-    - name: glm-4.7
-      max_context_tokens: 200000
-      max_completion_tokens: 8192
-      thinking: false
-  default_model: gpt-5
 
 # MUST MATCH the api service's config (same database).
 mysql:

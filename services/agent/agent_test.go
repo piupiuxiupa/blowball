@@ -9,15 +9,17 @@ import (
 	"github.com/lush/blowball/pkg/boot"
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/lush/blowball/pkg/store/mysql"
 )
 
 func TestScheduledTurnServicesUseScheduledTableGroup(t *testing.T) {
-	cfg := &config.Config{OpenAI: config.OpenAIConfig{Models: []config.ModelCatalogEntry{
-		{Name: "test-model", MaxContextTokens: 128000, MaxCompletionTokens: 4096},
-	}}}
-	rt := &boot.Runtime{Cfg: cfg, MySQLStore: &mysql.Store{}}
-	services := newScheduledTurnServices(rt, nil, config.OpenAIConfig{}, 128000)
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{
+		{Name: "test-model", Display: "Test Model", MaxContextTokens: 128000, MaxCompletionTokens: 4096},
+	}, modelcatalog.Settings{TitleModel: "title-model"})
+	rt := &boot.Runtime{Cfg: &config.Config{}, MySQLStore: &mysql.Store{}, ModelCatalog: snapshot}
+	services := newScheduledTurnServices(rt, nil, snapshot.TitleModel, 128000)
 
 	require.NotNil(t, services.Sessions)
 	require.NotNil(t, services.Messages)
