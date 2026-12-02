@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/lush/blowball/pkg/model"
 )
 
 func TestConvertScheduledSession_PreservesNullMessageRole(t *testing.T) {
@@ -27,4 +29,36 @@ func TestConvertScheduledSession_PreservesNullMessageRole(t *testing.T) {
 	var role sql.NullString
 	require.NoError(t, store.db.GetContext(ctx, &role, "SELECT role FROM messages WHERE session_id = ? AND client_msg_id = ?", conversionTargetID, clientMsgID))
 	assert.False(t, role.Valid, "a legacy NULL role must remain NULL in the copy")
+
+	readers := []struct {
+		name string
+		read func() ([]model.Message, error)
+	}{
+		{name: "full list", read: func() ([]model.Message, error) {
+			return store.ListMessages(ctx, conversionTargetID)
+		}},
+		{name: "page ascending", read: func() ([]model.Message, error) {
+			messages, _, err := store.ListMessagesPaged(ctx, conversionTargetID, "", 5000, "asc", model.SubagentContentFull)
+			return messages, err
+		}},
+		{name: "page descending", read: func() ([]model.Message, error) {
+			messages, _, err := store.ListMessagesPaged(ctx, conversionTargetID, "", 5000, "desc", model.SubagentContentFull)
+			return messages, err
+		}},
+		{name: "placeholder ascending", read: func() ([]model.Message, error) {
+			messages, _, err := store.ListMessagesPaged(ctx, conversionTargetID, "", 5000, "asc", model.SubagentContentPlaceholder)
+			return messages, err
+		}},
+		{name: "placeholder descending", read: func() ([]model.Message, error) {
+			messages, _, err := store.ListMessagesPaged(ctx, conversionTargetID, "", 5000, "desc", model.SubagentContentPlaceholder)
+			return messages, err
+		}},
+	}
+	for _, reader := range readers {
+		t.Run(reader.name, func(t *testing.T) {
+			messages, err := reader.read()
+			require.NoError(t, err, "a converted NULL role must remain readable")
+			assert.NotEmpty(t, messages)
+		})
+	}
 }
