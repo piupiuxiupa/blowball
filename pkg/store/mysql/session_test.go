@@ -42,7 +42,9 @@ func setupArchiveTestStore(t *testing.T) (*Store, func()) {
 			context_compacted TINYINT(1) NOT NULL DEFAULT 0,
 			update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 			create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY (session_id)
+			PRIMARY KEY (session_id),
+			KEY idx_sessions_user_update (user_id, update_time DESC, session_id DESC),
+			KEY idx_sessions_user_create (user_id, create_time DESC, session_id DESC)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 		`CREATE TABLE IF NOT EXISTS titles (
 			session_id  CHAR(36)     NOT NULL,
@@ -208,6 +210,70 @@ func TestCreateSession_LeavesConversionSourceEmpty(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Nil(t, got.ConvertedFromScheduledSessionID)
+}
+
+func TestListSessionsWithTitle_TimeFilterPaginationAndCount(t *testing.T) {
+	store, cleanup := setupArchiveTestStore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	fixtures := []struct {
+		sessionID string
+		userID    string
+		created   int64
+		updated   int64
+	}{
+		{sessionID: "s-a", userID: "user-1", created: 100, updated: 500},
+		{sessionID: "s-b", userID: "user-1", created: 400, updated: 400},
+		{sessionID: "s-c", userID: "user-1", created: 300, updated: 300},
+		{sessionID: "s-d", userID: "user-1", created: 200, updated: 300},
+		{sessionID: "s-e", userID: "user-1", created: 450, updated: 100},
+		{sessionID: "s-other", userID: "user-2", created: 475, updated: 550},
+	}
+	for _, fixture := range fixtures {
+		_, err := store.db.ExecContext(ctx, `INSERT INTO sessions
+			(session_id, user_id, trace_id, create_time, update_time) VALUES (?, ?, 'trace-list', ?, ?)`,
+			fixture.sessionID, fixture.userID, time.Unix(fixture.created, 0).UTC(), time.Unix(fixture.updated, 0).UTC())
+		require.NoError(t, err)
+	}
+	_, err := store.db.ExecContext(ctx, `INSERT INTO titles (session_id, title, trace_id) VALUES ('s-b', 'Bravo', 'trace-list')`)
+	require.NoError(t, err)
+
+	list := func(filter model.HistoryListFilter) ([]SessionWithTitle, int64) {
+		t.Helper()
+		rows, count, err := store.ListSessionsWithTitle(ctx, "user-1", filter)
+		require.NoError(t, err)
+		return rows, count
+	}
+	ids := func(rows []SessionWithTitle) []string {
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row.SessionID)
+		}
+		return out
+	}
+
+	rows, count := list(model.HistoryListFilter{Limit: 4})
+	assert.Equal(t, []string{"s-a", "s-b", "s-d", "s-c"}, ids(rows), "default update_time order includes session_id tie-breaker")
+	assert.Equal(t, int64(5), count, "count excludes other owners and is not truncated by limit")
+	assert.Equal(t, "Bravo", rows[1].Title)
+
+	start, end := new(time.Unix(200, 0).UTC()), new(time.Unix(450, 0).UTC())
+	rows, count = list(model.HistoryListFilter{TimeField: "create_time", StartTime: start, EndTime: end, Limit: 2})
+	assert.Equal(t, []string{"s-b", "s-c"}, ids(rows))
+	assert.Equal(t, int64(3), count, "start is inclusive and end is exclusive")
+
+	rows, count = list(model.HistoryListFilter{TimeField: "create_time", StartTime: start, EndTime: end, Limit: 2, Offset: 3})
+	assert.Empty(t, rows)
+	assert.Equal(t, int64(3), count, "an empty page retains the filtered count")
+
+	rows, count = list(model.HistoryListFilter{TimeField: "create_time", StartTime: new(time.Unix(300, 0).UTC()), Limit: 20})
+	assert.Equal(t, []string{"s-e", "s-b", "s-c"}, ids(rows))
+	assert.Equal(t, int64(3), count)
+
+	rows, count = list(model.HistoryListFilter{TimeField: "create_time", EndTime: new(time.Unix(300, 0).UTC()), Limit: 20})
+	assert.Equal(t, []string{"s-d", "s-a"}, ids(rows))
+	assert.Equal(t, int64(2), count)
 }
 
 func TestDeleteSession_ArchivesConversionSourceAndReleasesMapping(t *testing.T) {

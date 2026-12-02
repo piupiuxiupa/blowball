@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/store/mysql"
 	"go.uber.org/zap"
 )
@@ -30,7 +30,7 @@ type ScheduledSessionStore interface {
 	Source() model.SessionSource
 	CreateScheduledSession(ctx context.Context, sess model.Session) (*model.Session, error)
 	GetScheduledSessionByID(ctx context.Context, sessionID string) (*model.Session, error)
-	ListScheduledSessions(ctx context.Context, userID, taskID string, offset, limit int) ([]mysql.SessionWithTitle, error)
+	ListScheduledSessions(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]mysql.SessionWithTitle, int64, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 	ListMessagesPaged(ctx context.Context, sessionID, cursorStr string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
 	ListToolCalls(ctx context.Context, sessionID string) ([]model.ToolCall, error)
@@ -130,11 +130,11 @@ func (s *ScheduledSessions) GetDetail(ctx context.Context, userID, sessionID str
 	return detail, nil
 }
 
-// List returns one owner-scoped page, optionally filtered by task.
-func (s *ScheduledSessions) List(ctx context.Context, userID, taskID string, offset, limit int) ([]ScheduledSessionSummary, error) {
-	rows, err := s.store.ListScheduledSessions(ctx, userID, taskID, offset, limit)
+// List returns one owner/task/time-filtered page and its exact total count.
+func (s *ScheduledSessions) List(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]ScheduledSessionSummary, int64, error) {
+	rows, count, err := s.store.ListScheduledSessions(ctx, userID, taskID, filter)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	out := make([]ScheduledSessionSummary, 0, len(rows))
 	for _, r := range rows {
@@ -150,7 +150,7 @@ func (s *ScheduledSessions) List(ctx context.Context, userID, taskID string, off
 			CreateTime:       r.CreateTime,
 		})
 	}
-	return out, nil
+	return out, count, nil
 }
 
 // SessionExists reports whether a scheduled session row still exists (the

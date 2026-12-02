@@ -10,12 +10,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
-	"github.com/lush/blowball/pkg/logger"
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/trace"
 )
 
 // SessionHandler owns the CRUD subset of the /api/v1/sessions/* routes:
@@ -287,7 +287,11 @@ func (h *SessionHandler) ListSessions(c *gin.Context) {
 	tid := middleware.TraceIDFromCtx(c)
 	ctx := trace.WithContext(c.Request.Context(), tid)
 
-	sessions, err := h.sessSvc.ListSessions(ctx, userID)
+	filter, ok := parseHistoryListFilter(c, "update_time", "create_time", "update_time")
+	if !ok {
+		return
+	}
+	sessions, count, err := h.sessSvc.ListSessions(ctx, userID, filter)
 	if err != nil {
 		logger.L().Error("list sessions failed",
 			zap.String("op", "handler.list_sessions"),
@@ -331,7 +335,7 @@ func (h *SessionHandler) ListSessions(c *gin.Context) {
 		}
 		entries = append(entries, e)
 	}
-	c.JSON(http.StatusOK, gin.H{"sessions": entries})
+	c.JSON(http.StatusOK, gin.H{"sessions": entries, "count": count, "limit": filter.Limit, "offset": filter.Offset})
 }
 
 // getSessionResponse is the body for GET /api/v1/sessions/:session_id — the

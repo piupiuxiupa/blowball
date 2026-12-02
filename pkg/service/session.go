@@ -11,8 +11,8 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 
-	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/trace"
 )
 
@@ -294,20 +294,18 @@ func (s *SessionService) ListToolCalls(ctx context.Context, sessionID string) ([
 	return s.mysql.ListToolCalls(ctx, sessionID)
 }
 
-// ListSessions returns the caller's sessions most-recently-updated first. Each
-// entry includes its title (empty string when no title has been generated).
-// An empty slice is returned when the user has no sessions.
-func (s *SessionService) ListSessions(ctx context.Context, userID string) ([]SessionSummary, error) {
+// ListSessions returns one filtered owner page and its pre-pagination count.
+func (s *SessionService) ListSessions(ctx context.Context, userID string, filter model.HistoryListFilter) ([]SessionSummary, int64, error) {
 	tid := trace.FromContext(ctx)
 	log := logger.L().With(zap.String("op", "session.list"), zap.String("user_id", userID))
 	if tid != "" {
 		log = log.With(zap.String("trace_id", tid))
 	}
 
-	rows, err := s.mysql.ListSessionsWithTitle(ctx, userID)
+	rows, count, err := s.mysql.ListSessionsWithTitle(ctx, userID, filter)
 	if err != nil {
 		log.Error("list sessions with title failed", zap.Error(err))
-		return nil, fmt.Errorf("session.list: %w", err)
+		return nil, 0, fmt.Errorf("session.list: %w", err)
 	}
 
 	out := make([]SessionSummary, 0, len(rows))
@@ -318,7 +316,7 @@ func (s *SessionService) ListSessions(ctx context.Context, userID string) ([]Ses
 			UpdateTime: r.UpdateTime,
 		})
 	}
-	return out, nil
+	return out, count, nil
 }
 
 // SaveMessage persists a single message through the Redis-first write-behind

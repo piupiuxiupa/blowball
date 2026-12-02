@@ -80,7 +80,11 @@ func (s *Server) ListTasks(ctx context.Context, req *schedulerv1.ListTasksReques
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := s.tasks.List(ctx, actor, int(req.GetLimit()), int(req.GetOffset()))
+	filter, err := historyFilterFromProto(req.GetStartTime(), req.GetEndTime(), req.GetTimeField(), int(req.GetLimit()), int(req.GetOffset()))
+	if err != nil {
+		return nil, rpcErr(err)
+	}
+	tasks, count, err := s.tasks.List(ctx, actor, filter)
 	if err != nil {
 		return nil, rpcErr(err)
 	}
@@ -88,7 +92,7 @@ func (s *Server) ListTasks(ctx context.Context, req *schedulerv1.ListTasksReques
 	for i := range tasks {
 		out = append(out, taskProto(&tasks[i]))
 	}
-	return &schedulerv1.ListTasksResponse{Tasks: out}, nil
+	return &schedulerv1.ListTasksResponse{Tasks: out, Count: count}, nil
 }
 
 // UpdateTask replaces the task configuration (full config; expected_revision
@@ -147,7 +151,11 @@ func (s *Server) ListOccurrences(ctx context.Context, req *schedulerv1.ListOccur
 	if err != nil {
 		return nil, err
 	}
-	runs, err := s.tasks.Occurrences(ctx, actor, req.GetTaskId(), int(req.GetLimit()), int(req.GetOffset()))
+	filter, err := historyFilterFromProto(req.GetStartTime(), req.GetEndTime(), req.GetTimeField(), int(req.GetLimit()), int(req.GetOffset()))
+	if err != nil {
+		return nil, rpcErr(err)
+	}
+	runs, count, err := s.tasks.Occurrences(ctx, actor, req.GetTaskId(), filter)
 	if err != nil {
 		return nil, rpcErr(err)
 	}
@@ -155,7 +163,7 @@ func (s *Server) ListOccurrences(ctx context.Context, req *schedulerv1.ListOccur
 	for i := range runs {
 		out = append(out, occurrenceProto(&runs[i]))
 	}
-	return &schedulerv1.ListOccurrencesResponse{Occurrences: out}, nil
+	return &schedulerv1.ListOccurrencesResponse{Occurrences: out, Count: count}, nil
 }
 
 // GetOccurrence returns the authoritative occurrence to the Runtime.
@@ -217,6 +225,30 @@ func actorOf(actor *schedulerv1.Actor) (string, error) {
 		return "", rpcx.ToStatus(rpcx.Errorf(rpcx.CodeUnauthenticated, "actor is required"))
 	}
 	return actor.GetUserId(), nil
+}
+
+func historyFilterFromProto(start, end *timestamppb.Timestamp, timeField string, limit, offset int) (model.HistoryListFilter, error) {
+	filter := model.HistoryListFilter{TimeField: timeField, Limit: limit, Offset: offset}
+	for _, bound := range []struct {
+		name   string
+		value  *timestamppb.Timestamp
+		target **time.Time
+	}{
+		{name: "start_time", value: start, target: &filter.StartTime},
+		{name: "end_time", value: end, target: &filter.EndTime},
+	} {
+		if bound.value == nil {
+			continue
+		}
+		if err := bound.value.CheckValid(); err != nil {
+			return model.HistoryListFilter{}, rpcx.Errorf(rpcx.CodeInvalidTimeRange, "%s is invalid", bound.name)
+		}
+		*bound.target = new(bound.value.AsTime().UTC())
+	}
+	if filter.StartTime != nil && filter.EndTime != nil && !filter.StartTime.Before(*filter.EndTime) {
+		return model.HistoryListFilter{}, rpcx.Errorf(rpcx.CodeInvalidTimeRange, "start_time must be before end_time")
+	}
+	return filter, nil
 }
 
 func ruleFromProto(s *schedulerv1.Schedule) (schedule.Rule, error) {

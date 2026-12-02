@@ -18,6 +18,7 @@ import (
 )
 
 type fakeScheduler struct {
+	listReq   *schedulerv1.ListTasksRequest
 	createReq *schedulerv1.CreateTaskRequest
 	updateReq *schedulerv1.UpdateTaskRequest
 	created   *schedulerv1.Task
@@ -40,7 +41,8 @@ func (f *fakeScheduler) GetTask(_ context.Context, req *schedulerv1.GetTaskReque
 	return &schedulerv1.GetTaskResponse{Task: f.created}, nil
 }
 
-func (f *fakeScheduler) ListTasks(context.Context, *schedulerv1.ListTasksRequest) (*schedulerv1.ListTasksResponse, error) {
+func (f *fakeScheduler) ListTasks(_ context.Context, req *schedulerv1.ListTasksRequest) (*schedulerv1.ListTasksResponse, error) {
+	f.listReq = req
 	return &schedulerv1.ListTasksResponse{Tasks: []*schedulerv1.Task{f.created}}, f.err
 }
 
@@ -100,6 +102,20 @@ func TestToolRequiresAuthenticatedContext(t *testing.T) {
 	_, err := spec.Execute(context.Background(), json.RawMessage(`{}`))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "authenticated")
+}
+
+func TestListUsesLegacyDefaultTimeFilters(t *testing.T) {
+	reg, sched := toolFixture(t)
+	spec, ok := reg.Get(NameList)
+	require.True(t, ok)
+	_, err := spec.Execute(execCtx("user-1"), json.RawMessage(`{"limit":7,"offset":3}`))
+	require.NoError(t, err)
+	require.NotNil(t, sched.listReq)
+	assert.Equal(t, int32(7), sched.listReq.GetLimit())
+	assert.Equal(t, int32(3), sched.listReq.GetOffset())
+	assert.Empty(t, sched.listReq.GetTimeField())
+	assert.Nil(t, sched.listReq.GetStartTime())
+	assert.Nil(t, sched.listReq.GetEndTime())
 }
 
 func TestCrossUserTaskIsNotFound(t *testing.T) {

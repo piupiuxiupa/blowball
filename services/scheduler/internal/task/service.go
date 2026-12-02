@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/rpcx"
 	"github.com/lush/blowball/pkg/schedule"
 	"github.com/lush/blowball/pkg/scheduledcontract"
 	"github.com/lush/blowball/pkg/tokens"
@@ -58,10 +60,10 @@ type ConfigValidator interface {
 type Store interface {
 	CreateTask(ctx context.Context, task *model.ScheduledTask) error
 	GetTask(ctx context.Context, userID, taskID string) (*model.ScheduledTask, error)
-	ListTasks(ctx context.Context, userID string, limit, offset int) ([]model.ScheduledTask, error)
+	ListTasks(ctx context.Context, userID string, filter model.HistoryListFilter) ([]model.ScheduledTask, int64, error)
 	UpdateTask(ctx context.Context, task *model.ScheduledTask, expectedRevision int64) (int64, error)
 	DeleteTask(ctx context.Context, userID, taskID string, now time.Time) (bool, error)
-	ListOccurrences(ctx context.Context, userID, taskID string, limit, offset int) ([]model.ScheduledTaskRun, error)
+	ListOccurrences(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]model.ScheduledTaskRun, int64, error)
 	GetOccurrence(ctx context.Context, occurrenceID string) (*model.ScheduledTaskRun, error)
 	ResourceReferences(ctx context.Context, taskID string, revision uint64) (bool, error)
 }
@@ -177,9 +179,26 @@ func (s *Service) Get(ctx context.Context, userID, taskID string) (*model.Schedu
 	return task, nil
 }
 
-// List returns one owner page.
-func (s *Service) List(ctx context.Context, userID string, limit, offset int) ([]model.ScheduledTask, error) {
-	return s.store.ListTasks(ctx, userID, limit, offset)
+// List returns one owner page and its exact filtered count.
+func (s *Service) List(ctx context.Context, userID string, filter model.HistoryListFilter) ([]model.ScheduledTask, int64, error) {
+	filter, err := validateHistoryListFilter(filter, "create_time", "create_time", "update_time")
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.store.ListTasks(ctx, userID, filter)
+}
+
+func validateHistoryListFilter(filter model.HistoryListFilter, defaultField string, allowedFields ...string) (model.HistoryListFilter, error) {
+	if filter.TimeField == "" {
+		filter.TimeField = defaultField
+	}
+	if !slices.Contains(allowedFields, filter.TimeField) {
+		return model.HistoryListFilter{}, rpcx.Errorf(rpcx.CodeInvalidTimeField, "unsupported time_field")
+	}
+	if filter.StartTime != nil && filter.EndTime != nil && !filter.StartTime.Before(*filter.EndTime) {
+		return model.HistoryListFilter{}, rpcx.Errorf(rpcx.CodeInvalidTimeRange, "start_time must be before end_time")
+	}
+	return filter, nil
 }
 
 // Update applies a partial configuration edit. The server-owned execution hold
@@ -302,8 +321,12 @@ func (s *Service) Delete(ctx context.Context, userID, taskID string) error {
 
 // Occurrences lists a task's history. A soft-deleted task keeps its recorded
 // facts readable because the query is owner-scoped directly on the runs.
-func (s *Service) Occurrences(ctx context.Context, userID, taskID string, limit, offset int) ([]model.ScheduledTaskRun, error) {
-	return s.store.ListOccurrences(ctx, userID, taskID, limit, offset)
+func (s *Service) Occurrences(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]model.ScheduledTaskRun, int64, error) {
+	filter, err := validateHistoryListFilter(filter, "scheduled_for", "scheduled_for")
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.store.ListOccurrences(ctx, userID, taskID, filter)
 }
 
 // GetOccurrence reads the authoritative occurrence (Scheduler-internal).

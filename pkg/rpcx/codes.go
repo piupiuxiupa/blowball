@@ -27,6 +27,8 @@ import (
 // boundary and the HTTP adapter. Keep them aligned with api/openapi.yaml.
 const (
 	CodeInvalidArgument     = "INVALID_ARGUMENT"
+	CodeInvalidTimeField    = "INVALID_TIME_FIELD"
+	CodeInvalidTimeRange    = "INVALID_TIME_RANGE"
 	CodeNotFound            = "NOT_FOUND"
 	CodeConflict            = "CONFLICT"
 	CodeRevisionConflict    = "REVISION_CONFLICT"
@@ -86,7 +88,8 @@ func AsError(err error) (*Error, bool) {
 // grpcCode maps a domain code onto the transport status family.
 func grpcCode(code string) codes.Code {
 	switch code {
-	case CodeInvalidArgument, CodeInvalidModel, CodeInvalidEffort:
+	case CodeInvalidArgument, CodeInvalidModel, CodeInvalidEffort,
+		CodeInvalidTimeField, CodeInvalidTimeRange:
 		return codes.InvalidArgument
 	case CodeNotFound:
 		return codes.NotFound
@@ -182,7 +185,8 @@ func FromStatus(err error) error {
 
 func isDomainCode(v string) bool {
 	switch v {
-	case CodeInvalidArgument, CodeNotFound, CodeConflict, CodeRevisionConflict,
+	case CodeInvalidArgument, CodeInvalidTimeField, CodeInvalidTimeRange,
+		CodeNotFound, CodeConflict, CodeRevisionConflict,
 		CodeFailedPrecondition, CodeUnauthenticated, CodePermissionDenied,
 		CodeUnavailable, CodeInternal, CodeDeadlineExceeded,
 		CodeResourceExhausted, CodeSessionPolicy, CodeExecutionUncertain,
@@ -206,7 +210,8 @@ func HTTPStatus(err error) (statusCode int, code string, message string) {
 		return 500, CodeInternal, err.Error()
 	}
 	switch de.Code {
-	case CodeInvalidArgument, CodeInvalidModel, CodeInvalidEffort:
+	case CodeInvalidArgument, CodeInvalidModel, CodeInvalidEffort,
+		CodeInvalidTimeField, CodeInvalidTimeRange:
 		return 400, de.Code, de.Detail
 	case CodeUnauthenticated:
 		return 401, de.Code, de.Detail

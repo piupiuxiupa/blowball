@@ -63,6 +63,16 @@ func setupIntegration(t *testing.T) (*store.Store, *mysqlstore.Store) {
 	} {
 		applySQLFile(t, st, file)
 	}
+	// Match the Scheduler-owned portion of 035 without requiring ordinary sessions.
+	_, err = st.DB().ExecContext(ctx, `ALTER TABLE scheduled_tasks
+		DROP INDEX idx_scheduled_tasks_owner_history,
+		ADD INDEX idx_scheduled_tasks_owner_history (user_id, deleted_at, create_time DESC, task_id DESC),
+		ADD INDEX idx_scheduled_tasks_owner_update_history (user_id, deleted_at, update_time DESC, task_id DESC)`)
+	require.NoError(t, err)
+	_, err = st.DB().ExecContext(ctx, `ALTER TABLE scheduled_task_runs
+		DROP INDEX idx_scheduled_task_history,
+		ADD INDEX idx_scheduled_task_history (task_id, user_id, scheduled_for DESC, id DESC)`)
+	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = st.DB().ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=0")
 		for _, tbl := range schemaTables {
@@ -430,7 +440,7 @@ func (h *harness) stop() {
 
 func (h *harness) firstOccurrence(t *testing.T, taskID string) model.ScheduledTaskRun {
 	t.Helper()
-	rows, err := h.schedStore.ListOccurrences(context.Background(), "user-1", taskID, 10, 0)
+	rows, _, err := h.schedStore.ListOccurrences(context.Background(), "user-1", taskID, model.HistoryListFilter{Limit: 10})
 	require.NoError(t, err)
 	require.NotEmpty(t, rows)
 	return rows[0]
@@ -439,7 +449,7 @@ func (h *harness) firstOccurrence(t *testing.T, taskID string) model.ScheduledTa
 func (h *harness) waitForStatus(ctx context.Context, taskID, status string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		rows, err := h.schedStore.ListOccurrences(ctx, "user-1", taskID, 10, 0)
+		rows, _, err := h.schedStore.ListOccurrences(ctx, "user-1", taskID, model.HistoryListFilter{Limit: 10})
 		if err == nil {
 			for _, r := range rows {
 				if r.Status == status {

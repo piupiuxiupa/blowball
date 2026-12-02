@@ -7,13 +7,13 @@
 package integration
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/lush/blowball/pkg/modelcatalog"
-	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,6 +34,8 @@ import (
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
 	"github.com/lush/blowball/pkg/store/fs"
@@ -450,7 +452,7 @@ func (m *memoryMySQL) UpdateSessionTime(_ context.Context, sessionID string) err
 	return nil
 }
 
-func (m *memoryMySQL) ListSessionsWithTitle(_ context.Context, userID string) ([]mysqlstore.SessionWithTitle, error) {
+func (m *memoryMySQL) ListSessionsWithTitle(_ context.Context, userID string, filter model.HistoryListFilter) ([]mysqlstore.SessionWithTitle, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]mysqlstore.SessionWithTitle, 0)
@@ -458,18 +460,48 @@ func (m *memoryMySQL) ListSessionsWithTitle(_ context.Context, userID string) ([
 		if s.UserID != userID {
 			continue
 		}
+		selectedTime := s.UpdateTime
+		if filter.TimeField == "create_time" {
+			selectedTime = s.CreateTime
+		}
+		if filter.StartTime != nil && selectedTime.Before(*filter.StartTime) {
+			continue
+		}
+		if filter.EndTime != nil && !selectedTime.Before(*filter.EndTime) {
+			continue
+		}
 		row := mysqlstore.SessionWithTitle{
 			SessionID:  s.SessionID,
 			UserID:     s.UserID,
 			TraceID:    s.TraceID,
-			UpdateTime: time.Now().UTC(),
+			UpdateTime: s.UpdateTime,
+			CreateTime: s.CreateTime,
 		}
 		if t, ok := m.titles[s.SessionID]; ok {
 			row.Title = t.Title
 		}
 		out = append(out, row)
 	}
-	return out, nil
+	slices.SortFunc(out, func(a, b mysqlstore.SessionWithTitle) int {
+		aTime, bTime := a.UpdateTime, b.UpdateTime
+		if filter.TimeField == "create_time" {
+			aTime, bTime = a.CreateTime, b.CreateTime
+		}
+		if byTime := bTime.Compare(aTime); byTime != 0 {
+			return byTime
+		}
+		return cmp.Compare(b.SessionID, a.SessionID)
+	})
+	count := int64(len(out))
+	limit := filter.Limit
+	if limit < 1 {
+		limit = 20
+	}
+	limit = min(limit, 100)
+	offset := max(filter.Offset, 0)
+	start := min(offset, len(out))
+	end := min(start+limit, len(out))
+	return out[start:end], count, nil
 }
 
 // UpsertTitle mirrors the AI upsert's SQL manual-guard (title-generation-

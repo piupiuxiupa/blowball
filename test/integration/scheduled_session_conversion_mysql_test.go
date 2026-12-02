@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
 	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"net/http"
@@ -49,9 +51,9 @@ var conversionIntegrationSchema = []string{
 	"016_dynamic_subagents.sql", "017_subagent_per_run_deltas.sql", "019_file_versions.sql",
 	"020_tool_calls.sql", "021_image_attachments.sql", "022_staged_attachments.sql",
 	"023_context_compaction_budget.sql", "024_context_compaction_anchor.sql",
-	"025_context_compaction_tool_activity.sql", "028_scheduled_session_store.sql",
-	"031_scheduled_subagent_run_timestamps.sql", "032_scheduled_session_conversion.sql",
-	"034_conversion_attachment_archive.sql",
+	"025_context_compaction_tool_activity.sql", "026_scheduled_agent_tasks.sql", "027_scheduled_service_fields.sql",
+	"028_scheduled_session_store.sql", "031_scheduled_subagent_run_timestamps.sql", "032_scheduled_session_conversion.sql",
+	"034_conversion_attachment_archive.sql", "035_time_filtered_list_pagination.sql",
 }
 
 var conversionIntegrationTables = []string{
@@ -61,7 +63,7 @@ var conversionIntegrationTables = []string{
 	"scheduled_sessions", "scheduled_sessions_deleted", "scheduled_messages", "scheduled_messages_deleted",
 	"scheduled_titles", "scheduled_titles_deleted", "scheduled_tool_calls", "scheduled_turn_usage",
 	"scheduled_context_compactions", "scheduled_subagent_instances", "scheduled_subagent_runs",
-	"scheduled_attachments", "scheduled_attachments_deleted",
+	"scheduled_attachments", "scheduled_attachments_deleted", "scheduled_task_runs", "scheduled_tasks",
 }
 
 type conversionMySQLEnv struct {
@@ -228,6 +230,100 @@ func seedConversionIntegrationSource(t *testing.T, env *conversionMySQLEnv, with
 		require.NoError(t, err)
 	}
 	return ids
+}
+
+func TestScheduledSessionHistoryListMountedRoute(t *testing.T) {
+	env := newConversionMySQLEnv(t, newScriptedLLMClient())
+	listHandler := handler.NewScheduledSessionHandler(env.scheduledSessions, nil, "model-default")
+	authed := env.engine.Group("/api/v1", middleware.AuthMiddleware(integrationTestSecret))
+	authed.GET("/scheduled-sessions", listHandler.List)
+
+	base := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	ctx := context.Background()
+	for i := range 25 {
+		id := fmt.Sprintf("scheduled-%02d", i)
+		taskID := "task-1"
+		if i == 15 {
+			taskID = "task-2"
+		}
+		_, err := env.store.DB().ExecContext(ctx, `INSERT INTO scheduled_sessions
+			(session_id, user_id, task_id, occurrence_id, run_id, trace_id, create_time, update_time)
+			VALUES (?, ?, ?, ?, ?, 'scheduled-trace', ?, ?)`,
+			id, conversionIntegrationUserID, taskID, "occurrence-"+id, "run-"+id,
+			base.Add(time.Duration(i)*time.Hour), base.Add(time.Duration(i)*time.Hour))
+		require.NoError(t, err)
+	}
+	_, err := env.store.DB().ExecContext(ctx, `INSERT INTO scheduled_sessions
+		(session_id, user_id, task_id, occurrence_id, run_id, trace_id, create_time, update_time)
+		VALUES ('scheduled-other', 'other-user', 'task-1', 'occurrence-other', 'run-other', 'scheduled-trace', ?, ?)`,
+		base.Add(48*time.Hour), base.Add(48*time.Hour))
+	require.NoError(t, err)
+	_, err = env.store.DB().ExecContext(ctx, `INSERT INTO sessions (session_id, user_id, trace_id, create_time, update_time)
+		VALUES ('ordinary-history-decoy', ?, 'ordinary-trace', ?, ?)`, conversionIntegrationUserID, base.Add(72*time.Hour), base.Add(72*time.Hour))
+	require.NoError(t, err)
+
+	type response struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+			TaskID    string `json:"task_id"`
+		} `json:"sessions"`
+		Count  int64 `json:"count"`
+		Limit  int   `json:"limit"`
+		Offset int   `json:"offset"`
+	}
+	get := func(target, token string) (int, response) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		env.engine.ServeHTTP(w, req)
+		var body response
+		if w.Code == http.StatusOK {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+		}
+		return w.Code, body
+	}
+
+	status, body := get("/api/v1/scheduled-sessions", authToken(t, conversionIntegrationUserID))
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, body.Sessions, 20)
+	require.Equal(t, int64(25), body.Count, "ordinary rows never join the scheduled count")
+	require.Equal(t, 20, body.Limit)
+	require.Zero(t, body.Offset)
+	require.Equal(t, "scheduled-24", body.Sessions[0].SessionID)
+
+	filtered := "/api/v1/scheduled-sessions?task_id=task-1&time_field=create_time&start_time=2026-01-01T18:00:00%2B08:00&end_time=2026-01-02T04:00:00%2B08:00&limit=3"
+	status, body = get(filtered, authToken(t, conversionIntegrationUserID))
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, body.Sessions, 3)
+	require.Equal(t, int64(9), body.Count, "other task and other owner are excluded")
+	require.Equal(t, "scheduled-19", body.Sessions[0].SessionID)
+	require.Equal(t, "scheduled-18", body.Sessions[1].SessionID)
+	require.Equal(t, "scheduled-17", body.Sessions[2].SessionID)
+
+	status, body = get(filtered+"&offset=9", authToken(t, conversionIntegrationUserID))
+	require.Equal(t, http.StatusOK, status)
+	require.NotNil(t, body.Sessions)
+	require.Empty(t, body.Sessions)
+	require.Equal(t, int64(9), body.Count)
+	require.Equal(t, 9, body.Offset)
+
+	status, body = get("/api/v1/scheduled-sessions?time_field=update_time&start_time=2026-01-01T22:00:00Z", authToken(t, conversionIntegrationUserID))
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, body.Sessions, 3)
+	require.Equal(t, int64(3), body.Count)
+	require.Equal(t, "scheduled-24", body.Sessions[0].SessionID)
+
+	status, body = get("/api/v1/scheduled-sessions", authToken(t, "other-user"))
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, body.Sessions, 1)
+	require.Equal(t, "scheduled-other", body.Sessions[0].SessionID)
+	require.Equal(t, int64(1), body.Count)
+
+	status, _ = get("/api/v1/scheduled-sessions", "")
+	require.Equal(t, http.StatusUnauthorized, status)
 }
 
 func TestScheduledSessionConversion_MySQLContinueAfterCompaction(t *testing.T) {

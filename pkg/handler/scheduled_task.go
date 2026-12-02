@@ -171,12 +171,13 @@ func (h *ScheduledTaskHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
-	limit, offset, ok := scheduledTaskPagination(c)
+	filter, ok := parseHistoryListFilter(c, "create_time", "create_time", "update_time")
 	if !ok {
 		return
 	}
 	resp, err := h.rpc.ListTasks(c.Request.Context(), &schedulerv1.ListTasksRequest{
-		Actor: &schedulerv1.Actor{UserId: userID}, Limit: int32(limit), Offset: int32(offset),
+		Actor: &schedulerv1.Actor{UserId: userID}, Limit: int32(filter.Limit), Offset: int32(filter.Offset),
+		StartTime: scheduledTaskTimestamp(filter.StartTime), EndTime: scheduledTaskTimestamp(filter.EndTime), TimeField: filter.TimeField,
 	})
 	if err != nil {
 		writeScheduledTaskError(c, err)
@@ -186,7 +187,7 @@ func (h *ScheduledTaskHandler) List(c *gin.Context) {
 	for _, t := range resp.GetTasks() {
 		tasks = append(tasks, h.taskDTO(t))
 	}
-	c.JSON(http.StatusOK, gin.H{"tasks": tasks, "limit": limit, "offset": offset})
+	c.JSON(http.StatusOK, gin.H{"tasks": tasks, "count": resp.GetCount(), "limit": filter.Limit, "offset": filter.Offset})
 }
 
 func (h *ScheduledTaskHandler) Update(c *gin.Context) {
@@ -247,13 +248,14 @@ func (h *ScheduledTaskHandler) Runs(c *gin.Context) {
 	if !ok {
 		return
 	}
-	limit, offset, ok := scheduledTaskPagination(c)
+	filter, ok := parseHistoryListFilter(c, "scheduled_for", "scheduled_for")
 	if !ok {
 		return
 	}
 	resp, err := h.rpc.ListOccurrences(c.Request.Context(), &schedulerv1.ListOccurrencesRequest{
 		Actor: &schedulerv1.Actor{UserId: userID}, TaskId: c.Param("task_id"),
-		Limit: int32(limit), Offset: int32(offset),
+		Limit: int32(filter.Limit), Offset: int32(filter.Offset),
+		StartTime: scheduledTaskTimestamp(filter.StartTime), EndTime: scheduledTaskTimestamp(filter.EndTime), TimeField: filter.TimeField,
 	})
 	if err != nil {
 		writeScheduledTaskError(c, err)
@@ -269,7 +271,7 @@ func (h *ScheduledTaskHandler) Runs(c *gin.Context) {
 		}
 		runs = append(runs, dto)
 	}
-	c.JSON(http.StatusOK, gin.H{"runs": runs, "limit": limit, "offset": offset})
+	c.JSON(http.StatusOK, gin.H{"runs": runs, "count": resp.GetCount(), "limit": filter.Limit, "offset": filter.Offset})
 }
 
 func (h *ScheduledTaskHandler) taskDTO(t *schedulerv1.Task) scheduledTaskDTO {
@@ -433,6 +435,13 @@ func decodeScheduledTaskBody(c *gin.Context, dst any) bool {
 		return false
 	}
 	return true
+}
+
+func scheduledTaskTimestamp(value *time.Time) *timestamppb.Timestamp {
+	if value == nil {
+		return nil
+	}
+	return timestamppb.New(*value)
 }
 
 func scheduledTaskPagination(c *gin.Context) (int, int, bool) {

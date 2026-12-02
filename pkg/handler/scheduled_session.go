@@ -21,7 +21,7 @@ import (
 
 // ScheduledSessionsService is the read-only scheduled-session surface.
 type ScheduledSessionsService interface {
-	List(ctx context.Context, userID, taskID string, offset, limit int) ([]service.ScheduledSessionSummary, error)
+	List(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]service.ScheduledSessionSummary, int64, error)
 	GetDetail(ctx context.Context, userID, sessionID string) (*service.ScheduledSessionDetail, error)
 	Messages(ctx context.Context, userID, sessionID, cursorStr string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
 	ToolCalls(ctx context.Context, userID, sessionID string) ([]model.ToolCall, error)
@@ -94,11 +94,11 @@ func (h *ScheduledSessionHandler) List(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, errorBody("UNAUTHORIZED", "authentication required"))
 		return
 	}
-	limit, offset, ok := scheduledTaskPagination(c)
+	filter, ok := parseHistoryListFilter(c, "update_time", "create_time", "update_time")
 	if !ok {
 		return
 	}
-	rows, err := h.sessions.List(c.Request.Context(), userID, strings.TrimSpace(c.Query("task_id")), offset, limit)
+	rows, count, err := h.sessions.List(c.Request.Context(), userID, strings.TrimSpace(c.Query("task_id")), filter)
 	if err != nil {
 		writeScheduledSessionError(c, err)
 		return
@@ -113,7 +113,7 @@ func (h *ScheduledSessionHandler) List(c *gin.Context) {
 			UpdateTime:       r.UpdateTime, CreateTime: r.CreateTime,
 		})
 	}
-	c.JSON(http.StatusOK, gin.H{"sessions": entries, "limit": limit, "offset": offset})
+	c.JSON(http.StatusOK, gin.H{"sessions": entries, "count": count, "limit": filter.Limit, "offset": filter.Offset})
 }
 
 // Get handles GET /api/v1/scheduled-sessions/:session_id. The immutable

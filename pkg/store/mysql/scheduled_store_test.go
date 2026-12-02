@@ -63,6 +63,15 @@ func setupScheduledStore(t *testing.T) (*Store, *SessionStore, func()) {
 	for _, file := range scheduledSchemaFiles {
 		execSQLFile(t, store, file)
 	}
+	// Match the scheduled-session portion of 035 without requiring unrelated tables.
+	_, err = store.db.ExecContext(ctx, `ALTER TABLE scheduled_sessions
+		DROP INDEX idx_scheduled_sessions_user_update,
+		DROP INDEX idx_scheduled_sessions_task_created,
+		ADD INDEX idx_scheduled_sessions_user_update (user_id, update_time DESC, session_id DESC),
+		ADD INDEX idx_scheduled_sessions_user_create (user_id, create_time DESC, session_id DESC),
+		ADD INDEX idx_scheduled_sessions_task_created (task_id, user_id, create_time DESC, session_id DESC),
+		ADD INDEX idx_scheduled_sessions_task_updated (task_id, user_id, update_time DESC, session_id DESC)`)
+	require.NoError(t, err)
 
 	// Minimal ordinary tables used only to prove scheduled writes never touch
 	// them.
@@ -213,6 +222,81 @@ func TestScheduledSessionCreateIsIdempotent(t *testing.T) {
 	assert.ErrorIs(t, err, ErrScheduledSessionConflict)
 }
 
+func TestListScheduledSessions_TimeTaskPaginationAndCount(t *testing.T) {
+	store, scheduled, cleanup := setupScheduledStore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	fixtures := []struct {
+		sessionID string
+		userID    string
+		taskID    string
+		created   int64
+		updated   int64
+	}{
+		{sessionID: "ss-a", userID: "user-1", taskID: "task-1", created: 100, updated: 500},
+		{sessionID: "ss-b", userID: "user-1", taskID: "task-1", created: 400, updated: 400},
+		{sessionID: "ss-c", userID: "user-1", taskID: "task-1", created: 300, updated: 300},
+		{sessionID: "ss-d", userID: "user-1", taskID: "task-2", created: 200, updated: 300},
+		{sessionID: "ss-e", userID: "user-1", taskID: "task-1", created: 450, updated: 100},
+		{sessionID: "ss-other", userID: "user-2", taskID: "task-1", created: 475, updated: 550},
+	}
+	for _, fixture := range fixtures {
+		sess := scheduledTestSession(fixture.sessionID, "occ-"+fixture.sessionID, "run-"+fixture.sessionID)
+		sess.UserID, sess.TaskID = fixture.userID, fixture.taskID
+		_, err := scheduled.CreateScheduledSession(ctx, sess)
+		require.NoError(t, err)
+		_, err = store.db.ExecContext(ctx, `UPDATE scheduled_sessions SET create_time = ?, update_time = ? WHERE session_id = ?`,
+			time.Unix(fixture.created, 0).UTC(), time.Unix(fixture.updated, 0).UTC(), fixture.sessionID)
+		require.NoError(t, err)
+	}
+	_, err := store.db.ExecContext(ctx, `INSERT INTO scheduled_titles (session_id, title, trace_id) VALUES ('ss-b', 'Bravo', 'trace-list')`)
+	require.NoError(t, err)
+	_, err = store.db.ExecContext(ctx, `INSERT INTO sessions (session_id, user_id, trace_id, create_time, update_time)
+		VALUES ('ordinary-decoy', 'user-1', 'trace-list', '1970-01-01 00:06:40', '1970-01-01 00:09:10')`)
+	require.NoError(t, err)
+
+	list := func(taskID string, filter model.HistoryListFilter) ([]SessionWithTitle, int64) {
+		t.Helper()
+		rows, count, err := scheduled.ListScheduledSessions(ctx, "user-1", taskID, filter)
+		require.NoError(t, err)
+		return rows, count
+	}
+	ids := func(rows []SessionWithTitle) []string {
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row.SessionID)
+		}
+		return out
+	}
+
+	rows, count := list("", model.HistoryListFilter{Limit: 4})
+	assert.Equal(t, []string{"ss-a", "ss-b", "ss-d", "ss-c"}, ids(rows))
+	assert.Equal(t, int64(5), count)
+	assert.Equal(t, "Bravo", rows[1].Title)
+
+	rows, count = list("task-1", model.HistoryListFilter{Limit: 2})
+	assert.Equal(t, []string{"ss-a", "ss-b"}, ids(rows))
+	assert.Equal(t, int64(4), count)
+
+	start, end := new(time.Unix(200, 0).UTC()), new(time.Unix(450, 0).UTC())
+	rows, count = list("task-1", model.HistoryListFilter{TimeField: "create_time", StartTime: start, EndTime: end, Limit: 1})
+	assert.Equal(t, []string{"ss-b"}, ids(rows))
+	assert.Equal(t, int64(2), count, "task, owner and half-open time conditions all apply to count")
+
+	rows, count = list("task-1", model.HistoryListFilter{TimeField: "create_time", StartTime: start, EndTime: end, Limit: 1, Offset: 2})
+	assert.Empty(t, rows)
+	assert.Equal(t, int64(2), count)
+
+	rows, count = list("task-1", model.HistoryListFilter{TimeField: "create_time", StartTime: new(time.Unix(300, 0).UTC()), Limit: 20})
+	assert.Equal(t, []string{"ss-e", "ss-b", "ss-c"}, ids(rows))
+	assert.Equal(t, int64(3), count)
+
+	rows, count = list("", model.HistoryListFilter{TimeField: "create_time", EndTime: new(time.Unix(300, 0).UTC()), Limit: 20})
+	assert.Equal(t, []string{"ss-d", "ss-a"}, ids(rows))
+	assert.Equal(t, int64(2), count, "ordinary sessions never contribute to scheduled count")
+}
+
 func TestSessionSourceViewsDoNotFallBack(t *testing.T) {
 	store, scheduled, cleanup := setupScheduledStore(t)
 	defer cleanup()
@@ -353,13 +437,13 @@ func TestListScheduledSessionsOwnerScoped(t *testing.T) {
 	_, err = scheduled.CreateScheduledSession(ctx, other)
 	require.NoError(t, err)
 
-	rows, err := scheduled.ListScheduledSessions(ctx, "user-1", "", 0, 20)
+	rows, _, err := scheduled.ListScheduledSessions(ctx, "user-1", "", model.HistoryListFilter{Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "ss-6", rows[0].SessionID)
 	assert.Equal(t, "task-1", rows[0].TaskID)
 
-	filtered, err := scheduled.ListScheduledSessions(ctx, "user-2", "task-1", 0, 20)
+	filtered, _, err := scheduled.ListScheduledSessions(ctx, "user-2", "task-1", model.HistoryListFilter{Limit: 20})
 	require.NoError(t, err)
 	assert.Empty(t, filtered)
 	_ = store

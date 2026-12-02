@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -19,6 +20,10 @@ import (
 
 type fakeScheduledSessions struct {
 	summaries  []service.ScheduledSessionSummary
+	listCalls  int
+	listCount  int64
+	listFilter model.HistoryListFilter
+	listTaskID string
 	detail     *service.ScheduledSessionDetail
 	messages   []model.Message
 	calls      []model.ToolCall
@@ -29,8 +34,11 @@ type fakeScheduledSessions struct {
 	converted  []string
 }
 
-func (f *fakeScheduledSessions) List(context.Context, string, string, int, int) ([]service.ScheduledSessionSummary, error) {
-	return f.summaries, f.err
+func (f *fakeScheduledSessions) List(_ context.Context, _ string, taskID string, filter model.HistoryListFilter) ([]service.ScheduledSessionSummary, int64, error) {
+	f.listCalls++
+	f.listTaskID = taskID
+	f.listFilter = filter
+	return f.summaries, f.listCount, f.err
 }
 func (f *fakeScheduledSessions) GetDetail(context.Context, string, string) (*service.ScheduledSessionDetail, error) {
 	return f.detail, f.err
@@ -82,6 +90,7 @@ func TestScheduledSessionHandlerListAndDetail(t *testing.T) {
 			SessionID: "ss-1", TaskID: "task-1", OccurrenceID: "occ-1", RunID: "run-1",
 			Source: model.SessionSourceScheduled, Title: "nightly",
 		}},
+		listCount: 1,
 		detail: &service.ScheduledSessionDetail{Session: model.Session{
 			SessionID: "ss-1", UserID: "user-1", TaskID: "task-1", OccurrenceID: "occ-1", RunID: "run-1",
 			CreateTime: time.Unix(1_700_000_000, 0).UTC(), UpdateTime: time.Unix(1_700_000_001, 0).UTC(),
@@ -96,11 +105,83 @@ func TestScheduledSessionHandlerListAndDetail(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"session_id":"ss-1"`)
 	require.Contains(t, w.Body.String(), `"session_source":"scheduled"`)
+	require.Contains(t, w.Body.String(), `"count":1`)
+	require.Contains(t, w.Body.String(), `"limit":20`)
+	require.Contains(t, w.Body.String(), `"offset":0`)
+	require.Equal(t, "task-1", svc.listTaskID)
+	require.Equal(t, model.HistoryListFilter{TimeField: "update_time", Limit: 20}, svc.listFilter)
 
 	w = scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-sessions/ss-1", "")
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.Contains(t, w.Body.String(), `"snapshot":{"model":""}`)
 	require.Contains(t, w.Body.String(), `"actual_model":"model-default"`)
+}
+
+func TestScheduledSessionHandlerListTimeRangeAndEmptyPage(t *testing.T) {
+	svc := &fakeScheduledSessions{listCount: 2}
+	engine := scheduledSessionEnv(true, svc, nil)
+	w := scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-sessions?task_id=task-1&time_field=create_time&start_time=2026-01-01T08:00:00%2B08:00&end_time=2026-01-02T08:00:00%2B08:00&limit=1&offset=2", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body struct {
+		Sessions []service.ScheduledSessionSummary `json:"sessions"`
+		Count    int64                             `json:"count"`
+		Limit    int                               `json:"limit"`
+		Offset   int                               `json:"offset"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.NotNil(t, body.Sessions)
+	require.Empty(t, body.Sessions)
+	require.Equal(t, int64(2), body.Count)
+	require.Equal(t, 1, body.Limit)
+	require.Equal(t, 2, body.Offset)
+	require.Equal(t, "create_time", svc.listFilter.TimeField)
+	require.NotNil(t, svc.listFilter.StartTime)
+	require.NotNil(t, svc.listFilter.EndTime)
+	require.Equal(t, "2026-01-01T00:00:00Z", svc.listFilter.StartTime.Format(time.RFC3339))
+	require.Equal(t, "2026-01-02T00:00:00Z", svc.listFilter.EndTime.Format(time.RFC3339))
+}
+
+func TestScheduledSessionHandlerDefaultPageCount(t *testing.T) {
+	svc := &fakeScheduledSessions{listCount: 25}
+	for range 20 {
+		svc.summaries = append(svc.summaries, service.ScheduledSessionSummary{SessionID: "ss-page"})
+	}
+	engine := scheduledSessionEnv(true, svc, nil)
+	w := scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-sessions", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var body struct {
+		Sessions []service.ScheduledSessionSummary `json:"sessions"`
+		Count    int64                             `json:"count"`
+		Limit    int                               `json:"limit"`
+		Offset   int                               `json:"offset"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.Len(t, body.Sessions, 20)
+	require.Equal(t, int64(25), body.Count)
+	require.Equal(t, 20, body.Limit)
+	require.Zero(t, body.Offset)
+}
+
+func TestScheduledSessionHandlerRejectsInvalidListFiltersBeforeStore(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+		code  string
+	}{
+		{name: "run field", query: "time_field=scheduled_for", code: "INVALID_TIME_FIELD"},
+		{name: "invalid end", query: "end_time=bad", code: "INVALID_TIME_RANGE"},
+		{name: "equal bounds", query: "start_time=2026-01-01T00:00:00Z&end_time=2026-01-01T00:00:00Z", code: "INVALID_TIME_RANGE"},
+		{name: "invalid limit", query: "limit=0", code: "INVALID_PAGINATION"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &fakeScheduledSessions{}
+			engine := scheduledSessionEnv(true, svc, nil)
+			w := scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-sessions?"+tc.query, "")
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), `"code":"`+tc.code+`"`)
+			require.Zero(t, svc.listCalls)
+		})
+	}
 }
 
 func TestScheduledSessionHandlerRejectsOrdinaryAndForeign(t *testing.T) {

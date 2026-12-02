@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: blowball Multi-Agent Backend API
-  version: "1.3.0"
+  version: "1.4.0"
   description: |
     HTTP API surface for the blowball multi-agent backend.
 
@@ -23,6 +23,10 @@ info:
     1.3.0 — persistent user-owned scheduled agent tasks (`at` and standard
     five-field `cron`), owner-only management and durable occurrence history.
     Absolute schedule/execution timestamps are RFC3339 values in UTC.
+
+    1.4.0 — BREAKING: ordinary `GET /api/v1/sessions` defaults to 20 entries.
+    Ordinary/scheduled sessions, tasks, and runs add exact count plus optional
+    half-open RFC3339 time filters; time_field also selects descending order.
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -126,12 +130,15 @@ components:
             `GET /api/v1/sessions/{session_id}/queue`.
     SessionListResponse:
       type: object
-      required: [sessions]
+      required: [sessions, count, limit, offset]
       properties:
         sessions:
           type: array
           items:
             $ref: '#/components/schemas/SessionListEntry'
+        count: {type: integer, format: int64, description: Exact matching total before pagination., example: 25}
+        limit: {type: integer, default: 20, example: 20}
+        offset: {type: integer, default: 0, example: 0}
     SessionQueueEntry:
       type: object
       required: [run_id, content, model, enqueued_at]
@@ -1519,13 +1526,14 @@ components:
         update_time: {type: string, format: date-time, description: UTC timestamp.}
     ScheduledTaskListResponse:
       type: object
-      required: [tasks, limit, offset]
+      required: [tasks, count, limit, offset]
       properties:
         tasks:
           type: array
           items: {$ref: '#/components/schemas/ScheduledTask'}
-        limit: {type: integer}
-        offset: {type: integer}
+        count: {type: integer, format: int64, description: Exact owner/time-filtered total before pagination., example: 25}
+        limit: {type: integer, default: 20, example: 20}
+        offset: {type: integer, default: 0, example: 0}
     ScheduledTaskRun:
       type: object
       description: |
@@ -1579,13 +1587,14 @@ components:
         update_time: {type: string, format: date-time, description: UTC timestamp.}
     ScheduledTaskRunListResponse:
       type: object
-      required: [runs, limit, offset]
+      required: [runs, count, limit, offset]
       properties:
         runs:
           type: array
           items: {$ref: '#/components/schemas/ScheduledTaskRun'}
-        limit: {type: integer}
-        offset: {type: integer}
+        count: {type: integer, format: int64, description: Exact owner/task/time-filtered total before pagination., example: 25}
+        limit: {type: integer, default: 20, example: 20}
+        offset: {type: integer, default: 0, example: 0}
     ScheduledResourceFile:
       type: object
       required: [path, size]
@@ -1664,13 +1673,14 @@ components:
               description: The model this occurrence actually executed with.
     ScheduledSessionListResponse:
       type: object
-      required: [sessions, limit, offset]
+      required: [sessions, count, limit, offset]
       properties:
         sessions:
           type: array
           items: {$ref: '#/components/schemas/ScheduledSession'}
-        limit: {type: integer}
-        offset: {type: integer}
+        count: {type: integer, format: int64, description: Exact owner/task/time-filtered total before pagination., example: 25}
+        limit: {type: integer, default: 20, example: 20}
+        offset: {type: integer, default: 0, example: 0}
   responses:
     BadRequest:
       description: Malformed request body or missing field.
@@ -1855,10 +1865,25 @@ paths:
     get:
       tags: [scheduled-tasks]
       summary: List the authenticated user's tasks
-      description: Tasks are ordered by creation time and task ID descending; soft-deleted tasks are omitted.
+      description: >-
+        Soft-deleted tasks are omitted. `time_field` controls both filtering and
+        descending sorting; `task_id DESC` breaks ties. Bounds form a half-open
+        `[start_time, end_time)` interval and may be supplied independently.
       security:
         - BearerAuth: []
       parameters:
+        - name: time_field
+          in: query
+          schema: {type: string, enum: [create_time, update_time], default: create_time}
+          description: Time column used for both filtering and ordering.
+        - name: start_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-01-01T08:00:00+08:00"}
+          description: Inclusive RFC3339 lower bound, converted to UTC.
+        - name: end_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-01-02T08:00:00+08:00"}
+          description: Exclusive RFC3339 upper bound, converted to UTC.
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 100, default: 20}
@@ -1873,7 +1898,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ScheduledTaskListResponse'}
         '400':
-          description: INVALID_PAGINATION.
+          description: INVALID_PAGINATION, INVALID_TIME_FIELD, or INVALID_TIME_RANGE.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '401':
           description: Missing or invalid JWT.
@@ -1968,6 +1993,18 @@ paths:
           in: path
           required: true
           schema: {type: string}
+        - name: time_field
+          in: query
+          schema: {type: string, enum: [scheduled_for], default: scheduled_for}
+          description: Only scheduled_for is accepted; it controls filtering and ordering.
+        - name: start_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-01-01T08:00:00+08:00"}
+          description: Inclusive RFC3339 scheduled_for lower bound, converted to UTC.
+        - name: end_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-01-02T08:00:00+08:00"}
+          description: Exclusive RFC3339 scheduled_for upper bound, converted to UTC.
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 100, default: 20}
@@ -1982,7 +2019,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ScheduledTaskRunListResponse'}
         '400':
-          description: INVALID_PAGINATION.
+          description: INVALID_PAGINATION, INVALID_TIME_FIELD, or INVALID_TIME_RANGE.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '401':
           description: Missing or invalid JWT.
@@ -1994,6 +2031,31 @@ paths:
     get:
       tags: [Session]
       summary: List the authenticated user's sessions, newest first.
+      description: >-
+        BREAKING: an unparameterized request returns only the first 20 sessions,
+        not all history. `time_field` controls both filtering and descending
+        sorting; `session_id DESC` breaks ties. Bounds form a half-open
+        `[start_time, end_time)` interval and may be supplied independently.
+      parameters:
+        - name: time_field
+          in: query
+          schema: {type: string, enum: [create_time, update_time], default: update_time}
+          description: Time column used for both filtering and ordering.
+        - name: start_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-06-01T08:00:00+08:00"}
+          description: Inclusive RFC3339 lower bound, converted to UTC.
+        - name: end_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-07-01T08:00:00+08:00"}
+          description: Exclusive RFC3339 upper bound, converted to UTC.
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+          description: Values above 100 are clamped to 100.
+        - name: offset
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
       responses:
         '200':
           description: Session list (empty array when none exist).
@@ -2003,6 +2065,9 @@ paths:
               examples:
                 populated:
                   value:
+                    count: 25
+                    limit: 20
+                    offset: 0
                     sessions:
                       # A session with a turn still running (turn-detach-resume):
                       # generating=true carries the active run_id — the
@@ -2017,7 +2082,10 @@ paths:
                         title: "Notes"
                         update_time: "2026-06-10T09:00:00Z"
                         generating: false
-                empty: {value: {sessions: []}}
+                empty: {value: {sessions: [], count: 0, limit: 20, offset: 0}}
+        '400':
+          description: INVALID_PAGINATION, INVALID_TIME_FIELD, or INVALID_TIME_RANGE.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '500':
           $ref: '#/components/responses/Internal'
     post:
@@ -3669,7 +3737,9 @@ paths:
       summary: List the user's task execution sessions
       description: |
         Independent from the ordinary session list: task sessions never appear
-        there and ordinary sessions never appear here. Newest first.
+        there and ordinary sessions never appear here. `time_field` controls
+        both filtering and descending sorting; `session_id DESC` breaks ties.
+        Bounds form a half-open `[start_time, end_time)` interval.
       security:
         - BearerAuth: []
       parameters:
@@ -3677,20 +3747,33 @@ paths:
           in: query
           schema: {type: string}
           description: Optional task filter.
+        - name: time_field
+          in: query
+          schema: {type: string, enum: [create_time, update_time], default: update_time}
+          description: Time column used for both filtering and ordering.
+        - name: start_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-01-01T08:00:00+08:00"}
+          description: Inclusive RFC3339 lower bound, converted to UTC.
+        - name: end_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-01-02T08:00:00+08:00"}
+          description: Exclusive RFC3339 upper bound, converted to UTC.
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+          description: Values above 100 are clamped to 100.
         - name: offset
           in: query
           schema: {type: integer, minimum: 0, default: 0}
       responses:
         '200':
-          description: Owner-scoped page.
+          description: Owner-scoped page with exact pre-pagination count.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ScheduledSessionListResponse'}
         '400':
-          description: INVALID_PAGINATION.
+          description: INVALID_PAGINATION, INVALID_TIME_FIELD, or INVALID_TIME_RANGE.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '401':
           $ref: '#/components/responses/Unauthorized'

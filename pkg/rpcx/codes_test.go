@@ -16,6 +16,8 @@ func TestErrorRoundTripPreservesDomainCode(t *testing.T) {
 		grpc codes.Code
 	}{
 		{CodeInvalidArgument, codes.InvalidArgument},
+		{"INVALID_TIME_FIELD", codes.InvalidArgument},
+		{"INVALID_TIME_RANGE", codes.InvalidArgument},
 		{CodeNotFound, codes.NotFound},
 		{CodeRevisionConflict, codes.FailedPrecondition},
 		{CodeSessionPolicy, codes.FailedPrecondition},
@@ -67,6 +69,8 @@ func TestHTTPStatusMapping(t *testing.T) {
 	}{
 		{CodeInvalidArgument, 400},
 		{CodeInvalidModel, 400},
+		{"INVALID_TIME_FIELD", 400},
+		{"INVALID_TIME_RANGE", 400},
 		{CodeUnauthenticated, 401},
 		{CodePermissionDenied, 403},
 		{CodeNotFound, 404},

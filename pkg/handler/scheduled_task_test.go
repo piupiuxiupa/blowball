@@ -19,17 +19,24 @@ import (
 )
 
 type fakeScheduledTaskRPC struct {
-	task        *schedulerv1.Task
-	err         error
-	createCalls int
-	createUser  string
-	lastConfig  *schedulerv1.TaskConfig
-	lastUpdate  *schedulerv1.UpdateTaskRequest
-	listLimit   int32
-	listOffset  int32
-	runsLimit   int32
-	runsOffset  int32
-	deleteCalls int
+	task              *schedulerv1.Task
+	err               error
+	createCalls       int
+	createUser        string
+	lastConfig        *schedulerv1.TaskConfig
+	lastUpdate        *schedulerv1.UpdateTaskRequest
+	listLimit         int32
+	listOffset        int32
+	listReq           *schedulerv1.ListTasksRequest
+	listCalls         int
+	runsLimit         int32
+	runsOffset        int32
+	runsReq           *schedulerv1.ListOccurrencesRequest
+	runsCalls         int
+	deleteCalls       int
+	listResponseCount int64
+	runsResponseCount int64
+	occurrences       []*schedulerv1.Occurrence
 }
 
 func (f *fakeScheduledTaskRPC) CreateTask(_ context.Context, req *schedulerv1.CreateTaskRequest) (*schedulerv1.CreateTaskResponse, error) {
@@ -44,14 +51,16 @@ func (f *fakeScheduledTaskRPC) GetTask(context.Context, *schedulerv1.GetTaskRequ
 }
 
 func (f *fakeScheduledTaskRPC) ListTasks(_ context.Context, req *schedulerv1.ListTasksRequest) (*schedulerv1.ListTasksResponse, error) {
+	f.listCalls++
+	f.listReq = req
 	f.listLimit, f.listOffset = req.GetLimit(), req.GetOffset()
 	if f.err != nil {
 		return nil, f.err
 	}
 	if f.task != nil {
-		return &schedulerv1.ListTasksResponse{Tasks: []*schedulerv1.Task{f.task}}, nil
+		return &schedulerv1.ListTasksResponse{Tasks: []*schedulerv1.Task{f.task}, Count: f.listResponseCount}, nil
 	}
-	return &schedulerv1.ListTasksResponse{}, nil
+	return &schedulerv1.ListTasksResponse{Count: f.listResponseCount}, nil
 }
 
 func (f *fakeScheduledTaskRPC) UpdateTask(_ context.Context, req *schedulerv1.UpdateTaskRequest) (*schedulerv1.UpdateTaskResponse, error) {
@@ -65,8 +74,10 @@ func (f *fakeScheduledTaskRPC) DeleteTask(context.Context, *schedulerv1.DeleteTa
 }
 
 func (f *fakeScheduledTaskRPC) ListOccurrences(_ context.Context, req *schedulerv1.ListOccurrencesRequest) (*schedulerv1.ListOccurrencesResponse, error) {
+	f.runsCalls++
+	f.runsReq = req
 	f.runsLimit, f.runsOffset = req.GetLimit(), req.GetOffset()
-	return &schedulerv1.ListOccurrencesResponse{}, f.err
+	return &schedulerv1.ListOccurrencesResponse{Occurrences: f.occurrences, Count: f.runsResponseCount}, f.err
 }
 
 func newScheduledTaskHandlerTestEnv(rpc *fakeScheduledTaskRPC, authenticated bool) *gin.Engine {
@@ -187,6 +198,88 @@ func TestScheduledTaskHandlerListRunsAndPagination(t *testing.T) {
 	w = scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-tasks?limit=-1", "")
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	require.Equal(t, before, rpc.listLimit, "invalid pagination does not reach the RPC")
+}
+
+func TestScheduledTaskHandlerTimeFilters(t *testing.T) {
+	rpc := &fakeScheduledTaskRPC{}
+	engine := newScheduledTaskHandlerTestEnv(rpc, true)
+
+	w := scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-tasks", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "create_time", rpc.listReq.GetTimeField())
+	require.Nil(t, rpc.listReq.GetStartTime())
+	require.Nil(t, rpc.listReq.GetEndTime())
+
+	w = scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-tasks?time_field=update_time&start_time=2026-01-01T08:00:00%2B08:00&end_time=2026-01-02T08:00:00%2B08:00", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "update_time", rpc.listReq.GetTimeField())
+	require.Equal(t, "2026-01-01T00:00:00Z", rpc.listReq.GetStartTime().AsTime().Format(time.RFC3339))
+	require.Equal(t, "2026-01-02T00:00:00Z", rpc.listReq.GetEndTime().AsTime().Format(time.RFC3339))
+
+	w = scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-tasks/task-1/runs?time_field=scheduled_for&start_time=2026-01-01T00:00:00Z", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Equal(t, "scheduled_for", rpc.runsReq.GetTimeField())
+	require.Equal(t, "2026-01-01T00:00:00Z", rpc.runsReq.GetStartTime().AsTime().Format(time.RFC3339))
+	require.Nil(t, rpc.runsReq.GetEndTime())
+}
+
+func TestScheduledTaskHandlerCountsAndCurrentPageContentChecks(t *testing.T) {
+	occurrences := []*schedulerv1.Occurrence{
+		{OccurrenceId: "occ-1", TaskId: "task-1", SessionId: "ss-1", SessionSource: schedulerv1.SessionSource_SESSION_SOURCE_SCHEDULED, ScheduledFor: timestamppb.New(time.Unix(200, 0))},
+		{OccurrenceId: "occ-2", TaskId: "task-1", SessionId: "ss-2", SessionSource: schedulerv1.SessionSource_SESSION_SOURCE_SCHEDULED, ScheduledFor: timestamppb.New(time.Unix(100, 0))},
+	}
+	rpc := &fakeScheduledTaskRPC{listResponseCount: 25, runsResponseCount: 25, occurrences: occurrences}
+	h := NewScheduledTaskHandler(rpc, "model-default")
+	var checked []string
+	h.WithContentExistence(func(_ context.Context, source, sessionID string) (bool, error) {
+		checked = append(checked, source+":"+sessionID)
+		return sessionID != "ss-1", nil
+	})
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) { c.Set(middleware.UserIDKey, "user-1"); c.Next() })
+	engine.GET("/api/v1/scheduled-tasks", h.List)
+	engine.GET("/api/v1/scheduled-tasks/:task_id/runs", h.Runs)
+
+	w := scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-tasks", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"count":25`)
+	require.Contains(t, w.Body.String(), `"limit":20`)
+
+	w = scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-tasks/task-1/runs?limit=2&offset=2", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"count":25`)
+	require.Contains(t, w.Body.String(), `"offset":2`)
+	require.Equal(t, []string{"scheduled:ss-1", "scheduled:ss-2"}, checked)
+	require.Equal(t, 1, strings.Count(w.Body.String(), `"content_deleted":true`))
+	require.Contains(t, w.Body.String(), `"session_id":"ss-1"`)
+	require.Contains(t, w.Body.String(), `"session_id":"ss-2"`)
+}
+
+func TestScheduledTaskHandlerRejectsInvalidListFiltersBeforeRPC(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		code string
+	}{
+		{name: "unknown task field", path: "/api/v1/scheduled-tasks?time_field=scheduled_for", code: "INVALID_TIME_FIELD"},
+		{name: "invalid task start", path: "/api/v1/scheduled-tasks?start_time=not-a-time", code: "INVALID_TIME_RANGE"},
+		{name: "equal task bounds", path: "/api/v1/scheduled-tasks?start_time=2026-01-01T00:00:00Z&end_time=2026-01-01T00:00:00Z", code: "INVALID_TIME_RANGE"},
+		{name: "reversed task bounds", path: "/api/v1/scheduled-tasks?start_time=2026-01-02T00:00:00Z&end_time=2026-01-01T00:00:00Z", code: "INVALID_TIME_RANGE"},
+		{name: "invalid task offset", path: "/api/v1/scheduled-tasks?offset=no", code: "INVALID_PAGINATION"},
+		{name: "unknown run field", path: "/api/v1/scheduled-tasks/task-1/runs?time_field=create_time", code: "INVALID_TIME_FIELD"},
+		{name: "invalid run end", path: "/api/v1/scheduled-tasks/task-1/runs?end_time=not-a-time", code: "INVALID_TIME_RANGE"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rpc := &fakeScheduledTaskRPC{}
+			engine := newScheduledTaskHandlerTestEnv(rpc, true)
+			w := scheduledTaskRequest(engine, http.MethodGet, tc.path, "")
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), `"code":"`+tc.code+`"`)
+			require.Zero(t, rpc.listCalls)
+			require.Zero(t, rpc.runsCalls)
+		})
+	}
 }
 
 func TestScheduledTaskHandlerUpdateMergesPartialConfig(t *testing.T) {

@@ -33,6 +33,16 @@ func setupStore(t *testing.T) (*Store, func()) {
 	}
 	execSQLFile(t, st, "../../../../migrations/026_scheduled_agent_tasks.sql")
 	execSQLFile(t, st, "../../../../migrations/027_scheduled_service_fields.sql")
+	// Match the Scheduler-owned portion of 035 without requiring unrelated tables.
+	_, err = st.db.ExecContext(ctx, `ALTER TABLE scheduled_tasks
+		DROP INDEX idx_scheduled_tasks_owner_history,
+		ADD INDEX idx_scheduled_tasks_owner_history (user_id, deleted_at, create_time DESC, task_id DESC),
+		ADD INDEX idx_scheduled_tasks_owner_update_history (user_id, deleted_at, update_time DESC, task_id DESC)`)
+	require.NoError(t, err)
+	_, err = st.db.ExecContext(ctx, `ALTER TABLE scheduled_task_runs
+		DROP INDEX idx_scheduled_task_history,
+		ADD INDEX idx_scheduled_task_history (task_id, user_id, scheduled_for DESC, id DESC)`)
+	require.NoError(t, err)
 	cleanup := func() {
 		_, _ = st.db.ExecContext(ctx, "DROP TABLE IF EXISTS scheduled_task_runs")
 		_, _ = st.db.ExecContext(ctx, "DROP TABLE IF EXISTS scheduled_tasks")
@@ -97,6 +107,145 @@ func seedTask(t *testing.T, st *Store, rule schedule.Rule, next time.Time, mutat
 
 func cronRule() schedule.Rule {
 	return schedule.Rule{Type: schedule.TypeCron, Expression: "* * * * *", Timezone: "UTC"}
+}
+
+func TestListTasksTimeFilterPaginationAndCount(t *testing.T) {
+	st, cleanup := setupStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	next := time.Unix(1_000, 0).UTC()
+	fixtures := []struct {
+		taskID  string
+		userID  string
+		created int64
+		updated int64
+		deleted bool
+	}{
+		{taskID: "task-a", userID: "user-1", created: 100, updated: 500},
+		{taskID: "task-b", userID: "user-1", created: 400, updated: 400},
+		{taskID: "task-c", userID: "user-1", created: 300, updated: 300},
+		{taskID: "task-d", userID: "user-1", created: 300, updated: 300},
+		{taskID: "task-e", userID: "user-1", created: 450, updated: 100, deleted: true},
+		{taskID: "task-other", userID: "user-2", created: 475, updated: 550},
+	}
+	for _, fixture := range fixtures {
+		seedTask(t, st, cronRule(), next, func(task *model.ScheduledTask) {
+			task.TaskID, task.UserID = fixture.taskID, fixture.userID
+		})
+		_, err := st.db.ExecContext(ctx, `UPDATE scheduled_tasks SET create_time = ?, update_time = ?, deleted_at = ? WHERE task_id = ?`,
+			time.Unix(fixture.created, 0).UTC(), time.Unix(fixture.updated, 0).UTC(), (*time.Time)(nil), fixture.taskID)
+		require.NoError(t, err)
+		if fixture.deleted {
+			_, err = st.db.ExecContext(ctx, `UPDATE scheduled_tasks SET deleted_at = '2000-01-01 00:00:00' WHERE task_id = ?`, fixture.taskID)
+			require.NoError(t, err)
+		}
+	}
+
+	list := func(filter model.HistoryListFilter) ([]model.ScheduledTask, int64) {
+		t.Helper()
+		tasks, count, err := st.ListTasks(ctx, "user-1", filter)
+		require.NoError(t, err)
+		return tasks, count
+	}
+	ids := func(tasks []model.ScheduledTask) []string {
+		out := make([]string, 0, len(tasks))
+		for _, task := range tasks {
+			out = append(out, task.TaskID)
+		}
+		return out
+	}
+
+	tasks, count := list(model.HistoryListFilter{Limit: 4})
+	assert.Equal(t, []string{"task-b", "task-d", "task-c", "task-a"}, ids(tasks))
+	assert.Equal(t, int64(4), count, "soft-deleted and other-owner tasks are excluded")
+
+	tasks, count = list(model.HistoryListFilter{TimeField: "update_time", Limit: 4})
+	assert.Equal(t, []string{"task-a", "task-b", "task-d", "task-c"}, ids(tasks))
+	assert.Equal(t, int64(4), count)
+
+	start, end := new(time.Unix(200, 0).UTC()), new(time.Unix(450, 0).UTC())
+	tasks, count = list(model.HistoryListFilter{TimeField: "create_time", StartTime: start, EndTime: end, Limit: 2})
+	assert.Equal(t, []string{"task-b", "task-d"}, ids(tasks))
+	assert.Equal(t, int64(3), count)
+
+	tasks, count = list(model.HistoryListFilter{TimeField: "create_time", StartTime: start, EndTime: end, Limit: 2, Offset: 3})
+	assert.Empty(t, tasks)
+	assert.Equal(t, int64(3), count)
+
+	tasks, count = list(model.HistoryListFilter{TimeField: "create_time", StartTime: new(time.Unix(300, 0).UTC()), Limit: 20})
+	assert.Equal(t, []string{"task-b", "task-d", "task-c"}, ids(tasks))
+	assert.Equal(t, int64(3), count)
+
+	tasks, count = list(model.HistoryListFilter{TimeField: "create_time", EndTime: new(time.Unix(300, 0).UTC()), Limit: 20})
+	assert.Equal(t, []string{"task-a"}, ids(tasks))
+	assert.Equal(t, int64(1), count)
+}
+
+func TestListOccurrencesTimeFilterPaginationAndCount(t *testing.T) {
+	st, cleanup := setupStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	next := time.Unix(1_000, 0).UTC()
+	for _, taskID := range []string{"task-a", "task-b"} {
+		seedTask(t, st, cronRule(), next, func(task *model.ScheduledTask) { task.TaskID = taskID })
+	}
+	_, err := st.db.ExecContext(ctx, `UPDATE scheduled_tasks SET deleted_at = '2000-01-01 00:00:00' WHERE task_id = 'task-a'`)
+	require.NoError(t, err)
+	// Production's slot uniqueness prevents same-task timestamp ties. Remove it
+	// only in this isolated fixture to exercise the list's defensive id ordering.
+	_, err = st.db.ExecContext(ctx, `ALTER TABLE scheduled_task_runs DROP INDEX uk_scheduled_task_slot`)
+	require.NoError(t, err)
+
+	addRun := func(id, taskID, userID string, scheduledFor int64) {
+		t.Helper()
+		_, err := st.db.ExecContext(ctx, `INSERT INTO scheduled_task_runs
+			(occurrence_id, task_id, user_id, revision, snapshot_json, scheduled_for, run_id, session_id, session_mode, status)
+			VALUES (?, ?, ?, 1, '{}', ?, ?, ?, 'new', 'succeeded')`,
+			"occ-"+id, taskID, userID, time.Unix(scheduledFor, 0).UTC(), "run-"+id, "session-"+id)
+		require.NoError(t, err)
+	}
+	addRun("a", "task-a", "user-1", 100)
+	addRun("b", "task-a", "user-1", 200)
+	addRun("c", "task-a", "user-1", 300)
+	addRun("d", "task-a", "user-1", 300)
+	addRun("e", "task-a", "user-1", 400)
+	addRun("other-task", "task-b", "user-1", 500)
+	addRun("other-owner", "task-a", "user-2", 600)
+
+	list := func(filter model.HistoryListFilter) ([]model.ScheduledTaskRun, int64) {
+		t.Helper()
+		runs, count, err := st.ListOccurrences(ctx, "user-1", "task-a", filter)
+		require.NoError(t, err)
+		return runs, count
+	}
+	ids := func(runs []model.ScheduledTaskRun) []string {
+		out := make([]string, 0, len(runs))
+		for _, run := range runs {
+			out = append(out, run.OccurrenceID)
+		}
+		return out
+	}
+
+	runs, count := list(model.HistoryListFilter{Limit: 2})
+	assert.Equal(t, []string{"occ-e", "occ-d"}, ids(runs), "scheduled_for ties use internal id DESC")
+	assert.Equal(t, int64(5), count, "deleted task history remains readable; other task/owner rows are excluded")
+
+	start, end := new(time.Unix(200, 0).UTC()), new(time.Unix(400, 0).UTC())
+	runs, count = list(model.HistoryListFilter{TimeField: "scheduled_for", StartTime: start, EndTime: end, Limit: 2})
+	assert.Equal(t, []string{"occ-d", "occ-c"}, ids(runs))
+	assert.Equal(t, int64(3), count)
+
+	runs, count = list(model.HistoryListFilter{StartTime: start, EndTime: end, Limit: 2, Offset: 3})
+	assert.Empty(t, runs)
+	assert.Equal(t, int64(3), count)
+
+	runs, count = list(model.HistoryListFilter{StartTime: new(time.Unix(300, 0).UTC()), Limit: 20})
+	assert.Equal(t, []string{"occ-e", "occ-d", "occ-c"}, ids(runs))
+	assert.Equal(t, int64(3), count)
+
+	runs, count = list(model.HistoryListFilter{EndTime: new(time.Unix(300, 0).UTC()), Limit: 20})
+	assert.Equal(t, []string{"occ-b", "occ-a"}, ids(runs))
+	assert.Equal(t, int64(2), count)
 }
 
 func TestMaterializeCoalescesMissedCronSlots(t *testing.T) {

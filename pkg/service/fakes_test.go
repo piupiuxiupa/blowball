@@ -30,8 +30,10 @@ type fakeMySQLStore struct {
 	deleteSessionArg   string
 	deleteSessionErr   error
 
-	listSessionsWithTitleRows []mysqlstore.SessionWithTitle
-	listSessionsWithTitleErr  error
+	listSessionsWithTitleRows   []mysqlstore.SessionWithTitle
+	listSessionsWithTitleErr    error
+	listSessionsWithTitleCount  int64
+	listSessionsWithTitleFilter model.HistoryListFilter
 
 	upsertTitleCalls int
 	upsertTitleArg   model.Title
@@ -125,15 +127,16 @@ func (f *fakeMySQLStore) UpdateSessionTime(_ context.Context, sessionID string) 
 	return f.updateSessionTimeErr
 }
 
-func (f *fakeMySQLStore) ListSessionsWithTitle(_ context.Context, userID string) ([]mysqlstore.SessionWithTitle, error) {
+func (f *fakeMySQLStore) ListSessionsWithTitle(_ context.Context, userID string, filter model.HistoryListFilter) ([]mysqlstore.SessionWithTitle, int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.listSessionsWithTitleFilter = filter
 	if f.listSessionsWithTitleErr != nil {
-		return nil, f.listSessionsWithTitleErr
+		return nil, 0, f.listSessionsWithTitleErr
 	}
 	out := make([]mysqlstore.SessionWithTitle, len(f.listSessionsWithTitleRows))
 	copy(out, f.listSessionsWithTitleRows)
-	return out, nil
+	return out, f.listSessionsWithTitleCount, nil
 }
 
 // UpsertTitle records the call AND mirrors the AI upsert's SQL manual-guard

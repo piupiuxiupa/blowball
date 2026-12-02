@@ -173,11 +173,15 @@ message ListTasksRequest {
   Actor actor = 1;
   int32 limit = 2;
   int32 offset = 3;
+  google.protobuf.Timestamp start_time = 4;
+  google.protobuf.Timestamp end_time = 5;
+  string time_field = 6;
 }
 
 message ListTasksResponse {
   repeated Task tasks = 1;
   string next_cursor = 2;
+  int64 count = 3;
 }
 
 // UpdateTaskRequest uses expected_revision for optimistic concurrency. Zero
@@ -210,11 +214,15 @@ message ListOccurrencesRequest {
   string task_id = 2;
   int32 limit = 3;
   int32 offset = 4;
+  google.protobuf.Timestamp start_time = 5;
+  google.protobuf.Timestamp end_time = 6;
+  string time_field = 7;
 }
 
 message ListOccurrencesResponse {
   repeated Occurrence occurrences = 1;
   string next_cursor = 2;
+  int64 count = 3;
 }
 
 // GetOccurrence is an internal read used by the Runtime to re-validate the

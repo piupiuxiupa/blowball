@@ -28,7 +28,7 @@ API (api/all) ──gRPC(mTLS)──> Scheduler <──gRPC(mTLS)── Agent ru
 Existing databases must apply migrations manually; the Docker initdb mount only
 runs on a fresh volume.
 
-1. **Apply the additive migrations first** (026–029, 031, 032 and 034):
+1. **Apply the migrations first** (026–029, 031, 032, 034 and 035):
 
    ```bash
    for f in migrations/026_scheduled_agent_tasks.sql \
@@ -37,7 +37,8 @@ runs on a fresh volume.
             migrations/029_scheduled_execution_control.sql \
             migrations/031_scheduled_subagent_run_timestamps.sql \
             migrations/032_scheduled_session_conversion.sql \
-            migrations/034_conversion_attachment_archive.sql; do
+            migrations/034_conversion_attachment_archive.sql \
+            migrations/035_time_filtered_list_pagination.sql; do
      mysql -h 127.0.0.1 -u blowball -p blowball < "$f"
    done
    ```
@@ -66,6 +67,11 @@ runs on a fresh volume.
    archive. **Existing databases must apply it before deploying this change.**
    Otherwise, deleting a second converted copy with attachments fails with MySQL
    1062 and rolls back. Docker initdb does not apply it to an existing volume.
+
+   035 replaces shorter history indexes and adds the matching create/update
+   indexes used by filtered, paginated lists. It changes no row data. Existing
+   databases must apply it manually; evaluate online DDL duration and replication
+   delay before opening the new query traffic.
 
    Databases already upgraded through 030 must apply **031 once**, rather than
    editing or rerunning 028 (its `CREATE TABLE IF NOT EXISTS` cannot upgrade an
@@ -108,6 +114,23 @@ runs on a fresh volume.
 6. **Legacy `existing` tasks** are paused. The owner must submit an update
    (which always migrates the task to one dedicated session per occurrence);
    its historical ordinary conversation is untouched and remains readable.
+
+### Time-filtered list upgrade (035)
+
+For this specific upgrade, deploy in dependency order; do not mix the new API
+with an old Scheduler:
+
+1. Apply `migrations/035_time_filtered_list_pagination.sql` and verify the
+   expected indexes with the representative `EXPLAIN ANALYZE` query matrix.
+2. Deploy Scheduler first. Old API callers keep the same default list behavior;
+   old clients ignore the new response `count` field.
+3. Deploy API, then the frontend generated from the updated `api/openapi.yaml`.
+   The ordinary session list is intentionally **BREAKING**: no query parameters
+   now means the first 20 entries, so the frontend pager must ship with it.
+
+Rollback in reverse: frontend/API first, then Scheduler. The 035 indexes may
+stay in place safely. If an index-level rollback is ever required, perform it as
+a separate database operation only after new-query traffic has stopped.
 
 ## Configuration
 
@@ -373,6 +396,47 @@ History API (api role; scheduled content stays read-only, with no send-message o
 | DELETE | `/api/v1/scheduled-sessions/{session_id}` | 409 until execution stop is proven; never deletes the task/occurrence/`.cron` |
 | POST | `/api/v1/scheduled-sessions/{session_id}/convert` | api role; copy a stopped source to an ordinary interactive session |
 | POST | `/api/v1/scheduled-sessions/{session_id}/runs/{run_id}/cancel` | agent role; explicit cancel, not a stop proof |
+
+### History list filters and counts
+
+`GET /api/v1/scheduled-tasks`, `/api/v1/scheduled-sessions`, and
+`/api/v1/scheduled-tasks/{task_id}/runs` all accept `start_time`, `end_time`,
+`limit` (default 20, maximum 100) and `offset` (default 0). RFC3339 offsets are
+converted to UTC immediately. The range is half-open: start is included and end
+is excluded; either side may be omitted. `start_time >= end_time` is invalid.
+
+| Endpoint | `time_field` values | Default and tie-breaker |
+| --- | --- | --- |
+| `/scheduled-tasks` | `create_time`, `update_time` | `create_time DESC, task_id DESC` |
+| `/scheduled-sessions` | `create_time`, `update_time` | `update_time DESC, session_id DESC` |
+| `/scheduled-tasks/{task_id}/runs` | omitted or `scheduled_for` | `scheduled_for DESC, id DESC` |
+
+The selected field controls both the filter and descending sort. Every response
+contains exact pre-pagination `count`, plus effective `limit` and `offset`.
+For example, a filtered empty page is a valid result, not a missing-count error:
+
+```json
+{"tasks": [], "count": 2, "limit": 20, "offset": 2}
+```
+
+A scheduled-session default response has the same envelope:
+
+```json
+{"sessions": [], "count": 0, "limit": 20, "offset": 0}
+```
+
+Troubleshooting:
+
+* HTTP 400 `INVALID_TIME_FIELD` means the field is outside that resource's
+  allow-list; `INVALID_TIME_RANGE` covers malformed RFC3339 values and invalid
+  interval order; pagination errors remain `INVALID_PAGINATION`.
+* If filters appear ignored or count stays zero after an upgrade, check that the
+  Scheduler was deployed before the API. Do not respond by enabling a local API
+  fallback; none exists.
+* If matching queries become slow on an existing database, confirm 035 was
+  applied manually and inspect both the main-table `COUNT(*)` and page query
+  with `EXPLAIN ANALYZE`. Counts intentionally do not join title tables. Large
+  offsets and large exact counts still scan matching index entries.
 
 Conversion preserves the scheduled source and returns `{"session_id":"<new-uuid-v7>"}`.
 The first copy uses the same execution-fact stop guard as DELETE: running,

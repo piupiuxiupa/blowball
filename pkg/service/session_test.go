@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/model"
-	"github.com/lush/blowball/pkg/trace"
 	mysqlstore "github.com/lush/blowball/pkg/store/mysql"
+	"github.com/lush/blowball/pkg/trace"
 )
 
 // TestSaveMessage_DirectWrite verifies the refactor-message-storage direct
@@ -171,11 +171,15 @@ func TestListSessions_WithTitle(t *testing.T) {
 			{SessionID: "s-a", UserID: userID, Title: "Alpha", UpdateTime: time.Unix(2, 0).UTC()},
 			{SessionID: "s-b", UserID: userID, Title: "", UpdateTime: time.Unix(1, 0).UTC()},
 		},
+		listSessionsWithTitleCount: 7,
 	}
 	svc := NewSessionService(newDeps(m, &fakeRedisStore{}, &fakeFSStore{}))
 
-	got, err := svc.ListSessions(context.Background(), userID)
+	filter := model.HistoryListFilter{TimeField: "create_time", Limit: 2, Offset: 4}
+	got, count, err := svc.ListSessions(context.Background(), userID, filter)
 	require.NoError(t, err)
+	assert.Equal(t, int64(7), count)
+	assert.Equal(t, filter, m.listSessionsWithTitleFilter)
 	require.Len(t, got, 2)
 	assert.Equal(t, "s-a", got[0].SessionID)
 	assert.Equal(t, "Alpha", got[0].Title)
@@ -197,7 +201,7 @@ func TestListSessions_OrderedDESC(t *testing.T) {
 	}
 	svc := NewSessionService(newDeps(m, &fakeRedisStore{}, &fakeFSStore{}))
 
-	got, err := svc.ListSessions(context.Background(), userID)
+	got, _, err := svc.ListSessions(context.Background(), userID, model.HistoryListFilter{Limit: 20})
 	require.NoError(t, err)
 	require.Len(t, got, 3)
 	assert.Equal(t, "newest", got[0].SessionID)
@@ -207,9 +211,10 @@ func TestListSessions_OrderedDESC(t *testing.T) {
 
 func TestListSessions_EmptyUser(t *testing.T) {
 	svc := NewSessionService(newDeps(&fakeMySQLStore{}, &fakeRedisStore{}, &fakeFSStore{}))
-	got, err := svc.ListSessions(context.Background(), "nobody")
+	got, count, err := svc.ListSessions(context.Background(), "nobody", model.HistoryListFilter{Limit: 20})
 	require.NoError(t, err)
 	assert.Empty(t, got)
+	assert.Zero(t, count)
 }
 
 func TestGetSessionMessages_PassesThrough(t *testing.T) {

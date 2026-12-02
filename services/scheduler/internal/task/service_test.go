@@ -15,11 +15,17 @@ import (
 )
 
 type fakeStore struct {
-	tasks    map[string]*model.ScheduledTask
-	runs     map[string][]model.ScheduledTaskRun
-	updates  int
-	lastRev  int64
-	lastTask *model.ScheduledTask
+	tasks      map[string]*model.ScheduledTask
+	runs       map[string][]model.ScheduledTaskRun
+	updates    int
+	lastRev    int64
+	lastTask   *model.ScheduledTask
+	listCalls  int
+	runCalls   int
+	listFilter model.HistoryListFilter
+	runFilter  model.HistoryListFilter
+	listCount  int64
+	runCount   int64
 }
 
 func newFakeStore() *fakeStore {
@@ -41,14 +47,16 @@ func (f *fakeStore) GetTask(_ context.Context, userID, taskID string) (*model.Sc
 	return &c, nil
 }
 
-func (f *fakeStore) ListTasks(_ context.Context, userID string, _, _ int) ([]model.ScheduledTask, error) {
+func (f *fakeStore) ListTasks(_ context.Context, userID string, filter model.HistoryListFilter) ([]model.ScheduledTask, int64, error) {
+	f.listCalls++
+	f.listFilter = filter
 	var out []model.ScheduledTask
 	for _, t := range f.tasks {
 		if t.UserID == userID && t.DeletedAt == nil {
 			out = append(out, *t)
 		}
 	}
-	return out, nil
+	return out, f.listCount, nil
 }
 
 func (f *fakeStore) UpdateTask(_ context.Context, t *model.ScheduledTask, expected int64) (int64, error) {
@@ -72,14 +80,16 @@ func (f *fakeStore) DeleteTask(_ context.Context, userID, taskID string, now tim
 	return true, nil
 }
 
-func (f *fakeStore) ListOccurrences(_ context.Context, userID, taskID string, _, _ int) ([]model.ScheduledTaskRun, error) {
+func (f *fakeStore) ListOccurrences(_ context.Context, userID, taskID string, filter model.HistoryListFilter) ([]model.ScheduledTaskRun, int64, error) {
+	f.runCalls++
+	f.runFilter = filter
 	var out []model.ScheduledTaskRun
 	for _, r := range f.runs[taskID] {
 		if r.UserID == userID {
 			out = append(out, r)
 		}
 	}
-	return out, nil
+	return out, f.runCount, nil
 }
 
 func (f *fakeStore) GetOccurrence(_ context.Context, occurrenceID string) (*model.ScheduledTaskRun, error) {
@@ -304,15 +314,71 @@ func TestCreateFailsClosedWhenControlIsUnavailable(t *testing.T) {
 	assert.Equal(t, rpcx.CodeUnavailable, de.Code)
 }
 
+func TestHistoryListFiltersPropagateCount(t *testing.T) {
+	svc, store, _ := newService(t)
+	start, end := new(time.Unix(100, 0).UTC()), new(time.Unix(200, 0).UTC())
+	store.listCount = 7
+	tasks, count, err := svc.List(context.Background(), "user-1", model.HistoryListFilter{
+		TimeField: "update_time", StartTime: start, EndTime: end, Limit: 2, Offset: 3,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, tasks)
+	assert.Equal(t, int64(7), count)
+	assert.Equal(t, model.HistoryListFilter{TimeField: "update_time", StartTime: start, EndTime: end, Limit: 2, Offset: 3}, store.listFilter)
+
+	store.runCount = 9
+	runs, count, err := svc.Occurrences(context.Background(), "user-1", "task-1", model.HistoryListFilter{
+		TimeField: "scheduled_for", StartTime: start, Limit: 4, Offset: 5,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, runs)
+	assert.Equal(t, int64(9), count)
+	assert.Equal(t, "scheduled_for", store.runFilter.TimeField)
+	assert.Equal(t, start, store.runFilter.StartTime)
+}
+
+func TestHistoryListFiltersRejectBeforeStore(t *testing.T) {
+	start, end := new(time.Unix(200, 0).UTC()), new(time.Unix(100, 0).UTC())
+	tests := []struct {
+		name   string
+		runs   bool
+		filter model.HistoryListFilter
+		code   string
+	}{
+		{name: "task field", filter: model.HistoryListFilter{TimeField: "scheduled_for"}, code: rpcx.CodeInvalidTimeField},
+		{name: "task equal bounds", filter: model.HistoryListFilter{StartTime: start, EndTime: start}, code: rpcx.CodeInvalidTimeRange},
+		{name: "task reversed bounds", filter: model.HistoryListFilter{StartTime: start, EndTime: end}, code: rpcx.CodeInvalidTimeRange},
+		{name: "run field", runs: true, filter: model.HistoryListFilter{TimeField: "update_time"}, code: rpcx.CodeInvalidTimeField},
+		{name: "run reversed bounds", runs: true, filter: model.HistoryListFilter{StartTime: start, EndTime: end}, code: rpcx.CodeInvalidTimeRange},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, store, _ := newService(t)
+			var err error
+			if tc.runs {
+				_, _, err = svc.Occurrences(context.Background(), "user-1", "task-1", tc.filter)
+			} else {
+				_, _, err = svc.List(context.Background(), "user-1", tc.filter)
+			}
+			require.Error(t, err)
+			domain, ok := rpcx.AsError(err)
+			require.True(t, ok)
+			assert.Equal(t, tc.code, domain.Code)
+			assert.Zero(t, store.listCalls)
+			assert.Zero(t, store.runCalls)
+		})
+	}
+}
+
 func TestOccurrencesAreReadableAfterTaskDeletion(t *testing.T) {
 	svc, store, _ := newService(t)
 	store.runs["task-1"] = []model.ScheduledTaskRun{{OccurrenceID: "occ-1", TaskID: "task-1", UserID: "user-1"}}
 	store.tasks["task-1"] = &model.ScheduledTask{TaskID: "task-1", UserID: "user-1", DeletedAt: timePtr(testClock()())}
-	runs, err := svc.Occurrences(context.Background(), "user-1", "task-1", 20, 0)
+	runs, _, err := svc.Occurrences(context.Background(), "user-1", "task-1", model.HistoryListFilter{Limit: 20})
 	require.NoError(t, err)
 	assert.Len(t, runs, 1)
 
-	foreign, err := svc.Occurrences(context.Background(), "user-2", "task-1", 20, 0)
+	foreign, _, err := svc.Occurrences(context.Background(), "user-2", "task-1", model.HistoryListFilter{Limit: 20})
 	require.NoError(t, err)
 	assert.Empty(t, foreign)
 }

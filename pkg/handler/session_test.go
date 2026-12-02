@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -135,6 +136,9 @@ type handlerFakeMySQL struct {
 	deleteSessionErr    error
 	listSessionsRows    []mysqlstore.SessionWithTitle
 	listSessionsErr     error
+	listSessionsCalls   int
+	listSessionsCount   int64
+	listSessionsFilter  model.HistoryListFilter
 	getTitleFound       *model.Title
 	getTitleErr         error
 	upsertTitleCalls    int
@@ -212,15 +216,17 @@ func (m *handlerFakeMySQL) DeleteSession(_ context.Context, sessionID string) er
 	return m.deleteSessionErr
 }
 func (m *handlerFakeMySQL) UpdateSessionTime(_ context.Context, _ string) error { return nil }
-func (m *handlerFakeMySQL) ListSessionsWithTitle(_ context.Context, _ string) ([]mysqlstore.SessionWithTitle, error) {
+func (m *handlerFakeMySQL) ListSessionsWithTitle(_ context.Context, _ string, filter model.HistoryListFilter) ([]mysqlstore.SessionWithTitle, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.listSessionsCalls++
+	m.listSessionsFilter = filter
 	if m.listSessionsErr != nil {
-		return nil, m.listSessionsErr
+		return nil, 0, m.listSessionsErr
 	}
 	out := make([]mysqlstore.SessionWithTitle, len(m.listSessionsRows))
 	copy(out, m.listSessionsRows)
-	return out, nil
+	return out, m.listSessionsCount, nil
 }
 func (m *handlerFakeMySQL) UpsertTitle(_ context.Context, t model.Title) error {
 	m.mu.Lock()
@@ -1086,6 +1092,85 @@ func TestListSessions_ReturnsSessionsArray(t *testing.T) {
 	}
 }
 
+type recordingListRunStore struct {
+	run.Store
+	activeInputs [][]string
+	queueInputs  []string
+}
+
+func (s *recordingListRunStore) ActiveRuns(_ context.Context, sessionIDs []string) (map[string]string, error) {
+	s.activeInputs = append(s.activeInputs, slices.Clone(sessionIDs))
+	if slices.Contains(sessionIDs, "s-00") {
+		return map[string]string{"s-00": "run-current"}, nil
+	}
+	return map[string]string{}, nil
+}
+
+func (s *recordingListRunStore) QueueLen(_ context.Context, sessionID string) (int, error) {
+	s.queueInputs = append(s.queueInputs, sessionID)
+	if sessionID == "s-00" {
+		return 2, nil
+	}
+	return 0, nil
+}
+
+func TestListSessions_DefaultPageCountAndCurrentPageStatus(t *testing.T) {
+	env := newSessionHandlerEnv(t, nil)
+	rows := make([]mysqlstore.SessionWithTitle, 0, 20)
+	expectedIDs := make([]string, 0, 20)
+	for i := range 20 {
+		id := fmt.Sprintf("s-%02d", i)
+		expectedIDs = append(expectedIDs, id)
+		rows = append(rows, mysqlstore.SessionWithTitle{SessionID: id, Title: "title " + id})
+	}
+	env.mysql.listSessionsRows = rows
+	env.mysql.listSessionsCount = 25
+	runStore := &recordingListRunStore{}
+	env.h.runStore = runStore
+	env.h.EnableQueueInfo()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions", nil)
+	w := httptest.NewRecorder()
+	env.engine.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var resp struct {
+		Sessions []sessionListEntry `json:"sessions"`
+		Count    int64              `json:"count"`
+		Limit    int                `json:"limit"`
+		Offset   int                `json:"offset"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Len(t, resp.Sessions, 20)
+	assert.Equal(t, int64(25), resp.Count)
+	assert.Equal(t, 20, resp.Limit)
+	assert.Zero(t, resp.Offset)
+	assert.Equal(t, model.HistoryListFilter{TimeField: "update_time", Limit: 20}, env.mysql.listSessionsFilter)
+	require.Len(t, runStore.activeInputs, 1)
+	assert.Equal(t, expectedIDs, runStore.activeInputs[0])
+	assert.Equal(t, expectedIDs, runStore.queueInputs)
+	assert.True(t, resp.Sessions[0].Generating)
+	assert.Equal(t, "run-current", resp.Sessions[0].RunID)
+	assert.Equal(t, 2, resp.Sessions[0].QueuedCount)
+	assert.False(t, resp.Sessions[1].Generating)
+	assert.Empty(t, resp.Sessions[1].RunID)
+	assert.Zero(t, resp.Sessions[1].QueuedCount)
+
+	env.mysql.listSessionsRows = nil
+	env.mysql.listSessionsCount = 25
+	runStore.activeInputs = nil
+	runStore.queueInputs = nil
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/sessions?offset=25", nil)
+	w = httptest.NewRecorder()
+	env.engine.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.NotNil(t, resp.Sessions)
+	assert.Empty(t, resp.Sessions)
+	assert.Equal(t, int64(25), resp.Count)
+	assert.Equal(t, 25, resp.Offset)
+	assert.Empty(t, runStore.queueInputs)
+}
+
 // TestListSessions_EmptyArray verifies an empty result returns 200 with a
 // JSON array (not null).
 func TestListSessions_EmptyArray(t *testing.T) {
@@ -1099,11 +1184,42 @@ func TestListSessions_EmptyArray(t *testing.T) {
 
 	var resp struct {
 		Sessions []any `json:"sessions"`
+		Limit    int   `json:"limit"`
+		Offset   int   `json:"offset"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	// The sessions array must be present (not null) and empty.
 	assert.NotNil(t, resp.Sessions)
 	assert.Empty(t, resp.Sessions)
+	assert.Equal(t, 20, resp.Limit)
+	assert.Zero(t, resp.Offset)
+}
+
+func TestListSessions_RejectsInvalidHistoryFiltersBeforeStore(t *testing.T) {
+	tests := []struct {
+		name  string
+		query string
+		code  string
+	}{
+		{name: "unknown field", query: "time_field=scheduled_for", code: "INVALID_TIME_FIELD"},
+		{name: "invalid start", query: "start_time=bad", code: "INVALID_TIME_RANGE"},
+		{name: "equal bounds", query: "start_time=2026-01-01T00:00:00Z&end_time=2026-01-01T00:00:00Z", code: "INVALID_TIME_RANGE"},
+		{name: "reversed bounds", query: "start_time=2026-01-02T00:00:00Z&end_time=2026-01-01T00:00:00Z", code: "INVALID_TIME_RANGE"},
+		{name: "invalid offset", query: "offset=-1", code: "INVALID_PAGINATION"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newSessionHandlerEnv(t, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions?"+tc.query, nil)
+			w := httptest.NewRecorder()
+			env.engine.ServeHTTP(w, req)
+			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), `"code":"`+tc.code+`"`)
+			env.mysql.mu.Lock()
+			defer env.mysql.mu.Unlock()
+			assert.Zero(t, env.mysql.listSessionsCalls)
+		})
+	}
 }
 
 // TestGetSession_ReturnsDetailFields verifies the single-session read returns

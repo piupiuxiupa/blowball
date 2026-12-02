@@ -156,72 +156,144 @@ type SessionWithTitle struct {
 	RunID        string `db:"run_id"        json:"run_id,omitempty"`
 }
 
-// ListSessionsWithTitle returns every session owned by userID left-joined onto
-// its title row. For the scheduled view the result additionally carries task
-// linkage; the ordinary view leaves those columns empty.
-func (s *SessionStore) ListSessionsWithTitle(ctx context.Context, userID string) ([]SessionWithTitle, error) {
+// ListSessionsWithTitle returns one owner page and its pre-pagination count.
+// The count deliberately scans only the main table; titles are joined only for
+// the current page.
+func (s *SessionStore) ListSessionsWithTitle(ctx context.Context, userID string, filter model.HistoryListFilter) ([]SessionWithTitle, int64, error) {
+	filter = normalizeHistoryListFilter(filter)
+	timeColumn := "s.update_time"
+	indexName := "idx_sessions_user_update"
+	if filter.TimeField == "create_time" {
+		timeColumn = "s.create_time"
+		indexName = "idx_sessions_user_create"
+	}
+	// COUNT has no ORDER BY; MySQL may otherwise pick another covering index
+	// and scan every owner row instead of the selected time range.
+	tableRef := s.tables.Sessions + ` s USE INDEX (` + indexName + `)`
+	where := "WHERE s.user_id = ?"
+	args := []any{userID}
+	if filter.StartTime != nil {
+		where += " AND " + timeColumn + " >= ?"
+		args = append(args, *filter.StartTime)
+	}
+	if filter.EndTime != nil {
+		where += " AND " + timeColumn + " < ?"
+		args = append(args, *filter.EndTime)
+	}
+
+	countQuery := `SELECT COUNT(*) FROM ` + tableRef + ` ` + where
+	logQuery(ctx, "session.count", countQuery, args...)
+	var count int64
+	if err := s.db.GetContext(ctx, &count, countQuery, args...); err != nil {
+		return nil, 0, err
+	}
+
 	var query string
 	if s.scheduled() {
 		query = `SELECT s.session_id AS session_id, s.user_id AS user_id, s.task_id AS task_id,
        s.occurrence_id AS occurrence_id, s.run_id AS run_id, s.trace_id AS trace_id,
        s.update_time AS update_time, s.create_time AS create_time,
        s.context_compacted AS context_compacted, COALESCE(t.title, '') AS title
-FROM ` + s.tables.Sessions + ` s
+FROM ` + tableRef + `
 LEFT JOIN ` + s.tables.Titles + ` t ON t.session_id = s.session_id
-WHERE s.user_id = ?
-ORDER BY s.update_time DESC`
+` + where + `
+ORDER BY ` + timeColumn + ` DESC, s.session_id DESC
+LIMIT ? OFFSET ?`
 	} else {
 		query = `SELECT s.session_id AS session_id, s.user_id AS user_id, s.trace_id AS trace_id,
        s.update_time AS update_time, s.create_time AS create_time,
        s.context_compacted AS context_compacted,
        COALESCE(t.title, '') AS title
-FROM ` + s.tables.Sessions + ` s
+FROM ` + tableRef + `
 LEFT JOIN ` + s.tables.Titles + ` t ON t.session_id = s.session_id
-WHERE s.user_id = ?
-ORDER BY s.update_time DESC`
+` + where + `
+ORDER BY ` + timeColumn + ` DESC, s.session_id DESC
+LIMIT ? OFFSET ?`
 	}
-	logQuery(ctx, "session.list_with_title", query, userID)
-
+	pageArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
+	logQuery(ctx, "session.list_with_title", query, pageArgs...)
 	var rows []SessionWithTitle
-	if err := s.db.SelectContext(ctx, &rows, query, userID); err != nil {
-		return nil, err
+	if err := s.db.SelectContext(ctx, &rows, query, pageArgs...); err != nil {
+		return nil, 0, err
 	}
-	return rows, nil
+	return rows, count, nil
 }
 
-// ListScheduledSessions returns one owner-scoped page of scheduled sessions,
-// optionally filtered by task, newest first. limit is clamped to [1, 100];
-// offset pagination is used because the list contract has no message-order
-// cursor requirement.
-func (s *SessionStore) ListScheduledSessions(ctx context.Context, userID, taskID string, offset, limit int) ([]SessionWithTitle, error) {
+func normalizeHistoryListFilter(filter model.HistoryListFilter) model.HistoryListFilter {
+	if filter.TimeField == "" {
+		filter.TimeField = "update_time"
+	}
+	if filter.Limit < 1 {
+		filter.Limit = 20
+	}
+	if filter.Limit > 100 {
+		filter.Limit = 100
+	}
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
+	return filter
+}
+
+// ListScheduledSessions returns one scheduled-table owner page and its exact
+// pre-pagination count. Optional task and time predicates are added once and
+// shared by both statements; no ordinary-table fallback exists.
+func (s *SessionStore) ListScheduledSessions(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]SessionWithTitle, int64, error) {
 	if !s.scheduled() {
-		return nil, fmt.Errorf("mysql.ListScheduledSessions: store is not bound to the scheduled source")
+		return nil, 0, fmt.Errorf("mysql.ListScheduledSessions: store is not bound to the scheduled source")
 	}
-	if limit < 1 {
-		limit = 20
+	filter = normalizeHistoryListFilter(filter)
+	timeColumn := "s.update_time"
+	indexName := "idx_scheduled_sessions_user_update"
+	if filter.TimeField == "create_time" {
+		timeColumn = "s.create_time"
+		indexName = "idx_scheduled_sessions_user_create"
 	}
-	if limit > 100 {
-		limit = 100
+	if taskID != "" {
+		indexName = "idx_scheduled_sessions_task_updated"
+		if filter.TimeField == "create_time" {
+			indexName = "idx_scheduled_sessions_task_created"
+		}
 	}
-	if offset < 0 {
-		offset = 0
+	tableRef := s.tables.Sessions + ` s USE INDEX (` + indexName + `)`
+	where := "WHERE s.user_id = ?"
+	args := []any{userID}
+	if taskID != "" {
+		where += " AND s.task_id = ?"
+		args = append(args, taskID)
 	}
+	if filter.StartTime != nil {
+		where += " AND " + timeColumn + " >= ?"
+		args = append(args, *filter.StartTime)
+	}
+	if filter.EndTime != nil {
+		where += " AND " + timeColumn + " < ?"
+		args = append(args, *filter.EndTime)
+	}
+
+	countQuery := `SELECT COUNT(*) FROM ` + tableRef + ` ` + where
+	logQuery(ctx, "scheduled_session.count", countQuery, args...)
+	var count int64
+	if err := s.db.GetContext(ctx, &count, countQuery, args...); err != nil {
+		return nil, 0, err
+	}
+
 	query := `SELECT s.session_id AS session_id, s.user_id AS user_id, s.task_id AS task_id,
        s.occurrence_id AS occurrence_id, s.run_id AS run_id, s.trace_id AS trace_id,
        s.update_time AS update_time, s.create_time AS create_time,
        s.context_compacted AS context_compacted, COALESCE(t.title, '') AS title
-FROM ` + s.tables.Sessions + ` s
+FROM ` + tableRef + `
 LEFT JOIN ` + s.tables.Titles + ` t ON t.session_id = s.session_id
-WHERE s.user_id = ? AND (? = '' OR s.task_id = ?)
-ORDER BY s.update_time DESC, s.session_id DESC
+` + where + `
+ORDER BY ` + timeColumn + ` DESC, s.session_id DESC
 LIMIT ? OFFSET ?`
-	logQuery(ctx, "scheduled_session.list", query, userID, taskID, taskID, limit, offset)
-
+	pageArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
+	logQuery(ctx, "scheduled_session.list", query, pageArgs...)
 	var rows []SessionWithTitle
-	if err := s.db.SelectContext(ctx, &rows, query, userID, taskID, taskID, limit, offset); err != nil {
-		return nil, err
+	if err := s.db.SelectContext(ctx, &rows, query, pageArgs...); err != nil {
+		return nil, 0, err
 	}
-	return rows, nil
+	return rows, count, nil
 }
 
 // UpdateSessionTime touches the source's session row so it bubbles to the top
@@ -362,8 +434,8 @@ func (s *Store) ListSessionsByUser(ctx context.Context, userID string) ([]model.
 }
 
 // ListSessionsWithTitle lists an interactive user's sessions with titles.
-func (s *Store) ListSessionsWithTitle(ctx context.Context, userID string) ([]SessionWithTitle, error) {
-	return s.ForSource(model.SessionSourceInteractive).ListSessionsWithTitle(ctx, userID)
+func (s *Store) ListSessionsWithTitle(ctx context.Context, userID string, filter model.HistoryListFilter) ([]SessionWithTitle, int64, error) {
+	return s.ForSource(model.SessionSourceInteractive).ListSessionsWithTitle(ctx, userID, filter)
 }
 
 // UpdateSessionTime touches an interactive session.

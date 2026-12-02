@@ -152,20 +152,43 @@ func (s *Store) GetTaskInternal(ctx context.Context, taskID string) (*model.Sche
 	return &task, nil
 }
 
-// ListTasks returns one owner page newest-first.
-func (s *Store) ListTasks(ctx context.Context, userID string, limit, offset int) ([]model.ScheduledTask, error) {
-	limit, offset = page(limit, offset)
-	query := `SELECT ` + scheduledTaskColumns + ` FROM scheduled_tasks
-		WHERE user_id = ? AND deleted_at IS NULL
-		ORDER BY create_time DESC, task_id DESC LIMIT ? OFFSET ?`
+// ListTasks returns one owner page and its exact pre-pagination count.
+func (s *Store) ListTasks(ctx context.Context, userID string, filter model.HistoryListFilter) ([]model.ScheduledTask, int64, error) {
+	filter.Limit, filter.Offset = page(filter.Limit, filter.Offset)
+	timeColumn := "create_time"
+	indexName := "idx_scheduled_tasks_owner_history"
+	if filter.TimeField == "update_time" {
+		timeColumn = "update_time"
+		indexName = "idx_scheduled_tasks_owner_update_history"
+	}
+	tableRef := `scheduled_tasks USE INDEX (` + indexName + `)`
+	where, args := addHistoryTimeRange("WHERE user_id = ? AND deleted_at IS NULL", []any{userID}, timeColumn, filter)
+	var count int64
+	if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM `+tableRef+` `+where, args...); err != nil {
+		return nil, 0, err
+	}
+	query := `SELECT ` + scheduledTaskColumns + ` FROM ` + tableRef + ` ` + where + ` ORDER BY ` + timeColumn + ` DESC, task_id DESC LIMIT ? OFFSET ?`
+	pageArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
 	var tasks []model.ScheduledTask
-	if err := s.db.SelectContext(ctx, &tasks, query, userID, limit, offset); err != nil {
-		return nil, err
+	if err := s.db.SelectContext(ctx, &tasks, query, pageArgs...); err != nil {
+		return nil, 0, err
 	}
 	for i := range tasks {
 		hydrateTask(&tasks[i])
 	}
-	return tasks, nil
+	return tasks, count, nil
+}
+
+func addHistoryTimeRange(where string, args []any, timeColumn string, filter model.HistoryListFilter) (string, []any) {
+	if filter.StartTime != nil {
+		where += " AND " + timeColumn + " >= ?"
+		args = append(args, *filter.StartTime)
+	}
+	if filter.EndTime != nil {
+		where += " AND " + timeColumn + " < ?"
+		args = append(args, *filter.EndTime)
+	}
+	return where, args
 }
 
 // UpdateTask applies a configuration update with an optional revision CAS.
@@ -279,19 +302,24 @@ func (s *Store) PauseTask(ctx context.Context, taskID, reason string, now time.T
 // ListOccurrences returns a task's history regardless of the task's live
 // status: a deleted task keeps its recorded execution facts readable. Rows are
 // owner-filtered by the denormalized user_id.
-func (s *Store) ListOccurrences(ctx context.Context, userID, taskID string, limit, offset int) ([]model.ScheduledTaskRun, error) {
-	limit, offset = page(limit, offset)
-	query := `SELECT ` + scheduledRunColumns + ` FROM scheduled_task_runs
-		WHERE user_id = ? AND task_id = ?
-		ORDER BY scheduled_for DESC, id DESC LIMIT ? OFFSET ?`
+func (s *Store) ListOccurrences(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]model.ScheduledTaskRun, int64, error) {
+	filter.Limit, filter.Offset = page(filter.Limit, filter.Offset)
+	where, args := addHistoryTimeRange("WHERE user_id = ? AND task_id = ?", []any{userID, taskID}, "scheduled_for", filter)
+	const tableRef = `scheduled_task_runs USE INDEX (idx_scheduled_task_history)`
+	var count int64
+	if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM `+tableRef+` `+where, args...); err != nil {
+		return nil, 0, err
+	}
+	query := `SELECT ` + scheduledRunColumns + ` FROM ` + tableRef + ` ` + where + ` ORDER BY scheduled_for DESC, id DESC LIMIT ? OFFSET ?`
+	pageArgs := append(append([]any{}, args...), filter.Limit, filter.Offset)
 	var runs []model.ScheduledTaskRun
-	if err := s.db.SelectContext(ctx, &runs, query, userID, taskID, limit, offset); err != nil {
-		return nil, err
+	if err := s.db.SelectContext(ctx, &runs, query, pageArgs...); err != nil {
+		return nil, 0, err
 	}
 	for i := range runs {
 		hydrateRun(&runs[i])
 	}
-	return runs, nil
+	return runs, count, nil
 }
 
 // GetOccurrence returns one authoritative occurrence.

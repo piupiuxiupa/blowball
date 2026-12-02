@@ -15,12 +15,14 @@ import (
 // configurable so tests can prove the constructor rejects the interactive
 // group.
 type fakeScheduledStore struct {
-	source   model.SessionSource
-	sessions map[string]model.Session
-	titles   map[string]model.Title
-	messages map[string][]model.Message
-	calls    map[string][]model.ToolCall
-	deleted  []string
+	source     model.SessionSource
+	sessions   map[string]model.Session
+	titles     map[string]model.Title
+	messages   map[string][]model.Message
+	calls      map[string][]model.ToolCall
+	deleted    []string
+	listFilter model.HistoryListFilter
+	listCount  int64
 }
 
 func newFakeScheduledStore() *fakeScheduledStore {
@@ -56,7 +58,8 @@ func (f *fakeScheduledStore) GetScheduledSessionByID(_ context.Context, sessionI
 	return &sess, nil
 }
 
-func (f *fakeScheduledStore) ListScheduledSessions(_ context.Context, userID, taskID string, offset, limit int) ([]mysql.SessionWithTitle, error) {
+func (f *fakeScheduledStore) ListScheduledSessions(_ context.Context, userID, taskID string, filter model.HistoryListFilter) ([]mysql.SessionWithTitle, int64, error) {
+	f.listFilter = filter
 	out := []mysql.SessionWithTitle{}
 	for _, sess := range f.sessions {
 		if sess.UserID != userID {
@@ -70,7 +73,7 @@ func (f *fakeScheduledStore) ListScheduledSessions(_ context.Context, userID, ta
 			OccurrenceID: sess.OccurrenceID, RunID: sess.RunID, Title: f.titles[sess.SessionID].Title,
 		})
 	}
-	return out, nil
+	return out, f.listCount, nil
 }
 
 func (f *fakeScheduledStore) DeleteSession(_ context.Context, sessionID string) error {
@@ -158,9 +161,13 @@ func TestScheduledSessions_ListMapsSourceAndTaskFilter(t *testing.T) {
 	store.sessions["ss-5"] = model.Session{SessionID: "ss-5", UserID: "owner", TaskID: "task-2", OccurrenceID: "occ-2", RunID: "run-2"}
 	store.sessions["ss-6"] = model.Session{SessionID: "ss-6", UserID: "other", TaskID: "task-1"}
 
-	rows, err := svc.List(ctx, "owner", "task-1", 0, 20)
+	store.listCount = 9
+	filter := model.HistoryListFilter{TimeField: "create_time", Limit: 1, Offset: 3}
+	rows, count, err := svc.List(ctx, "owner", "task-1", filter)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
+	assert.Equal(t, int64(9), count)
+	assert.Equal(t, filter, store.listFilter)
 	assert.Equal(t, model.SessionSourceScheduled, rows[0].Source)
 	assert.Equal(t, "occ-1", rows[0].OccurrenceID)
 }

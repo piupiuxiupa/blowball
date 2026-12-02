@@ -1128,6 +1128,9 @@ type ListTasksRequest struct {
 	Actor         *Actor                 `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
 	Limit         int32                  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
 	Offset        int32                  `protobuf:"varint,3,opt,name=offset,proto3" json:"offset,omitempty"`
+	StartTime     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
+	EndTime       *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	TimeField     string                 `protobuf:"bytes,6,opt,name=time_field,json=timeField,proto3" json:"time_field,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1183,10 +1186,32 @@ func (x *ListTasksRequest) GetOffset() int32 {
 	return 0
 }
 
+func (x *ListTasksRequest) GetStartTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartTime
+	}
+	return nil
+}
+
+func (x *ListTasksRequest) GetEndTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndTime
+	}
+	return nil
+}
+
+func (x *ListTasksRequest) GetTimeField() string {
+	if x != nil {
+		return x.TimeField
+	}
+	return ""
+}
+
 type ListTasksResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Tasks         []*Task                `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
 	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	Count         int64                  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1233,6 +1258,13 @@ func (x *ListTasksResponse) GetNextCursor() string {
 		return x.NextCursor
 	}
 	return ""
+}
+
+func (x *ListTasksResponse) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
 }
 
 // UpdateTaskRequest uses expected_revision for optimistic concurrency. Zero
@@ -1461,6 +1493,9 @@ type ListOccurrencesRequest struct {
 	TaskId        string                 `protobuf:"bytes,2,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
 	Offset        int32                  `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	StartTime     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=start_time,json=startTime,proto3" json:"start_time,omitempty"`
+	EndTime       *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
+	TimeField     string                 `protobuf:"bytes,7,opt,name=time_field,json=timeField,proto3" json:"time_field,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1523,10 +1558,32 @@ func (x *ListOccurrencesRequest) GetOffset() int32 {
 	return 0
 }
 
+func (x *ListOccurrencesRequest) GetStartTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartTime
+	}
+	return nil
+}
+
+func (x *ListOccurrencesRequest) GetEndTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndTime
+	}
+	return nil
+}
+
+func (x *ListOccurrencesRequest) GetTimeField() string {
+	if x != nil {
+		return x.TimeField
+	}
+	return ""
+}
+
 type ListOccurrencesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Occurrences   []*Occurrence          `protobuf:"bytes,1,rep,name=occurrences,proto3" json:"occurrences,omitempty"`
 	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	Count         int64                  `protobuf:"varint,3,opt,name=count,proto3" json:"count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1573,6 +1630,13 @@ func (x *ListOccurrencesResponse) GetNextCursor() string {
 		return x.NextCursor
 	}
 	return ""
+}
+
+func (x *ListOccurrencesResponse) GetCount() int64 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
 }
 
 // GetOccurrence is an internal read used by the Runtime to re-validate the
@@ -2681,15 +2745,21 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x05actor\x18\x01 \x01(\v2\x1c.blowball.scheduler.v1.ActorR\x05actor\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\"B\n" +
 	"\x0fGetTaskResponse\x12/\n" +
-	"\x04task\x18\x01 \x01(\v2\x1b.blowball.scheduler.v1.TaskR\x04task\"t\n" +
+	"\x04task\x18\x01 \x01(\v2\x1b.blowball.scheduler.v1.TaskR\x04task\"\x85\x02\n" +
 	"\x10ListTasksRequest\x122\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1c.blowball.scheduler.v1.ActorR\x05actor\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06offset\x18\x03 \x01(\x05R\x06offset\"g\n" +
+	"\x06offset\x18\x03 \x01(\x05R\x06offset\x129\n" +
+	"\n" +
+	"start_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x125\n" +
+	"\bend_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12\x1d\n" +
+	"\n" +
+	"time_field\x18\x06 \x01(\tR\ttimeField\"}\n" +
 	"\x11ListTasksResponse\x121\n" +
 	"\x05tasks\x18\x01 \x03(\v2\x1b.blowball.scheduler.v1.TaskR\x05tasks\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\"\xc8\x01\n" +
+	"nextCursor\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\x03R\x05count\"\xc8\x01\n" +
 	"\x11UpdateTaskRequest\x122\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1c.blowball.scheduler.v1.ActorR\x05actor\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x129\n" +
@@ -2702,16 +2772,22 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12+\n" +
 	"\x11expected_revision\x18\x03 \x01(\x03R\x10expectedRevision\"E\n" +
 	"\x12DeleteTaskResponse\x12/\n" +
-	"\x04task\x18\x01 \x01(\v2\x1b.blowball.scheduler.v1.TaskR\x04task\"\x93\x01\n" +
+	"\x04task\x18\x01 \x01(\v2\x1b.blowball.scheduler.v1.TaskR\x04task\"\xa4\x02\n" +
 	"\x16ListOccurrencesRequest\x122\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1c.blowball.scheduler.v1.ActorR\x05actor\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06offset\x18\x04 \x01(\x05R\x06offset\"\x7f\n" +
+	"\x06offset\x18\x04 \x01(\x05R\x06offset\x129\n" +
+	"\n" +
+	"start_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tstartTime\x125\n" +
+	"\bend_time\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12\x1d\n" +
+	"\n" +
+	"time_field\x18\a \x01(\tR\ttimeField\"\x95\x01\n" +
 	"\x17ListOccurrencesResponse\x12C\n" +
 	"\voccurrences\x18\x01 \x03(\v2!.blowball.scheduler.v1.OccurrenceR\voccurrences\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
-	"nextCursor\";\n" +
+	"nextCursor\x12\x14\n" +
+	"\x05count\x18\x03 \x01(\x03R\x05count\";\n" +
 	"\x14GetOccurrenceRequest\x12#\n" +
 	"\roccurrence_id\x18\x01 \x01(\tR\foccurrenceId\"Z\n" +
 	"\x15GetOccurrenceResponse\x12A\n" +
@@ -2890,60 +2966,64 @@ var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
 	2,  // 19: blowball.scheduler.v1.GetTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
 	5,  // 20: blowball.scheduler.v1.GetTaskResponse.task:type_name -> blowball.scheduler.v1.Task
 	2,  // 21: blowball.scheduler.v1.ListTasksRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	5,  // 22: blowball.scheduler.v1.ListTasksResponse.tasks:type_name -> blowball.scheduler.v1.Task
-	2,  // 23: blowball.scheduler.v1.UpdateTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	4,  // 24: blowball.scheduler.v1.UpdateTaskRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
-	5,  // 25: blowball.scheduler.v1.UpdateTaskResponse.task:type_name -> blowball.scheduler.v1.Task
-	2,  // 26: blowball.scheduler.v1.DeleteTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	5,  // 27: blowball.scheduler.v1.DeleteTaskResponse.task:type_name -> blowball.scheduler.v1.Task
-	2,  // 28: blowball.scheduler.v1.ListOccurrencesRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	6,  // 29: blowball.scheduler.v1.ListOccurrencesResponse.occurrences:type_name -> blowball.scheduler.v1.Occurrence
-	6,  // 30: blowball.scheduler.v1.GetOccurrenceResponse.occurrence:type_name -> blowball.scheduler.v1.Occurrence
-	7,  // 31: blowball.scheduler.v1.AuthorizeStartResponse.grant:type_name -> blowball.scheduler.v1.StartGrant
-	7,  // 32: blowball.scheduler.v1.GetStartGrantResponse.grant:type_name -> blowball.scheduler.v1.StartGrant
-	2,  // 33: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	4,  // 34: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
-	2,  // 35: blowball.scheduler.v1.ValidateResourceBindingRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	2,  // 36: blowball.scheduler.v1.GetResourceVersionRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	9,  // 37: blowball.scheduler.v1.GetResourceVersionResponse.version:type_name -> blowball.scheduler.v1.ResourceVersion
-	2,  // 38: blowball.scheduler.v1.GetResourceDraftRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	8,  // 39: blowball.scheduler.v1.GetResourceDraftResponse.files:type_name -> blowball.scheduler.v1.ResourceFile
-	2,  // 40: blowball.scheduler.v1.PublishResourceRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	10, // 41: blowball.scheduler.v1.SchedulerService.CreateTask:input_type -> blowball.scheduler.v1.CreateTaskRequest
-	12, // 42: blowball.scheduler.v1.SchedulerService.GetTask:input_type -> blowball.scheduler.v1.GetTaskRequest
-	14, // 43: blowball.scheduler.v1.SchedulerService.ListTasks:input_type -> blowball.scheduler.v1.ListTasksRequest
-	16, // 44: blowball.scheduler.v1.SchedulerService.UpdateTask:input_type -> blowball.scheduler.v1.UpdateTaskRequest
-	18, // 45: blowball.scheduler.v1.SchedulerService.DeleteTask:input_type -> blowball.scheduler.v1.DeleteTaskRequest
-	20, // 46: blowball.scheduler.v1.SchedulerService.ListOccurrences:input_type -> blowball.scheduler.v1.ListOccurrencesRequest
-	22, // 47: blowball.scheduler.v1.SchedulerService.GetOccurrence:input_type -> blowball.scheduler.v1.GetOccurrenceRequest
-	24, // 48: blowball.scheduler.v1.SchedulerService.AuthorizeStart:input_type -> blowball.scheduler.v1.AuthorizeStartRequest
-	26, // 49: blowball.scheduler.v1.SchedulerService.GetStartGrant:input_type -> blowball.scheduler.v1.GetStartGrantRequest
-	28, // 50: blowball.scheduler.v1.SchedulerService.GetResourceReferences:input_type -> blowball.scheduler.v1.GetResourceReferencesRequest
-	30, // 51: blowball.scheduler.v1.SchedulerControlService.ValidateTaskActorAndConfig:input_type -> blowball.scheduler.v1.ValidateTaskActorAndConfigRequest
-	32, // 52: blowball.scheduler.v1.SchedulerControlService.ValidateResourceBinding:input_type -> blowball.scheduler.v1.ValidateResourceBindingRequest
-	34, // 53: blowball.scheduler.v1.SchedulerControlService.GetResourceVersion:input_type -> blowball.scheduler.v1.GetResourceVersionRequest
-	36, // 54: blowball.scheduler.v1.SchedulerControlService.GetResourceDraft:input_type -> blowball.scheduler.v1.GetResourceDraftRequest
-	38, // 55: blowball.scheduler.v1.SchedulerControlService.PublishResource:input_type -> blowball.scheduler.v1.PublishResourceRequest
-	11, // 56: blowball.scheduler.v1.SchedulerService.CreateTask:output_type -> blowball.scheduler.v1.CreateTaskResponse
-	13, // 57: blowball.scheduler.v1.SchedulerService.GetTask:output_type -> blowball.scheduler.v1.GetTaskResponse
-	15, // 58: blowball.scheduler.v1.SchedulerService.ListTasks:output_type -> blowball.scheduler.v1.ListTasksResponse
-	17, // 59: blowball.scheduler.v1.SchedulerService.UpdateTask:output_type -> blowball.scheduler.v1.UpdateTaskResponse
-	19, // 60: blowball.scheduler.v1.SchedulerService.DeleteTask:output_type -> blowball.scheduler.v1.DeleteTaskResponse
-	21, // 61: blowball.scheduler.v1.SchedulerService.ListOccurrences:output_type -> blowball.scheduler.v1.ListOccurrencesResponse
-	23, // 62: blowball.scheduler.v1.SchedulerService.GetOccurrence:output_type -> blowball.scheduler.v1.GetOccurrenceResponse
-	25, // 63: blowball.scheduler.v1.SchedulerService.AuthorizeStart:output_type -> blowball.scheduler.v1.AuthorizeStartResponse
-	27, // 64: blowball.scheduler.v1.SchedulerService.GetStartGrant:output_type -> blowball.scheduler.v1.GetStartGrantResponse
-	29, // 65: blowball.scheduler.v1.SchedulerService.GetResourceReferences:output_type -> blowball.scheduler.v1.GetResourceReferencesResponse
-	31, // 66: blowball.scheduler.v1.SchedulerControlService.ValidateTaskActorAndConfig:output_type -> blowball.scheduler.v1.ValidateTaskActorAndConfigResponse
-	33, // 67: blowball.scheduler.v1.SchedulerControlService.ValidateResourceBinding:output_type -> blowball.scheduler.v1.ValidateResourceBindingResponse
-	35, // 68: blowball.scheduler.v1.SchedulerControlService.GetResourceVersion:output_type -> blowball.scheduler.v1.GetResourceVersionResponse
-	37, // 69: blowball.scheduler.v1.SchedulerControlService.GetResourceDraft:output_type -> blowball.scheduler.v1.GetResourceDraftResponse
-	39, // 70: blowball.scheduler.v1.SchedulerControlService.PublishResource:output_type -> blowball.scheduler.v1.PublishResourceResponse
-	56, // [56:71] is the sub-list for method output_type
-	41, // [41:56] is the sub-list for method input_type
-	41, // [41:41] is the sub-list for extension type_name
-	41, // [41:41] is the sub-list for extension extendee
-	0,  // [0:41] is the sub-list for field type_name
+	40, // 22: blowball.scheduler.v1.ListTasksRequest.start_time:type_name -> google.protobuf.Timestamp
+	40, // 23: blowball.scheduler.v1.ListTasksRequest.end_time:type_name -> google.protobuf.Timestamp
+	5,  // 24: blowball.scheduler.v1.ListTasksResponse.tasks:type_name -> blowball.scheduler.v1.Task
+	2,  // 25: blowball.scheduler.v1.UpdateTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	4,  // 26: blowball.scheduler.v1.UpdateTaskRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
+	5,  // 27: blowball.scheduler.v1.UpdateTaskResponse.task:type_name -> blowball.scheduler.v1.Task
+	2,  // 28: blowball.scheduler.v1.DeleteTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	5,  // 29: blowball.scheduler.v1.DeleteTaskResponse.task:type_name -> blowball.scheduler.v1.Task
+	2,  // 30: blowball.scheduler.v1.ListOccurrencesRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	40, // 31: blowball.scheduler.v1.ListOccurrencesRequest.start_time:type_name -> google.protobuf.Timestamp
+	40, // 32: blowball.scheduler.v1.ListOccurrencesRequest.end_time:type_name -> google.protobuf.Timestamp
+	6,  // 33: blowball.scheduler.v1.ListOccurrencesResponse.occurrences:type_name -> blowball.scheduler.v1.Occurrence
+	6,  // 34: blowball.scheduler.v1.GetOccurrenceResponse.occurrence:type_name -> blowball.scheduler.v1.Occurrence
+	7,  // 35: blowball.scheduler.v1.AuthorizeStartResponse.grant:type_name -> blowball.scheduler.v1.StartGrant
+	7,  // 36: blowball.scheduler.v1.GetStartGrantResponse.grant:type_name -> blowball.scheduler.v1.StartGrant
+	2,  // 37: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	4,  // 38: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
+	2,  // 39: blowball.scheduler.v1.ValidateResourceBindingRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	2,  // 40: blowball.scheduler.v1.GetResourceVersionRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	9,  // 41: blowball.scheduler.v1.GetResourceVersionResponse.version:type_name -> blowball.scheduler.v1.ResourceVersion
+	2,  // 42: blowball.scheduler.v1.GetResourceDraftRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	8,  // 43: blowball.scheduler.v1.GetResourceDraftResponse.files:type_name -> blowball.scheduler.v1.ResourceFile
+	2,  // 44: blowball.scheduler.v1.PublishResourceRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	10, // 45: blowball.scheduler.v1.SchedulerService.CreateTask:input_type -> blowball.scheduler.v1.CreateTaskRequest
+	12, // 46: blowball.scheduler.v1.SchedulerService.GetTask:input_type -> blowball.scheduler.v1.GetTaskRequest
+	14, // 47: blowball.scheduler.v1.SchedulerService.ListTasks:input_type -> blowball.scheduler.v1.ListTasksRequest
+	16, // 48: blowball.scheduler.v1.SchedulerService.UpdateTask:input_type -> blowball.scheduler.v1.UpdateTaskRequest
+	18, // 49: blowball.scheduler.v1.SchedulerService.DeleteTask:input_type -> blowball.scheduler.v1.DeleteTaskRequest
+	20, // 50: blowball.scheduler.v1.SchedulerService.ListOccurrences:input_type -> blowball.scheduler.v1.ListOccurrencesRequest
+	22, // 51: blowball.scheduler.v1.SchedulerService.GetOccurrence:input_type -> blowball.scheduler.v1.GetOccurrenceRequest
+	24, // 52: blowball.scheduler.v1.SchedulerService.AuthorizeStart:input_type -> blowball.scheduler.v1.AuthorizeStartRequest
+	26, // 53: blowball.scheduler.v1.SchedulerService.GetStartGrant:input_type -> blowball.scheduler.v1.GetStartGrantRequest
+	28, // 54: blowball.scheduler.v1.SchedulerService.GetResourceReferences:input_type -> blowball.scheduler.v1.GetResourceReferencesRequest
+	30, // 55: blowball.scheduler.v1.SchedulerControlService.ValidateTaskActorAndConfig:input_type -> blowball.scheduler.v1.ValidateTaskActorAndConfigRequest
+	32, // 56: blowball.scheduler.v1.SchedulerControlService.ValidateResourceBinding:input_type -> blowball.scheduler.v1.ValidateResourceBindingRequest
+	34, // 57: blowball.scheduler.v1.SchedulerControlService.GetResourceVersion:input_type -> blowball.scheduler.v1.GetResourceVersionRequest
+	36, // 58: blowball.scheduler.v1.SchedulerControlService.GetResourceDraft:input_type -> blowball.scheduler.v1.GetResourceDraftRequest
+	38, // 59: blowball.scheduler.v1.SchedulerControlService.PublishResource:input_type -> blowball.scheduler.v1.PublishResourceRequest
+	11, // 60: blowball.scheduler.v1.SchedulerService.CreateTask:output_type -> blowball.scheduler.v1.CreateTaskResponse
+	13, // 61: blowball.scheduler.v1.SchedulerService.GetTask:output_type -> blowball.scheduler.v1.GetTaskResponse
+	15, // 62: blowball.scheduler.v1.SchedulerService.ListTasks:output_type -> blowball.scheduler.v1.ListTasksResponse
+	17, // 63: blowball.scheduler.v1.SchedulerService.UpdateTask:output_type -> blowball.scheduler.v1.UpdateTaskResponse
+	19, // 64: blowball.scheduler.v1.SchedulerService.DeleteTask:output_type -> blowball.scheduler.v1.DeleteTaskResponse
+	21, // 65: blowball.scheduler.v1.SchedulerService.ListOccurrences:output_type -> blowball.scheduler.v1.ListOccurrencesResponse
+	23, // 66: blowball.scheduler.v1.SchedulerService.GetOccurrence:output_type -> blowball.scheduler.v1.GetOccurrenceResponse
+	25, // 67: blowball.scheduler.v1.SchedulerService.AuthorizeStart:output_type -> blowball.scheduler.v1.AuthorizeStartResponse
+	27, // 68: blowball.scheduler.v1.SchedulerService.GetStartGrant:output_type -> blowball.scheduler.v1.GetStartGrantResponse
+	29, // 69: blowball.scheduler.v1.SchedulerService.GetResourceReferences:output_type -> blowball.scheduler.v1.GetResourceReferencesResponse
+	31, // 70: blowball.scheduler.v1.SchedulerControlService.ValidateTaskActorAndConfig:output_type -> blowball.scheduler.v1.ValidateTaskActorAndConfigResponse
+	33, // 71: blowball.scheduler.v1.SchedulerControlService.ValidateResourceBinding:output_type -> blowball.scheduler.v1.ValidateResourceBindingResponse
+	35, // 72: blowball.scheduler.v1.SchedulerControlService.GetResourceVersion:output_type -> blowball.scheduler.v1.GetResourceVersionResponse
+	37, // 73: blowball.scheduler.v1.SchedulerControlService.GetResourceDraft:output_type -> blowball.scheduler.v1.GetResourceDraftResponse
+	39, // 74: blowball.scheduler.v1.SchedulerControlService.PublishResource:output_type -> blowball.scheduler.v1.PublishResourceResponse
+	60, // [60:75] is the sub-list for method output_type
+	45, // [45:60] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_scheduler_v1_scheduler_proto_init() }
