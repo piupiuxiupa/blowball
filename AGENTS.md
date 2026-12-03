@@ -20,6 +20,8 @@ The api-only session context-usage endpoint reads exactly the newest MySQL `turn
 
 The message request's `output_format` is a conditional current-turn preference (`auto|html|docx|pptx|pdf|xlsx|md`; empty/omitted = auto), never a document-generation trigger or session default. Validate before queue writes/attachment claims, snapshot the semantic value in the queue, and pass it through turn-scoped context to root `Confucius`. The real model user message remains raw; the following latest `current_status` carries the controlled preference block. Only that latest block is active; no block means auto even if older replayed statuses contain concrete choices. Canonical storage, history, titles, and memory use raw `content`; compaction preserves the turn preference in the rebuilt latest status and reserves its tokens. Artifact links and version finalization are unchanged, and auto has no fixed HTML default.
 
+`GET /api/v1/sessions/search` is api-only, owner-scoped ngram FULLTEXT search over live ordinary user/root-Confucius body rows. It returns one latest representative match per session with a rune-safe plain-text snippet (maximum 240 runes), stable `(update_time, session_id)` keyset pagination, an always-present empty final `next_cursor`, and no exact count. Validate q/limit/cursor before storage, keep the fixed five-second deadline, and never use `%LIKE%`, Redis, scheduled/deleted tables or per-session N+1 reads.
+
 ## Build, Test, and Development Commands
 
 ```bash
@@ -35,7 +37,7 @@ go test ./pkg/agent/ -run TestName
 go test ./test/integration/...
 ```
 
-For existing databases, apply new SQL migrations manually; the Docker initdb mount only runs on first initialization.
+For existing databases, apply new SQL migrations manually; the Docker initdb mount only runs on first initialization. Session content search requires manual 036 application and a real-MySQL 8.0 `EXPLAIN ANALYZE` performance gate before rollout; see `docs/session-content-search.md`.
 
 ## Coding Style & Naming Conventions
 

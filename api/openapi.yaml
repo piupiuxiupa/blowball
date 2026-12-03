@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: blowball Multi-Agent Backend API
-  version: "1.4.0"
+  version: "1.5.0"
   description: |
     HTTP API surface for the blowball multi-agent backend.
 
@@ -27,6 +27,10 @@ info:
     1.4.0 — BREAKING: ordinary `GET /api/v1/sessions` defaults to 20 entries.
     Ordinary/scheduled sessions, tasks, and runs add exact count plus optional
     half-open RFC3339 time filters; time_field also selects descending order.
+
+    1.5.0 — authenticated session content search (`GET /api/v1/sessions/search`)
+    with MySQL ngram full-text matching, session-level stable keyset pagination,
+    and bounded plain-text snippets; no exact count is returned.
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -139,6 +143,38 @@ components:
         count: {type: integer, format: int64, description: Exact matching total before pagination., example: 25}
         limit: {type: integer, default: 20, example: 20}
         offset: {type: integer, default: 0, example: 0}
+    SessionContentSearchMatch:
+      type: object
+      required: [message_id, trace_id, msg_index, msg_time, role, snippet]
+      properties:
+        message_id: {type: integer, format: int64}
+        trace_id: {type: string}
+        msg_index: {type: integer}
+        msg_time: {type: string, format: date-time}
+        role: {type: string, enum: [user, assistant]}
+        snippet:
+          type: string
+          maxLength: 240
+          description: Bounded plain-text excerpt. No HTML highlighting is generated.
+    SessionContentSearchEntry:
+      type: object
+      required: [session_id, title, update_time, match]
+      properties:
+        session_id: {type: string}
+        title: {type: string}
+        update_time: {type: string, format: date-time}
+        match: {$ref: '#/components/schemas/SessionContentSearchMatch'}
+    SessionContentSearchResponse:
+      type: object
+      required: [sessions, limit, next_cursor]
+      properties:
+        sessions:
+          type: array
+          items: {$ref: '#/components/schemas/SessionContentSearchEntry'}
+        limit: {type: integer, minimum: 1, maximum: 100, default: 20}
+        next_cursor:
+          type: string
+          description: Opaque next-page token; always present and empty on the last page.
     SessionQueueEntry:
       type: object
       required: [run_id, content, model, enqueued_at]
@@ -2100,6 +2136,66 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CreateSessionResponse'}
+        '500':
+          $ref: '#/components/responses/Internal'
+  /api/v1/sessions/search:
+    get:
+      tags: [Session]
+      summary: Search the authenticated user's ordinary session contents.
+      operationId: searchSessionContent
+      description: >-
+        Searches user messages and root Confucius assistant body rows with the
+        MySQL ngram FULLTEXT index. This is full-text keyword matching, not
+        arbitrary substring, pinyin, or semantic search. Sub-agent, reasoning,
+        tool, scheduled, and deleted content are excluded. Results are deduplicated
+        by session and ordered by update_time/session_id descending. The opaque
+        cursor is bound to the trimmed q and the previous result's sort tuple;
+        no exact count is computed. Snippets are plain text and at most 240 runes.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 100}
+          description: Trimmed query containing 2–100 Unicode runes.
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - name: cursor
+          in: query
+          schema: {type: string}
+          description: Omit for the first page; reuse only with the same q.
+      responses:
+        '200':
+          description: One representative match per session.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SessionContentSearchResponse'}
+              examples:
+                populated:
+                  value:
+                    limit: 20
+                    next_cursor: eyJ2IjoxfQ
+                    sessions:
+                      - session_id: sess_1
+                        title: Quarterly planning
+                        update_time: "2026-12-03T14:00:00Z"
+                        match:
+                          message_id: 42
+                          trace_id: 018f9b8a-7c1a-7e6a-8e6a-6c1a7c1a7c1a
+                          msg_index: 1
+                          msg_time: "2026-12-03T13:59:00.123Z"
+                          role: assistant
+                          snippet: "…near the 季度报告 match…"
+                empty: {value: {sessions: [], limit: 20, next_cursor: ""}}
+        '400':
+          description: INVALID_SEARCH_QUERY, INVALID_SEARCH_LIMIT, or INVALID_SEARCH_CURSOR.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '401':
+          description: Authentication required.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '503':
+          description: SEARCH_UNAVAILABLE; the fixed five-second search deadline was exceeded or canceled.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '500':
           $ref: '#/components/responses/Internal'
   /api/v1/sessions/{session_id}:

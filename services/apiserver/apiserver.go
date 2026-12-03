@@ -89,6 +89,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService) handler.RouteDeps {
 		QueryTokenAuthMW:                 middleware.QueryTokenAuthMiddleware(cfg.JWT.Secret),
 		Login:                            authHandler.Login,
 		SessionList:                      sessionHandler.ListSessions,
+		SessionContentSearch:             sessionHandler.SearchSessionContent,
 		SessionCreate:                    sessionHandler.CreateSession,
 		SessionGet:                       sessionHandler.GetSession,
 		SessionContextUsage:              sessionHandler.GetContextUsage,

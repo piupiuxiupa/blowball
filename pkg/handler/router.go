@@ -33,6 +33,9 @@ type RouteDeps struct {
 	// SessionList handles GET /api/v1/sessions. Required.
 	SessionList gin.HandlerFunc
 
+	// SessionContentSearch handles GET /api/v1/sessions/search. API-only.
+	SessionContentSearch gin.HandlerFunc
+
 	// SessionCreate handles POST /api/v1/sessions. Required.
 	SessionCreate gin.HandlerFunc
 
@@ -245,6 +248,8 @@ func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 
 	authed.GET("/sessions", deps.SessionList)
 	authed.POST("/sessions", deps.SessionCreate)
+	// Static search must fork before :session_id so "search" is never a detail ID.
+	authed.GET("/sessions/search", deps.SessionContentSearch)
 	authed.GET("/sessions/:session_id", deps.SessionGet)
 	authed.GET("/sessions/:session_id/context-usage", deps.SessionContextUsage)
 	authed.GET("/sessions/:session_id/queue", deps.SessionQueue)
