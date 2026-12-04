@@ -130,6 +130,44 @@ Confucius SHALL 实现多轮 tool-calling 循环，循环在 LLM 返回 finish_r
 - **WHEN** turn 解析的目录条目未启用 `length_continue`，某回合返回 `finish_reason=length`
 - **THEN** 循环按改动前行为终止（含 `length` 携带 tool_calls 时 `shouldDispatchToolCalls` 的 WARN + terminal 处理），不追加任何续写脚手架
 
+### Requirement: Selected-artifact final-round correction
+
+Confucius SHALL 在自然成功返回前执行 `artifact-format-enforcement` 定义的 turn-scoped 检查。需要纠正时，root loop SHALL 把服务端纠正指令加入当前 round 并继续既有 tool-enabled 循环，而不是发 done；纠正后仍不匹配 SHALL 通过现有错误返回路径产生 agent_end 和 done.meta.usage.error。该分支 SHALL 复用正常 usage 累积、上下文预算、取消和 round-cap 保护，不得另建无限重试循环。
+
+#### Scenario: 自然终止前先通过产物门禁
+
+- **WHEN** Confucius 收到无 tool_calls 的最终响应且当前 turn 选择了具体 output_format
+- **THEN** 在返回最终内容前先执行产物检查；需要产物但目标缺失时进入一次纠正而非立即自然终止
+
+#### Scenario: 纠正使用正常轮次与用量归因
+
+- **WHEN** 产物纠正触发文件工具和后续最终回复
+- **THEN** 这些调用按 Confucius 正常 round 处理并累积 usage，max_rounds、compaction、retry 和 cancel 行为保持有效
+
+#### Scenario: 辅助意图调用不改变主对话上下文测量
+
+- **WHEN** Confucius 为无链接回复调用 needs_artifact
+- **THEN** 该调用计入 Confucius/turn usage 和 raw capture，但不作为 LastRoundContextTokens 的主对话最终轮次
+
+### Requirement: Root user-interaction synthetic tool orchestration
+
+Confucius SHALL 在现有 spawn_subagent、update_plan 之外识别 `user-interaction-tools` 能力定义的 clarification 与 suggest_follow_ups，并在普通 registry dispatch 前处理。接受 clarification 后 SHALL 绕过“工具结果后继续请求模型”的通常路径，直接以 awaiting-clarification 成功终态结束；记录 suggest_follow_ups 后 SHALL 继续正常工具循环，直到成功最终回复才发射事件。两个分支 SHALL 保持既有 token usage、工具持久化、取消与 round-cap 语义。
+
+#### Scenario: Clarification 不再触发额外模型轮次
+
+- **WHEN** 当前 assistant round 的唯一调用是被接受的 clarification
+- **THEN** 系统写入工具结果后直接结束 root Run，不把 awaiting_user 结果再发送给模型生成第二份回答
+
+#### Scenario: Follow-ups 不改变工具循环
+
+- **WHEN** Confucius 接受 suggest_follow_ups
+- **THEN** 工具结果作为 role=tool 消息追加，模型继续生成最终回复，建议仅在成功终轮发射
+
+#### Scenario: 非交互场景不进入用户交互分支
+
+- **WHEN** 子 Agent 或 scheduled turn 的模型伪造同名工具调用
+- **THEN** 系统按未知工具返回错误，不暂停调度、不设置 awaiting 标志、不产生用户交互事件
+
 ### Requirement: Token usage observability
 系统 SHALL 在每次请求的 done 事件中发射 per-agent token 用量拆分，并按 `turn-cost-tracking` 能力持久化。done 事件 `Meta.usage` SHALL 采用嵌套形状 `{total, by_agent, meta}`，其中 `by_agent` 按每个参与 agent（Confucius 及其调度的子 agent）拆分 prompt_tokens/completion_tokens/total_tokens/reasoning_tokens。
 
