@@ -24,6 +24,8 @@ The message request's `output_format` is a conditional current-turn preference (
 
 For concrete formats, a natural successful root turn runs the artifact service's side-effect-free `Inspect` before finalization. A valid case-insensitive target extension passes; declared but invalid/wrong links mismatch directly; completely undeclared output gets one 128-token, 30s, no-tools `needs_artifact` classification. Intent/validator failure is WARN + fail-open with top-level `done.meta.artifact_validation_skipped=true`. One mismatch emits `agent_error{error_code:artifact_format_mismatch,retry:true}` and appends one hidden synthetic correction without resetting round/context/retry/cancellation budgets; another mismatch is terminal and sets `done.meta.usage.error`. FinalizeTurn runs once after the final decision, including actual valid artifacts on terminal failure. The hidden correction creates no MySQL user row; the recoverable error row uses existing `messages.status=artifact_format_retry`, and incremental/terminal persistence keeps the draft, tool pairs, and corrected reply in distinct rounds.
 
+`GET /api/v1/sessions/search` is api-only, owner-scoped ngram FULLTEXT search over live ordinary user/root-Confucius body rows. It returns one latest representative match per session with a rune-safe plain-text snippet (maximum 240 runes), stable `(update_time, session_id)` keyset pagination, an always-present empty final `next_cursor`, and no exact count. Validate q/limit/cursor before storage, keep the fixed five-second deadline, and never use `%LIKE%`, Redis, scheduled/deleted tables or per-session N+1 reads.
+
 ## Build, Test, and Development Commands
 
 ```bash
@@ -39,7 +41,7 @@ go test ./pkg/agent/ -run TestName
 go test ./test/integration/...
 ```
 
-For existing databases, apply new SQL migrations manually; the Docker initdb mount only runs on first initialization.
+For existing databases, apply new SQL migrations manually; the Docker initdb mount only runs on first initialization. Session content search requires manual 036 application and a real-MySQL 8.0 `EXPLAIN ANALYZE` performance gate before rollout; see `docs/session-content-search.md`.
 
 ## Coding Style & Naming Conventions
 

@@ -125,27 +125,35 @@ func (s *stubOrchestrator) Handle(ctx context.Context, workspaceRoot, userID str
 // we re-declare minimal fakes here that satisfy service.MySQLStore /
 // service.RedisStore / service.FSStore.
 type handlerFakeMySQL struct {
-	mu                  sync.Mutex
-	createSessionCalls  int
-	createSessionArg    model.Session
-	createSessionErr    error
-	getSessionByIDFound *model.Session
-	getSessionIDErr     error
-	deleteSessionCalls  int
-	deleteSessionArg    string
-	deleteSessionErr    error
-	listSessionsRows    []mysqlstore.SessionWithTitle
-	listSessionsErr     error
-	listSessionsCalls   int
-	listSessionsCount   int64
-	listSessionsFilter  model.HistoryListFilter
-	getTitleFound       *model.Title
-	getTitleErr         error
-	upsertTitleCalls    int
-	upsertTitleArg      model.Title
-	appendMessagesCalls int
-	appendMessagesArg   []model.Message
-	appendMessagesErr   error
+	mu                              sync.Mutex
+	createSessionCalls              int
+	createSessionArg                model.Session
+	createSessionErr                error
+	getSessionByIDFound             *model.Session
+	getSessionIDErr                 error
+	deleteSessionCalls              int
+	deleteSessionArg                string
+	deleteSessionErr                error
+	listSessionsRows                []mysqlstore.SessionWithTitle
+	listSessionsErr                 error
+	listSessionsCalls               int
+	listSessionsCount               int64
+	listSessionsFilter              model.HistoryListFilter
+	searchSessionContentRows        []model.SessionContentSearchResult
+	searchSessionContentNext        string
+	searchSessionContentErr         error
+	searchSessionContentCalls       int
+	searchSessionContentUserID      string
+	searchSessionContentParams      model.SessionContentSearchParams
+	searchSessionContentDeadline    time.Time
+	searchSessionContentHasDeadline bool
+	getTitleFound                   *model.Title
+	getTitleErr                     error
+	upsertTitleCalls                int
+	upsertTitleArg                  model.Title
+	appendMessagesCalls             int
+	appendMessagesArg               []model.Message
+	appendMessagesErr               error
 	// appendMessagesErrFirst fails only the first N AppendMessages calls
 	// (harden-turn-persistence: send-time dual failure, turn-end recovery).
 	appendMessagesErrFirst int
@@ -227,6 +235,20 @@ func (m *handlerFakeMySQL) ListSessionsWithTitle(_ context.Context, _ string, fi
 	out := make([]mysqlstore.SessionWithTitle, len(m.listSessionsRows))
 	copy(out, m.listSessionsRows)
 	return out, m.listSessionsCount, nil
+}
+func (m *handlerFakeMySQL) SearchSessionContent(ctx context.Context, userID string, params model.SessionContentSearchParams) ([]model.SessionContentSearchResult, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.searchSessionContentCalls++
+	m.searchSessionContentUserID = userID
+	m.searchSessionContentParams = params
+	m.searchSessionContentDeadline, m.searchSessionContentHasDeadline = ctx.Deadline()
+	if m.searchSessionContentErr != nil {
+		return nil, "", m.searchSessionContentErr
+	}
+	out := make([]model.SessionContentSearchResult, len(m.searchSessionContentRows))
+	copy(out, m.searchSessionContentRows)
+	return out, m.searchSessionContentNext, nil
 }
 func (m *handlerFakeMySQL) UpsertTitle(_ context.Context, t model.Title) error {
 	m.mu.Lock()

@@ -35,6 +35,16 @@ type fakeMySQLStore struct {
 	listSessionsWithTitleCount  int64
 	listSessionsWithTitleFilter model.HistoryListFilter
 
+	searchSessionContentRows        []model.SessionContentSearchResult
+	searchSessionContentNext        string
+	searchSessionContentErr         error
+	searchSessionContentCalls       int
+	searchSessionContentUserID      string
+	searchSessionContentParams      model.SessionContentSearchParams
+	searchSessionContentContext     context.Context
+	searchSessionContentDeadline    time.Time
+	searchSessionContentHasDeadline bool
+
 	upsertTitleCalls int
 	upsertTitleArg   model.Title
 	upsertTitleErr   error
@@ -137,6 +147,22 @@ func (f *fakeMySQLStore) ListSessionsWithTitle(_ context.Context, userID string,
 	out := make([]mysqlstore.SessionWithTitle, len(f.listSessionsWithTitleRows))
 	copy(out, f.listSessionsWithTitleRows)
 	return out, f.listSessionsWithTitleCount, nil
+}
+
+func (f *fakeMySQLStore) SearchSessionContent(ctx context.Context, userID string, params model.SessionContentSearchParams) ([]model.SessionContentSearchResult, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.searchSessionContentCalls++
+	f.searchSessionContentUserID = userID
+	f.searchSessionContentParams = params
+	f.searchSessionContentContext = ctx
+	f.searchSessionContentDeadline, f.searchSessionContentHasDeadline = ctx.Deadline()
+	if f.searchSessionContentErr != nil {
+		return nil, "", f.searchSessionContentErr
+	}
+	out := make([]model.SessionContentSearchResult, len(f.searchSessionContentRows))
+	copy(out, f.searchSessionContentRows)
+	return out, f.searchSessionContentNext, nil
 }
 
 // UpsertTitle records the call AND mirrors the AI upsert's SQL manual-guard

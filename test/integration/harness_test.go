@@ -452,6 +452,10 @@ func (m *memoryMySQL) UpdateSessionTime(_ context.Context, sessionID string) err
 	return nil
 }
 
+func (m *memoryMySQL) SearchSessionContent(_ context.Context, _ string, _ model.SessionContentSearchParams) ([]model.SessionContentSearchResult, string, error) {
+	return []model.SessionContentSearchResult{}, "", nil
+}
+
 func (m *memoryMySQL) ListSessionsWithTitle(_ context.Context, userID string, filter model.HistoryListFilter) ([]mysqlstore.SessionWithTitle, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -23,6 +23,7 @@ type MySQLStore interface {
 	DeleteSession(ctx context.Context, sessionID string) error
 	UpdateSessionTime(ctx context.Context, sessionID string) error
 	ListSessionsWithTitle(ctx context.Context, userID string, filter model.HistoryListFilter) ([]mysql.SessionWithTitle, int64, error)
+	SearchSessionContent(ctx context.Context, userID string, params model.SessionContentSearchParams) ([]model.SessionContentSearchResult, string, error)
 	UpsertTitle(ctx context.Context, t model.Title) error
 	UpsertTitleManual(ctx context.Context, t model.Title) error
 	GetTitle(ctx context.Context, sessionID string) (*model.Title, error)
