@@ -19,11 +19,24 @@ func TestBuildConfuciusToolsJSON_RootSyntheticTools(t *testing.T) {
 		} `json:"function"`
 	}
 	require.NoError(t, json.Unmarshal(data, &tools))
-	require.Len(t, tools, 2)
+	require.Len(t, tools, 4)
 	assert.Equal(t, SpawnSubagentTool, tools[0].Function.Name)
 	assert.Equal(t, SpawnSubagentDescription, tools[0].Function.Description)
 	assert.Equal(t, UpdatePlanTool, tools[1].Function.Name)
 	assert.Equal(t, UpdatePlanDescription, tools[1].Function.Description)
+	assert.Equal(t, ClarificationTool, tools[2].Function.Name)
+	assert.Equal(t, ClarificationDescription, tools[2].Function.Description)
+	assert.Equal(t, SuggestFollowUpsTool, tools[3].Function.Name)
+	assert.Equal(t, SuggestFollowUpsDescription, tools[3].Function.Description)
+}
+
+func TestBuildConfuciusToolsJSON_ScheduledExcludesUserInteractions(t *testing.T) {
+	data, err := buildConfuciusToolsJSONForSource(nil, nil, 0, false)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), SpawnSubagentTool)
+	assert.Contains(t, string(data), UpdatePlanTool)
+	assert.NotContains(t, string(data), ClarificationTool)
+	assert.NotContains(t, string(data), SuggestFollowUpsTool)
 }
 
 func TestBuildSubAgentToolsJSON_DepthControlsSpawn(t *testing.T) {
@@ -31,9 +44,13 @@ func TestBuildSubAgentToolsJSON_DepthControlsSpawn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(withSpawn), SpawnSubagentTool)
 	assert.NotContains(t, string(withSpawn), UpdatePlanTool)
+	assert.NotContains(t, string(withSpawn), ClarificationTool)
+	assert.NotContains(t, string(withSpawn), SuggestFollowUpsTool)
 
 	withoutSpawn, err := buildSubAgentToolsJSON(nil, nil, false, 100)
 	require.NoError(t, err)
 	assert.NotContains(t, string(withoutSpawn), SpawnSubagentTool)
 	assert.NotContains(t, string(withoutSpawn), UpdatePlanTool)
+	assert.NotContains(t, string(withoutSpawn), ClarificationTool)
+	assert.NotContains(t, string(withoutSpawn), SuggestFollowUpsTool)
 }

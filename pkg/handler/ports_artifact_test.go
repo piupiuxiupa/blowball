@@ -17,14 +17,20 @@ import (
 // sequence.
 type fakeInnerRunner struct {
 	emit []stream.StreamEvent
+	done *stream.StreamEvent
+	err  error
 }
 
 func (f *fakeInnerRunner) Handle(_ context.Context, _, _ string, _ []agent.Message, hub *stream.Hub, _ agent.RoundHook, _ agent.ModelOverride) error {
 	for _, e := range f.emit {
 		hub.Send(e)
 	}
-	hub.Send(stream.DoneEvent(map[string]any{"total": map[string]any{"total_tokens": 1}}))
-	return nil
+	done := stream.DoneEvent(map[string]any{"total": map[string]any{"total_tokens": 1}})
+	if f.done != nil {
+		done = *f.done
+	}
+	hub.Send(done)
+	return f.err
 }
 
 // collectHub drains a hub until it closes and returns the received events.
@@ -164,4 +170,108 @@ func TestAdapter_EmptyArtifactsStillTagDone(t *testing.T) {
 	require.True(t, ok)
 	assert.Empty(t, arts)
 	assert.Empty(t, events)
+}
+
+func TestAdapter_ArtifactFormatFinalizesOnceAfterCorrection(t *testing.T) {
+	retry := stream.AgentErrorEvent(stream.AgentConfucius, "mismatch", "artifact_format_mismatch")
+	retry.Meta[stream.MetaRetry] = true
+	inner := &fakeInnerRunner{emit: []stream.StreamEvent{
+		stream.TokenEvent(stream.AgentConfucius, "wrong draft"),
+		retry,
+		stream.TokenEvent(stream.AgentConfucius, "corrected reply"),
+	}}
+	adapter := newOrchestratorAdapter(inner)
+	hub := stream.NewHub(stream.DefaultHubBufferSize)
+	received := make(chan []stream.StreamEvent, 1)
+	go func() { received <- collectHub(hub) }()
+	calls := 0
+	hooks := TurnHooks{FinalizeTurn: func(_ context.Context, text string) []stream.ArtifactInfo {
+		calls++
+		assert.Equal(t, "wrong draft\n\ncorrected reply", text)
+		return []stream.ArtifactInfo{{Path: "report.docx", VersionID: "v-final"}}
+	}}
+
+	events, _, err := adapter.Handle(context.Background(), "/ws", "u1", nil, hub, hooks, agent.ModelOverride{})
+	hub.Close()
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+	got := <-received
+	requireEventOrder(t, got, stream.EventAgentError, stream.EventToken, stream.EventArtifact, stream.EventDone)
+	assert.Equal(t, stream.EventArtifact, events[len(events)-1].Type)
+}
+
+func TestAdapter_ArtifactFormatFailOpenStillFinalizes(t *testing.T) {
+	done := stream.DoneEvent(map[string]any{"total": map[string]any{"total_tokens": 1}})
+	done.Meta[stream.MetaArtifactValidationSkipped] = true
+	inner := &fakeInnerRunner{
+		emit: []stream.StreamEvent{stream.TokenEvent(stream.AgentConfucius, "valid reply")},
+		done: &done,
+	}
+	adapter := newOrchestratorAdapter(inner)
+	hub := stream.NewHub(stream.DefaultHubBufferSize)
+	calls := 0
+	hooks := TurnHooks{FinalizeTurn: func(_ context.Context, _ string) []stream.ArtifactInfo {
+		calls++
+		return []stream.ArtifactInfo{{Path: "report.pdf"}}
+	}}
+	_, _, err := adapter.Handle(context.Background(), "/ws", "u1", nil, hub, hooks, agent.ModelOverride{})
+	hub.Close()
+	require.NoError(t, err)
+	assert.Equal(t, 1, calls)
+}
+
+func TestAdapter_ArtifactFormatTerminalFailureAnnouncesActualArtifactsAndKeepsError(t *testing.T) {
+	done := stream.DoneEvent(map[string]any{
+		"total": map[string]any{"total_tokens": 1},
+		"error": "confucius: artifact format mismatch: expected .docx",
+	})
+	inner := &fakeInnerRunner{
+		emit: []stream.StreamEvent{
+			stream.TokenEvent(stream.AgentConfucius, "[draft](blowball://workspace/draft.html)"),
+			stream.AgentErrorEvent(stream.AgentConfucius, "mismatch", "artifact_format_mismatch"),
+		},
+		done: &done,
+		err:  assert.AnError,
+	}
+	adapter := newOrchestratorAdapter(inner)
+	hub := stream.NewHub(stream.DefaultHubBufferSize)
+	received := make(chan []stream.StreamEvent, 1)
+	go func() { received <- collectHub(hub) }()
+	calls := 0
+	hooks := TurnHooks{FinalizeTurn: func(_ context.Context, text string) []stream.ArtifactInfo {
+		calls++
+		assert.Equal(t, "[draft](blowball://workspace/draft.html)", text)
+		return []stream.ArtifactInfo{{Path: "draft.html", VersionID: "v-html"}}
+	}}
+
+	events, usage, err := adapter.Handle(context.Background(), "/ws", "u1", nil, hub, hooks, agent.ModelOverride{})
+	hub.Close()
+	require.Error(t, err)
+	assert.Equal(t, 1, calls)
+	assert.Contains(t, usage["error"], "artifact format mismatch")
+	assert.Equal(t, stream.EventArtifact, events[len(events)-1].Type)
+	got := <-received
+	requireEventOrder(t, got, stream.EventAgentError, stream.EventArtifact, stream.EventDone)
+	finalDone := got[len(got)-1]
+	finalUsage := finalDone.Meta[stream.MetaUsage].(map[string]any)
+	assert.Contains(t, finalUsage["error"], "artifact format mismatch")
+}
+
+func requireEventOrder(t *testing.T, events []stream.StreamEvent, types ...string) {
+	t.Helper()
+	position := 0
+	for _, event := range events {
+		if position < len(types) && event.Type == types[position] {
+			position++
+		}
+	}
+	require.Equal(t, len(types), position, "event order %v does not contain %v", eventTypesForTest(events), types)
+}
+
+func eventTypesForTest(events []stream.StreamEvent) []string {
+	out := make([]string, len(events))
+	for i, event := range events {
+		out[i] = event.Type
+	}
+	return out
 }

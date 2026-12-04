@@ -252,6 +252,7 @@ func TestOutputFormat_ArtifactFinalization(t *testing.T) {
 	const link = "[report](blowball://workspace/reports/report_2026-11-16.pptx)"
 	llm := newScriptedLLMClient(
 		scriptedLLMResponse{tokens: []string{"4"}, content: "4", finishReason: "stop"},
+		scriptedLLMResponse{content: `{"needs_artifact":false}`, finishReason: "stop"},
 		scriptedLLMResponse{finishReason: "tool_calls", toolCalls: []agent.ToolCall{{
 			ID: "write-report", Function: agent.ToolCallFunction{
 				Name: xizhi.NameWriteFile, Arguments: mustMarshalWriteArgs(t, path, document),
@@ -293,9 +294,7 @@ func TestOutputFormat_ArtifactFinalization(t *testing.T) {
 		op   string
 	}{
 		{name: "selected powerpoint", body: `{"content":"generate a quarterly presentation","output_format":"pptx"}`, op: "create"},
-		// A scripted model may ignore the next preference. The backend must not
-		// introduce conversion, extension enforcement, or a generation retry.
-		{name: "collector does not enforce format", body: `{"content":"link the report again","output_format":"docx"}`, op: "update"},
+		{name: "existing selected artifact", body: `{"content":"link the report again","output_format":"pptx"}`, op: "update"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := env.postMessage(tc.body, token)
@@ -322,7 +321,7 @@ func TestOutputFormat_ArtifactFinalization(t *testing.T) {
 			assert.Equal(t, defaultUserID, index.records[0].UserID)
 			assert.Equal(t, path, index.records[0].Path)
 			assert.Equal(t, "version-1", index.records[0].VersionID)
-			assert.Len(t, llm.turnRequests(), n+3, "no format-enforcement LLM retry")
+			assert.Len(t, llm.turnRequests(), n+4, "plain Q&A adds one intent call; valid selected artifacts need no correction")
 		})
 	}
 	select {

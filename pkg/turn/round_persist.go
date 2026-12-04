@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/stream"
 )
@@ -31,6 +32,7 @@ type roundState struct {
 	callOrd   map[string]int
 	errOrd    []int // merged ordinals of agent_error markers inside the round
 	errMsg    []string
+	errStatus []string
 }
 
 func newRoundState(firstOrd int) *roundState {
@@ -146,6 +148,7 @@ func (p PersistInfo) BuildRoundFinalBatch(
 				MsgIndex:    ord,
 				Role:        "",
 				EventType:   model.EventTypeAgentError,
+				Status:      r.errStatus[j],
 				Content:     r.errMsg[j],
 				TraceID:     p.TraceID,
 				ClientMsgID: deterministicClientMsgID(p.TraceID, ord),
@@ -242,6 +245,7 @@ func (p PersistInfo) BuildRoundFinalBatch(
 					MsgIndex:    i,
 					Role:        "",
 					EventType:   model.EventTypeAgentError,
+					Status:      persistedAgentErrorStatus(e),
 					Content:     e.Content,
 					TraceID:     p.TraceID,
 					ClientMsgID: deterministicClientMsgID(p.TraceID, i),
@@ -255,6 +259,19 @@ func (p PersistInfo) BuildRoundFinalBatch(
 			// (round close or terminal render).
 			cur.errOrd = append(cur.errOrd, i)
 			cur.errMsg = append(cur.errMsg, e.Content)
+			code, _ := e.Meta[stream.MetaCode].(string)
+			retry, _ := e.Meta[stream.MetaRetry].(bool)
+			cur.errStatus = append(cur.errStatus, persistedAgentErrorStatus(e))
+			if code == agent.ArtifactFormatMismatchCode && retry {
+				// A recoverable format mismatch ends the natural response BEFORE the
+				// synthetic correction round. Closing here keeps the first draft, its
+				// error marker, correction tool pair, and corrected reply in distinct
+				// deterministic rounds without persisting the hidden user instruction.
+				emit(cur, false)
+				consumed = i + 1
+				cur = nil
+				afterResult = false
+			}
 
 		case stream.EventArtifact:
 			if !opts.Terminal || i < from {
@@ -283,6 +300,15 @@ func (p PersistInfo) BuildRoundFinalBatch(
 	}
 
 	return batch, consumed
+}
+
+func persistedAgentErrorStatus(e stream.StreamEvent) string {
+	code, _ := e.Meta[stream.MetaCode].(string)
+	retry, _ := e.Meta[stream.MetaRetry].(bool)
+	if code == agent.ArtifactFormatMismatchCode && retry {
+		return model.MessageStatusArtifactFormatRetry
+	}
+	return ""
 }
 
 // marshalEventJSON renders a Meta value (json.RawMessage, []byte, string, or

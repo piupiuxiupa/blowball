@@ -16,9 +16,14 @@ const (
 	EventToolCall    = "tool_call"
 	EventToolResult  = "tool_result"
 	EventPlanUpdated = "plan_updated"
-	EventAgentEnd    = "agent_end"
-	EventAgentError  = "agent_error"
-	EventDone        = "done"
+	// EventClarification carries an accepted root clarification payload. It is
+	// replayable but never persisted as a separate conversation message.
+	EventClarification = "clarification"
+	// EventFollowUps carries the latest accepted root follow-up suggestions.
+	EventFollowUps  = "follow_ups"
+	EventAgentEnd   = "agent_end"
+	EventAgentError = "agent_error"
+	EventDone       = "done"
 	// EventArtifact announces one turn deliverable (turn-artifacts
 	// capability): emitted at turn end just before done, one per artifact,
 	// with Content carrying the JSON-marshaled ArtifactInfo. Unlike done,
@@ -54,6 +59,16 @@ const (
 	MetaDetail     = "error_detail"
 	MetaToolCallID = "tool_call_id"
 	MetaRevision   = "revision"
+	// MetaRetry marks a non-terminal agent_error that precedes another attempt.
+	MetaRetry = "retry"
+	// MetaExpectedExtension and MetaActualExtensions describe an artifact format
+	// mismatch without changing the agent_error event type.
+	MetaExpectedExtension = "expected_extension"
+	MetaActualExtensions  = "actual_extensions"
+	// MetaArtifactValidationSkipped is a top-level done.meta fail-open marker.
+	MetaArtifactValidationSkipped = "artifact_validation_skipped"
+	// MetaAwaitingClarification is a top-level done.meta terminal hint.
+	MetaAwaitingClarification = "awaiting_clarification"
 	// MetaArtifacts keys the done event's turn-artifact summary
 	// ([]ArtifactInfo-shaped objects): a live-stream convenience copy of the
 	// turn's artifact events. done is not persisted; the artifact events are
@@ -177,6 +192,35 @@ func PlanUpdatedEvent(agent, planJSON string, revision int) StreamEvent {
 		Content: planJSON,
 		Meta:    map[string]any{MetaRevision: revision},
 	}
+}
+
+// ClarificationEvent builds the canonical accepted-question event. The payload
+// is duplicated in the normalized tool result for durable history reconstruction.
+func ClarificationEvent(agent, toolCallID, question string, options []string) StreamEvent {
+	content, err := json.Marshal(struct {
+		Question string   `json:"question"`
+		Options  []string `json:"options"`
+	}{Question: question, Options: options})
+	if err != nil {
+		content = []byte("{}")
+	}
+	return StreamEvent{
+		Type:    EventClarification,
+		Agent:   agent,
+		Content: string(content),
+		Meta:    map[string]any{MetaToolCallID: toolCallID},
+	}
+}
+
+// FollowUpsEvent builds the canonical final-turn suggestions event.
+func FollowUpsEvent(agent string, questions []string) StreamEvent {
+	content, err := json.Marshal(struct {
+		Questions []string `json:"questions"`
+	}{Questions: questions})
+	if err != nil {
+		content = []byte("{}")
+	}
+	return StreamEvent{Type: EventFollowUps, Agent: agent, Content: string(content)}
 }
 
 // DoneEvent signals the end of the stream. `usage` (e.g. total token counts and

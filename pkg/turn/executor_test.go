@@ -63,6 +63,10 @@ func (s *executorMessages) UpdateSessionTime(context.Context, string) error { re
 type executorRecorder struct {
 	messages   []agent.Message
 	preference agent.ArtifactOutputPreference
+	validator  agent.ArtifactValidator
+	turnCtx    context.Context
+	entered    chan struct{}
+	release    chan struct{}
 }
 
 func (r *executorRecorder) Handle(
@@ -75,6 +79,14 @@ func (r *executorRecorder) Handle(
 ) ([]stream.StreamEvent, map[string]any, error) {
 	r.messages = messages
 	r.preference = agent.ArtifactOutputPreferenceFromContext(ctx)
+	r.validator = agent.ArtifactValidatorFromContext(ctx)
+	r.turnCtx = ctx
+	if r.entered != nil {
+		close(r.entered)
+	}
+	if r.release != nil {
+		<-r.release
+	}
 	defer hooks.Tap.Close()
 	event := stream.TokenEvent(stream.AgentConfucius, "answer")
 	hub.Send(event)

@@ -27,6 +27,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
@@ -60,6 +61,9 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	sessionID, userID, tid := req.SessionID, req.UserID, req.RunID
 	ctx = agent.WithUserID(ctx, userID)
 	ctx = agent.WithSessionID(ctx, sessionID)
+	if req.Source.Normalized() == model.SessionSourceScheduled {
+		ctx = agent.WithScheduledTurn(ctx)
+	}
 	ctx = agent.WithRuntimeStatusStore(ctx, e.runtimeStatus)
 	ctx = agent.WithArtifactOutputPreference(ctx, agent.ArtifactOutputPreference{
 		Format: string(req.OutputFormat), Extension: req.OutputFormat.Extension(),
@@ -425,6 +429,33 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	regRun := e.runs.Registry.Register(tid, turnCancel)
 
 	workspaceRoot := filepath.Join(e.dataDir, userID, "workspace")
+
+	// Selected-format validation is a read-only, turn-scoped capability. The
+	// validator is installed only on the detached context that Confucius runs
+	// with; auto and an unconfigured artifact service retain the nil shape.
+	if expected := req.OutputFormat.Extension(); expected != "" && e.artifacts != nil {
+		svc := e.artifacts
+		turnCtx = agent.WithArtifactValidator(turnCtx, agent.ArtifactValidatorFunc(
+			func(ctx context.Context, assistantText string) (agent.ArtifactInspection, error) {
+				inspected, err := svc.Inspect(ctx, userID, workspaceRoot, assistantText)
+				out := agent.ArtifactInspection{
+					ExpectedExtension: expected,
+					DeclaredLinks:     inspected.DeclaredLinks,
+					DeclaredTargets:   append([]string(nil), inspected.DeclaredTargets...),
+					Candidates:        make([]agent.ArtifactCandidate, 0, len(inspected.Candidates)),
+				}
+				for _, candidate := range inspected.Candidates {
+					out.Candidates = append(out.Candidates, agent.ArtifactCandidate{
+						Path: candidate.Path, Size: candidate.Size, Mime: candidate.Mime, Extension: candidate.Extension,
+					})
+					if strings.EqualFold(candidate.Extension, expected) {
+						out.HasExpected = true
+					}
+				}
+				return out, err
+			},
+		))
+	}
 
 	// Turn-artifacts capability: the turn-end finalization closure. The
 	// adapter invokes it with this turn's top-level assistant text just

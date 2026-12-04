@@ -154,7 +154,7 @@ func (f *orchestratorFactory) Build(ctx context.Context, workspaceRoot, userID s
 	coordinator := newSpawnCoordinator(subCfg, factory, snapshots, nil)
 	coordinator.rootRegistry = spawnScope
 	coordinator.rootToolNames = unionToolNames(rootCfg.Tools, subCfg.Tools)
-	confucius, err := NewConfucius(rootCfg, f.client, rootReg, coordinator, override)
+	confucius, err := newConfucius(rootCfg, f.client, rootReg, coordinator, override, userInteractionToolsEnabled(ctx))
 	if err != nil {
 		closeTurn(closer)
 		return nil, nil, fmt.Errorf("agent factory: build confucius: %w", err)
@@ -674,7 +674,14 @@ func emitDone(hub *stream.Hub, ctx context.Context, u doneUsage) {
 			zap.Error(u.err),
 			zap.Int("total_tokens", u.confucius.TotalTokens))
 	}
-	if !hub.SendCtx(ctx, stream.DoneEvent(usage)) {
+	done := stream.DoneEvent(usage)
+	if u.breakdown != nil && u.breakdown.ArtifactValidationSkipped {
+		done.Meta[stream.MetaArtifactValidationSkipped] = true
+	}
+	if u.err == nil && u.breakdown != nil && u.breakdown.AwaitingClarification {
+		done.Meta[stream.MetaAwaitingClarification] = true
+	}
+	if !hub.SendCtx(ctx, done) {
 		return
 	}
 }

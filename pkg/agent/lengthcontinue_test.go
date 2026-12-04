@@ -220,7 +220,7 @@ func TestRunLLMRound_ToolCallsTriage(t *testing.T) {
 			// The production closure is executeAndRecordToolCalls; the stub
 			// mirrors its round effect (append each call's answer) so the
 			// wire-protocol assertion below is meaningful.
-			func(_ context.Context, calls []ToolCall) {
+			func(_ context.Context, calls []ToolCall, _ int) {
 				dispatched = append(dispatched, calls...)
 				for _, tc := range calls {
 					round = append(round, Message{Role: "tool", Content: "ok", ToolCallID: tc.ID, Name: tc.Function.Name})
@@ -308,7 +308,7 @@ func TestRunLLMRound_EmptyArgsRouteToSynthetic(t *testing.T) {
 			// The production closure is executeAndRecordToolCalls; the stub
 			// mirrors its round effect (append each call's answer) so the
 			// wire-protocol assertion below is meaningful.
-			func(_ context.Context, calls []ToolCall) {
+			func(_ context.Context, calls []ToolCall, _ int) {
 				dispatched = append(dispatched, calls...)
 				for _, tc := range calls {
 					round = append(round, Message{Role: "tool", Content: "ok", ToolCallID: tc.ID, Name: tc.Function.Name})

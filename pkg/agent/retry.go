@@ -137,7 +137,7 @@ func retryErrorEvent(agent string, err error) stream.StreamEvent {
 	if e.Meta == nil {
 		e.Meta = map[string]any{}
 	}
-	e.Meta["retry"] = true
+	e.Meta[stream.MetaRetry] = true
 	return e
 }
 

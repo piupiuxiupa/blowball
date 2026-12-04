@@ -8,9 +8,11 @@ const (
 	ToolCallStatusCompleted = "completed"
 )
 
-// Message final-row status values (messages.status).
+// Message status values (messages.status). ArtifactFormatRetry is attached to
+// the recoverable agent_error marker so history does not render it as terminal.
 const (
-	MessageStatusInterrupted = "interrupted"
+	MessageStatusInterrupted         = "interrupted"
+	MessageStatusArtifactFormatRetry = "artifact_format_retry"
 )
 
 // ToolCall mirrors the `tool_calls` table (migration 020_tool_calls.sql): the

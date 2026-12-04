@@ -31,10 +31,14 @@ type Confucius struct {
 	turn ModelOverride
 	// coordinator owns the turn-wide dynamic spawn tree: budgets, stable
 	// instance ids, scoped construction, resume snapshots, and usage metadata.
-	coordinator   *spawnCoordinator
-	plan          *planLedger
-	toolsJSON     []byte // pre-rendered OpenAI tools[] including spawn_subagent
-	toolsIsNotNil bool
+	coordinator *spawnCoordinator
+	plan        *planLedger
+	// userInteractionsEnabled is true only for an interactive root turn. The
+	// followUps slice is reset at Run start and replaced by each valid call.
+	userInteractionsEnabled bool
+	followUps               []string
+	toolsJSON               []byte // pre-rendered OpenAI tools[] including synthetic tools
+	toolsIsNotNil           bool
 	// maxRounds bounds the tool-calling loop; resolved from cfg.MaxRounds
 	// (default config.DefaultAgentMaxRounds) at construction.
 	maxRounds int
@@ -76,10 +80,14 @@ func (c *Confucius) SetBudgetedRoundHook(hook BudgetedRoundHook) { c.budgetedRou
 // including the write-budget number injected into the tools[] descriptions
 // and the turn's finish_reason=length continuation policy.
 func NewConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, coordinator *spawnCoordinator, turn ModelOverride) (*Confucius, error) {
+	return newConfucius(cfg, client, reg, coordinator, turn, true)
+}
+
+func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, coordinator *spawnCoordinator, turn ModelOverride, interactive bool) (*Confucius, error) {
 	if coordinator == nil {
 		return nil, fmt.Errorf("agent: confucius requires a spawn coordinator")
 	}
-	toolsJSON, err := buildConfuciusToolsJSON(reg, cfg.Tools, turn.MaxCompletionTokens)
+	toolsJSON, err := buildConfuciusToolsJSONForSource(reg, cfg.Tools, turn.MaxCompletionTokens, interactive)
 	if err != nil {
 		return nil, fmt.Errorf("agent: build confucius tools: %w", err)
 	}
@@ -88,15 +96,16 @@ func NewConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 		maxRounds = config.DefaultAgentMaxRounds()
 	}
 	return &Confucius{
-		cfg:           cfg,
-		client:        client,
-		toolRegistry:  reg,
-		turn:          turn,
-		coordinator:   coordinator,
-		plan:          &planLedger{},
-		toolsJSON:     toolsJSON,
-		toolsIsNotNil: len(toolsJSON) > 0 && string(toolsJSON) != "null",
-		maxRounds:     maxRounds,
+		cfg:                     cfg,
+		client:                  client,
+		toolRegistry:            reg,
+		turn:                    turn,
+		coordinator:             coordinator,
+		plan:                    &planLedger{},
+		userInteractionsEnabled: interactive,
+		toolsJSON:               toolsJSON,
+		toolsIsNotNil:           len(toolsJSON) > 0 && string(toolsJSON) != "null",
+		maxRounds:               maxRounds,
 	}, nil
 }
 
@@ -137,6 +146,8 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	// Attribute every LLM call this loop makes (including round-cap wrap-up
 	// rounds, which inherit this ctx) to this agent in the raw-capture log.
 	ctx = WithAgentName(ctx, c.Name())
+	trackedHub := newAssistantTrackingHub(hub)
+	hub = trackedHub
 
 	select {
 	case <-ctx.Done():
@@ -172,6 +183,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	liveMessages := collectLiveMessages(round)
 	var total Usage
 	var finalContent string
+	awaitingClarification := false
 
 	// byAgent carries per-agent usage; Confucius accumulates its own usage
 	// under the "Confucius" key, and each dispatched sub-agent under its own
@@ -191,6 +203,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	ctx = WithRetryBudget(ctx, budget)
 	c.coordinator.meta = tmeta
 	c.plan = &planLedger{}
+	c.followUps = nil
 	c.hitCapThisRun = false
 	c.overflowRecoveryUsed = false
 	c.preflightCompactionUsed = false
@@ -204,6 +217,90 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		hub.SendCtx(ctx, stream.AgentEndEvent(c.Name()))
 		return "", Usage{}, buildBreakdown(byAgent, tmeta), budgetErr
 	}
+
+	artifactGate := artifactIntentGate{
+		preference: ArtifactOutputPreferenceFromContext(ctx),
+		validator:  ArtifactValidatorFromContext(ctx),
+	}
+	// enforceArtifactFormat runs only at a natural successful response (and the
+	// successful cap wrap-up below). A true return means one synthetic correction
+	// was appended and the SAME tool-enabled loop must continue.
+	enforceArtifactFormat := func(roundIndex int) (bool, error) {
+		if artifactGate.preference.Extension == "" {
+			return false, nil
+		}
+		failOpen := func(reason string, err error) (bool, error) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return false, ctxErr
+			}
+			tmeta.observeArtifactValidationSkipped()
+			logArtifactValidationSkipped(ctx, reason, err)
+			return false, nil
+		}
+		if artifactGate.validator == nil {
+			return failOpen("validator unavailable", nil)
+		}
+
+		inspection, err := artifactGate.validator.ValidateArtifactFormat(ctx, trackedHub.Text())
+		if err != nil {
+			return failOpen("workspace inspection failed", err)
+		}
+		inspection.ExpectedExtension = artifactGate.preference.Extension
+		if inspection.HasExpected {
+			return false, nil
+		}
+		if inspection.DeclaredLinks > 0 {
+			artifactGate.required = true
+		}
+		if !artifactGate.required {
+			required, intentUsage, intentErr := c.callArtifactIntent(ctx, trackedHub.Text(), liveMessages)
+			total.Add(intentUsage)
+			byAgent[c.Name()] = addUsage(byAgent[c.Name()], intentUsage)
+			if intentErr != nil {
+				return failOpen("intent classification failed", intentErr)
+			}
+			artifactGate.required = required
+		}
+		if !artifactGate.required {
+			return false, nil
+		}
+
+		mismatch := newArtifactFormatMismatch(inspection)
+		c.followUps = nil
+		canCorrect := !artifactGate.correctionUsed && roundIndex+1 < c.maxRounds && c.toolsIsNotNil
+		if !canCorrect {
+			event := stream.AgentErrorEvent(c.Name(), mismatch.Error(), ArtifactFormatMismatchCode)
+			event.Meta[stream.MetaExpectedExtension] = mismatch.ExpectedExtension
+			event.Meta[stream.MetaActualExtensions] = mismatch.ActualExtensions
+			hub.SendCtx(ctx, event)
+			hub.SendCtx(ctx, stream.AgentEndEvent(c.Name()))
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return false, ctxErr
+			}
+			return false, fmt.Errorf("confucius: %w", mismatch)
+		}
+
+		event := stream.AgentErrorEvent(c.Name(), mismatch.Error(), ArtifactFormatMismatchCode)
+		event.Meta[stream.MetaRetry] = true
+		event.Meta[stream.MetaExpectedExtension] = mismatch.ExpectedExtension
+		event.Meta[stream.MetaActualExtensions] = mismatch.ActualExtensions
+		if !hub.SendCtx(ctx, event) {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return false, ctxErr
+			}
+			return false, context.Canceled
+		}
+		artifactGate.correctionUsed = true
+		correction := Message{
+			Role: "user", Content: artifactFormatCorrectionInstruction(mismatch.ExpectedExtension, inspection),
+		}
+		round = append(round, correction)
+		// Keep the hidden instruction in the turn-local live overlay so compaction
+		// candidates reserve its tokens and restored projections retain it.
+		liveMessages = append(liveMessages, correction)
+		return true, nil
+	}
+
 	var capped bool // set when the loop exits by hitting the round cap (not via a natural break)
 
 	for i := 0; i < c.maxRounds; i++ {
@@ -265,14 +362,17 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		// seamless, so the fallback accumulates too).
 		var assistantText string
 		boundary := len(round)
-		result, err := runLLMRound(ctx, c.client, hub, c.Name(), req, &round, c.turn.LengthContinue, c.cfg.Retry,
+		result, err := runLLMRoundControlled(ctx, c.client, hub, c.Name(), req, &round, c.turn.LengthContinue, c.cfg.Retry,
 			func(r []Message) []Message { return withSystem(c.cfg.SystemPrompt, r) },
 			// Dispatch of the parseable tool_calls of an intermediate length
 			// response (design D5): reuses the main loop's
 			// dispatch-and-record block so sub-agent usage folding, cap
 			// propagation, and spawn tracking apply unchanged.
-			func(gctx context.Context, calls []ToolCall) {
-				c.executeAndRecordToolCalls(gctx, calls, hub, budget, tmeta, &total, byAgent, &round)
+			func(gctx context.Context, calls []ToolCall, responseCallCount int) {
+				if c.executeAndRecordToolCalls(gctx, calls, hub, budget, tmeta, &total, byAgent, &round, responseCallCount) {
+					awaitingClarification = true
+					return
+				}
 				appendToolBudget(calls, i+1)
 			},
 			func(delta string) error {
@@ -288,7 +388,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 					return ctx.Err()
 				}
 				return nil
-			})
+			}, func() bool { return awaitingClarification })
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return finalContent, total, buildBreakdown(byAgent, tmeta), ctxErr
@@ -336,6 +436,11 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		// carries the turn's LAST round for the next turn's preventive
 		// compaction check.
 		tmeta.observeRoundContext(result.Resp.Usage.PromptTokens + result.Resp.Usage.CompletionTokens)
+		if awaitingClarification {
+			// A continuation-round scaffold already appended the assistant call and
+			// normalized result. Do not append them again or report length exhaustion.
+			break
+		}
 
 		// llm-length-continuation exhaustion: every attempt ended length. The
 		// turn fails loudly (agent_error + done.error) but keeps the
@@ -355,8 +460,15 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		// so the next round sees the model's reasoning + planned calls.
 		assistantMsg := Message{Role: "assistant", Content: resp.Content, ReasoningContent: resp.ReasoningContent, ToolCalls: resp.ToolCalls}
 		if assistantMsg.Content == "" && assistantMsg.ReasoningContent == "" && len(resp.ToolCalls) == 0 {
-			// Nothing to do; treat as terminal.
+			// Nothing to do; treat as terminal after the selected-format gate.
 			finalContent = assistantText
+			correct, gateErr := enforceArtifactFormat(i)
+			if gateErr != nil {
+				return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
+			}
+			if correct {
+				continue
+			}
 			break
 		}
 		round = append(round, assistantMsg)
@@ -370,6 +482,13 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			if finalContent == "" {
 				finalContent = assistantText
 			}
+			correct, gateErr := enforceArtifactFormat(i)
+			if gateErr != nil {
+				return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
+			}
+			if correct {
+				continue
+			}
 			break
 		}
 
@@ -378,7 +497,10 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 
 		// Dispatch all tool_calls in parallel. Sub-agent invocations are
 		// intercepted before the registry; regular tools go through it.
-		c.executeAndRecordToolCalls(ctx, resp.ToolCalls, hub, budget, tmeta, &total, byAgent, &round)
+		if c.executeAndRecordToolCalls(ctx, resp.ToolCalls, hub, budget, tmeta, &total, byAgent, &round, len(resp.ToolCalls)) {
+			awaitingClarification = true
+			break
+		}
 		appendToolBudget(resp.ToolCalls, i+1)
 
 		// Between-rounds context-pressure seam (context-compaction, mid-turn
@@ -542,6 +664,10 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			emitCapExhaustedError(ctx, hub, c.Name())
 			return finalContent, total, buildBreakdown(byAgent, tmeta), fmt.Errorf("confucius: round cap exhausted: wrap-up round produced no content")
 		}
+		_, gateErr := enforceArtifactFormat(c.maxRounds)
+		if gateErr != nil {
+			return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
+		}
 	}
 
 	// Note: forced recovery is intentionally one-shot per turn. The loop's
@@ -549,10 +675,17 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	// continues; a second overflow reaches the ordinary error branch above and
 	// terminates the turn.
 
+	if !awaitingClarification && len(c.followUps) > 0 {
+		if !hub.SendCtx(ctx, stream.FollowUpsEvent(c.Name(), c.followUps)) {
+			return finalContent, total, buildBreakdown(byAgent, tmeta), ctx.Err()
+		}
+	}
+	breakdown := buildBreakdown(byAgent, tmeta)
+	breakdown.AwaitingClarification = awaitingClarification
 	if !hub.SendCtx(ctx, stream.AgentEndEvent(c.Name())) {
 		return finalContent, total, buildBreakdown(byAgent, tmeta), ctx.Err()
 	}
-	return finalContent, total, buildBreakdown(byAgent, tmeta), nil
+	return finalContent, total, breakdown, nil
 }
 
 // toolResult is the resolved outcome of one tool_call. content is fed back to
@@ -573,6 +706,9 @@ type toolResult struct {
 	// resultEventSent marks a synthetic control-plane result whose ToolResultEvent
 	// was already emitted before parallel execution (update_plan ordering).
 	resultEventSent bool
+	// awaitingClarification marks the one accepted, exclusive clarification that
+	// must terminate the root loop without another model request.
+	awaitingClarification bool
 }
 
 // dispatchToolCalls runs every tool_call in parallel via errgroup. Sub-agent
@@ -581,11 +717,13 @@ type toolResult struct {
 // as agent_error events and turned into error-string tool results so the LLM
 // can react. Returns a map keyed by tool_call.ID. budget carries the per-turn
 // retry token budget shared across all parallel dispatches (concurrency-safe).
-func (c *Confucius) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub stream.EventHub, budget *retryBudget) map[string]toolResult {
+// responseCallCount preserves the original assistant response's cardinality when
+// a length continuation can dispatch only its parseable subset.
+func (c *Confucius) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub stream.EventHub, budget *retryBudget, responseCallCount int) map[string]toolResult {
 	results := emitToolCallEvents(ctx, hub, c.Name(), calls)
 	var mu sync.Mutex
 
-	planCalls, executionCalls := splitUpdatePlanCalls(calls)
+	planCalls, remaining := splitUpdatePlanCalls(calls)
 	eventFailed := make(map[string]struct{}, len(results))
 	for id := range results {
 		eventFailed[id] = struct{}{}
@@ -602,11 +740,27 @@ func (c *Confucius) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub
 		}
 	}
 
+	// Interaction calls are deterministic pre-dispatch phases. In particular,
+	// clarification is rejected before any parallel registry/sub-agent side effect
+	// can start, and same-round follow-ups overwrite in model response order.
+	executionCalls := make([]ToolCall, 0, len(remaining))
+	for _, tc := range remaining {
+		if _, exists := eventFailed[tc.ID]; exists {
+			continue
+		}
+		if c.userInteractionsEnabled && tc.Function.Name == ClarificationTool {
+			results[tc.ID] = c.dispatchClarificationCall(ctx, tc, hub, responseCallCount == 1)
+			continue
+		}
+		if c.userInteractionsEnabled && tc.Function.Name == SuggestFollowUpsTool {
+			results[tc.ID] = c.dispatchSuggestFollowUpsCall(ctx, tc, hub)
+			continue
+		}
+		executionCalls = append(executionCalls, tc)
+	}
+
 	g, gctx := errgroup.WithContext(ctx)
 	for _, tc := range executionCalls {
-		if _, exists := eventFailed[tc.ID]; exists {
-			continue // its call event could not be sent; do not execute it
-		}
 		g.Go(func() error {
 			// errgroup cancels gctx on first non-nil return; we never want
 			// one tool failure to abort the others, so we always return nil
@@ -691,8 +845,9 @@ func (c *Confucius) emitPreDispatchResult(ctx context.Context, hub stream.EventH
 // order OpenAI expects). Shared by the main loop and the length-continuation
 // path — the latter dispatches the parseable calls of an intermediate length
 // response before the continuation request (llm-length-continuation, D5).
-func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolCall, hub stream.EventHub, budget *retryBudget, tmeta *turnMeta, total *Usage, byAgent map[string]Usage, round *[]Message) {
-	toolResults := c.dispatchToolCalls(ctx, calls, hub, budget)
+func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolCall, hub stream.EventHub, budget *retryBudget, tmeta *turnMeta, total *Usage, byAgent map[string]Usage, round *[]Message, responseCallCount int) bool {
+	toolResults := c.dispatchToolCalls(ctx, calls, hub, budget, responseCallCount)
+	awaitingClarification := false
 	for _, tc := range calls {
 		result, ok := toolResults[tc.ID]
 		if !ok {
@@ -721,6 +876,9 @@ func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolC
 		if result.subCapped {
 			tmeta.observeRoundCapped()
 		}
+		if result.awaitingClarification {
+			awaitingClarification = true
+		}
 		if !result.resultEventSent {
 			hub.SendCtx(ctx, stream.ToolResultEvent(c.Name(), tc.ID, result.content))
 		}
@@ -731,6 +889,7 @@ func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolC
 			Name:       tc.Function.Name,
 		})
 	}
+	return awaitingClarification
 }
 
 // dispatchOne resolves a single tool_call. spawn_subagent is intercepted by the
@@ -894,11 +1053,12 @@ func buildBreakdown(byAgent map[string]Usage, tmeta *turnMeta) *TurnBreakdown {
 		out[k] = addUsage(out[k], v)
 	}
 	return &TurnBreakdown{
-		ByAgent:                out,
-		Parallel:               parallel,
-		SubAgentInvocations:    invokes,
-		RoundCapped:            roundCapped,
-		LastRoundContextTokens: lastRoundContext,
+		ByAgent:                   out,
+		Parallel:                  parallel,
+		SubAgentInvocations:       invokes,
+		RoundCapped:               roundCapped,
+		ArtifactValidationSkipped: tmeta.artifactValidationWasSkipped(),
+		LastRoundContextTokens:    lastRoundContext,
 	}
 }
 
@@ -916,8 +1076,9 @@ type turnMeta struct {
 	// lastRoundContext is the most recent LLM round's prompt+completion —
 	// the authoritative end-of-turn context size (context-compaction
 	// capability), rendered into usage.meta.context_tokens.
-	lastRoundContext int
-	nestedUsage      map[string]Usage
+	lastRoundContext          int
+	artifactValidationSkipped bool
+	nestedUsage               map[string]Usage
 }
 
 func newTurnMeta() *turnMeta {
@@ -979,6 +1140,18 @@ func (t *turnMeta) snapshotNestedUsage() map[string]Usage {
 	out := make(map[string]Usage, len(t.nestedUsage))
 	maps.Copy(out, t.nestedUsage)
 	return out
+}
+
+func (t *turnMeta) observeArtifactValidationSkipped() {
+	t.mu.Lock()
+	t.artifactValidationSkipped = true
+	t.mu.Unlock()
+}
+
+func (t *turnMeta) artifactValidationWasSkipped() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.artifactValidationSkipped
 }
 
 // snapshot returns the invoke list, parallel flag, round-capped flag, and

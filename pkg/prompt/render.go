@@ -308,6 +308,10 @@ IMPORTANT: Keep your responses short, since they will be displayed on a constrai
 	`
 }
 
+// DocumentOutputStrategy exposes the canonical document conditions and
+// counterexamples to the turn's one-shot artifact-intent classifier.
+func DocumentOutputStrategy() string { return renderDocumentPrompt() }
+
 func renderDocumentPrompt() string {
 	return `
 ## Document Output Strategy
@@ -340,7 +344,6 @@ Counterexamples (do NOT generate a document for): short Q&A, clarifications, cas
 If you are UNSURE whether to generate a document, PREFER generating a Markdown document.
 	`
 }
-
 
 // ContextUsage contains the conservative token budget values shown to the model.
 type ContextUsage struct {

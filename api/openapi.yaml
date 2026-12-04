@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: blowball Multi-Agent Backend API
-  version: "1.4.0"
+  version: "1.6.0"
   description: |
     HTTP API surface for the blowball multi-agent backend.
 
@@ -27,6 +27,15 @@ info:
     1.4.0 — BREAKING: ordinary `GET /api/v1/sessions` defaults to 20 entries.
     Ordinary/scheduled sessions, tasks, and runs add exact count plus optional
     half-open RFC3339 time filters; time_field also selects descending order.
+
+    1.5.0 — interactive root clarification and follow-up suggestion events.
+    Clarification ends a successful turn with done.meta.awaiting_clarification;
+    answers arrive as ordinary new user messages.
+
+    1.6.0 — selected artifact formats are checked before final snapshots. A
+    recoverable artifact_format_mismatch agent_error carries retry=true and is
+    followed by one tool-enabled correction; a repeated mismatch is terminal.
+    Intent/validation failures fail open with done.meta.artifact_validation_skipped.
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -321,10 +330,12 @@ components:
         status:
           type: string
           nullable: true
-          enum: [interrupted, ""]
+          enum: [interrupted, artifact_format_retry, ""]
           description: >
             `interrupted` marks a truncated final written when the turn was
-            cancelled or failed mid-round. Null on normal rows.
+            cancelled or failed mid-round. `artifact_format_retry` marks the
+            non-terminal agent_error row before a selected-format correction;
+            it is not a terminal message failure. Null on normal rows.
         trace_id:
           type: string
           format: uuid
@@ -793,7 +804,10 @@ components:
         status envelope `{"status":0,"result":...}` / `{"status":1,"error":...}`;
         for spawn_subagent dispatches, the sub-agent's output (or error text)
         followed by a machine-readable `agent_id` and `status` suffix
-        (`completed`, `capped`, or `error`). The status envelope is the sole channel for a registry-tool
+        (`completed`, `capped`, or `error`). Accepted clarification results are
+        canonical `{"status":"awaiting_user","question":...,"options":[...]}` JSON;
+        accepted suggest_follow_ups results are
+        `{"status":"recorded","questions":[...]}` JSON. The status envelope is the sole channel for a registry-tool
         failure: no `agent_error` event is emitted for tool errors (the frontend
         renders tool errors from `content`'s `status` field).
       properties:
@@ -853,6 +867,68 @@ components:
       properties:
         step: {type: string, minLength: 1, maxLength: 1000}
         status: {type: string, enum: [pending, in_progress, completed]}
+    SSEClarification:
+      type: object
+      required: [type, agent, content, meta]
+      description: |
+        Accepted root-only clarification. Emitted between its `clarification`
+        tool_call and normalized tool_result. The turn then ends successfully
+        without another model request; the user answers with an ordinary new
+        message. The event is replayable through the run event stream but is
+        not persisted as an additional message row.
+      properties:
+        type: {type: string, enum: [clarification]}
+        agent: {type: string, description: Root orchestrator label (normally Confucius).}
+        content:
+          type: string
+          description: Canonical JSON-encoded SSEClarificationPayload.
+          example: '{"question":"Which range?","options":["7 days","30 days"]}'
+        meta:
+          type: object
+          required: [tool_call_id]
+          properties:
+            tool_call_id: {type: string, description: Matches the clarification tool_call and tool_result.}
+            run_id: {type: string, description: The owning turn run id; present on every event frame.}
+    SSEClarificationPayload:
+      type: object
+      additionalProperties: false
+      required: [question, options]
+      properties:
+        question: {type: string, minLength: 1, maxLength: 500}
+        options:
+          type: array
+          minItems: 2
+          maxItems: 4
+          items: {type: string, minLength: 1, maxLength: 200}
+    SSEFollowUps:
+      type: object
+      required: [type, agent, content]
+      description: |
+        Latest accepted root follow-up suggestions, emitted once after the
+        successful final response's tokens and before agent_end/done. The event
+        is replayable but not persisted as an additional message row; history
+        reconstructs the suggestions from the suggest_follow_ups tool pair.
+      properties:
+        type: {type: string, enum: [follow_ups]}
+        agent: {type: string, description: Root orchestrator label (normally Confucius).}
+        content:
+          type: string
+          description: Canonical JSON-encoded SSEFollowUpsPayload.
+          example: '{"questions":["Show more detail?","Compare another range?"]}'
+        meta:
+          type: object
+          properties:
+            run_id: {type: string, description: The owning turn run id; present on every event frame.}
+    SSEFollowUpsPayload:
+      type: object
+      additionalProperties: false
+      required: [questions]
+      properties:
+        questions:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items: {type: string, minLength: 1, maxLength: 200}
     SSEAgentEnd:
       type: object
       required: [type, agent]
@@ -875,8 +951,12 @@ components:
         (no tool registry / unknown sub-agent tool), `bad_args` (malformed
         sub-agent spawn argument error), `retry` (in-progress sub-agent retry, paired
         with `meta.retry=true`), `round_cap_exhausted` (round-cap wrap-up round
-        produced no content), `budget_exhausted` (total/depth spawn budget), or
-        `budget_timeout` (FIFO concurrency-slot wait timed out).
+        produced no content), `budget_exhausted` (total/depth spawn budget),
+        `budget_timeout` (FIFO concurrency-slot wait timed out), or
+        `artifact_format_mismatch` (the selected primary artifact is missing or
+        invalid). With `meta.retry=true`, mismatch is non-terminal and exactly one
+        tool-enabled correction follows; without retry it is terminal. Existing
+        streamed text is retained in both cases.
       properties:
         type: {type: string, enum: [agent_error]}
         agent: {type: string}
@@ -885,6 +965,9 @@ components:
           type: object
           properties:
             error_code: {type: string}
+            retry: {type: boolean, description: True only for a non-terminal retry/correction signal.}
+            expected_extension: {type: string, description: Required selected artifact extension, for example .docx.}
+            actual_extensions: {type: array, items: {type: string}, description: Sorted unique extensions of valid declared non-matching files.}
             parent_tool_call_id: {type: string, description: Present only on sub-agent events; the parent spawn_subagent tool_call id (run identity).}
             agent_instance_id: {type: string, description: Stable sub-agent instance identity; survives resume and groups threads across parent_tool_call_id values.}
             run_id: {type: string, description: The owning turn run id; present on every event frame (turn-detach-resume).}
@@ -909,7 +992,10 @@ components:
         per deliverable just before `done`. `content` is the JSON-marshaled
         ArtifactInfo. Unlike done, artifact events ARE persisted as message rows
         (event_type="artifact"), so historical turns re-resolve their
-        deliverables' version pins from them. `agent` is empty: artifacts are
+        deliverables' version pins from them. Selected-format turns finalize only
+        after validation/correction; intermediate mismatch drafts produce no early
+        snapshot. A terminal mismatch still announces actual valid linked files
+        while done.meta.usage.error remains set. `agent` is empty: artifacts are
         attributed to the turn, not to one agent.
       properties:
         type: {type: string, enum: [artifact]}
@@ -924,6 +1010,21 @@ components:
           type: object
           required: [usage]
           properties:
+            awaiting_clarification:
+              type: boolean
+              description: |
+                Present and true only when an accepted root clarification ended
+                the turn successfully. This is a terminal UI hint, not a run
+                status: the run is done, its session claim is released, and the
+                next user message starts an ordinary turn. Absent on all other turns.
+            artifact_validation_skipped:
+              type: boolean
+              description: |
+                Present and true only when selected-format validation or its
+                one-shot intent classification was unavailable, timed out, or
+                returned invalid schema/JSON. The turn then completes with its
+                pre-enforcement behavior; no correction is attempted. Absent on
+                normally validated, corrected, auto, and clarification turns.
             artifacts:
               type: array
               description: |
@@ -949,8 +1050,12 @@ components:
                 parent instance id, and dispatch order). Its additive
                 `context_tokens`, `max_context_tokens`, and `input_budget_tokens`
                 fields carry the last-round provider observation and the model
-                budgets resolved for this turn. The entire usage object is
-                persisted unchanged in `turn_usage.usage_json`.
+                budgets resolved for this turn. Artifact-intent and correction
+                calls are included in total/by_agent; intent calls do not replace
+                context_tokens. On terminal artifact_format_mismatch, top-level
+                usage.error contains the failure even when actual valid artifacts
+                are still announced. The entire usage object is persisted
+                unchanged in `turn_usage.usage_json`.
 
                 Legacy flat top-level fields (`prompt_tokens`, `completion_tokens`,
                 `total_tokens`, `reasoning_tokens`) have been MOVED under `total`;
@@ -2593,7 +2698,12 @@ paths:
             stream completion therefore implies that the complete turn is
             available from the message-history endpoint.
             Event types: `agent_start`, `token`, `reasoning`, `tool_call`, `tool_result`, `plan_updated`,
-            `agent_end`, `agent_error`, `done`. The `done` event is always the final event.
+            `clarification`, `follow_ups`, `agent_end`, `agent_error`, `artifact`, `done`. The `done` event is always the final event.
+            Accepted clarification emits tool_call → clarification → tool_result → agent_end → done;
+            successful follow-ups emit once between the final token and agent_end.
+            Recoverable selected-format mismatch emits agent_error(retry=true) without
+            agent_end, then continues the correction loop. Artifact events follow
+            the final validation result and precede done.
           headers:
             X-Run-Id:
               description: The run id of this turn (equals the request's trace id) — the cancel/resume target.
@@ -2609,6 +2719,8 @@ paths:
                   - $ref: '#/components/schemas/SSEToolCall'
                   - $ref: '#/components/schemas/SSEToolResult'
                   - $ref: '#/components/schemas/SSEPlanUpdated'
+                  - $ref: '#/components/schemas/SSEClarification'
+                  - $ref: '#/components/schemas/SSEFollowUps'
                   - $ref: '#/components/schemas/SSEAgentEnd'
                   - $ref: '#/components/schemas/SSEAgentError'
                   - $ref: '#/components/schemas/SSEArtifact'
@@ -2766,6 +2878,11 @@ paths:
                   - $ref: '#/components/schemas/SSEAgentStart'
                   - $ref: '#/components/schemas/SSEToken'
                   - $ref: '#/components/schemas/SSEPlanUpdated'
+                  - $ref: '#/components/schemas/SSEToolCall'
+                  - $ref: '#/components/schemas/SSEToolResult'
+                  - $ref: '#/components/schemas/SSEClarification'
+                  - $ref: '#/components/schemas/SSEFollowUps'
+                  - $ref: '#/components/schemas/SSEAgentEnd'
                   - $ref: '#/components/schemas/SSEAgentError'
                   - $ref: '#/components/schemas/SSEArtifact'
                   - $ref: '#/components/schemas/SSEDone'

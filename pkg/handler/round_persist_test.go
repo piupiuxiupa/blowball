@@ -402,3 +402,89 @@ func TestBuildRoundFinalBatch_SpawnPlaceholderCarriesInstanceID(t *testing.T) {
 	}
 	assert.True(t, sawSpawn, "the spawn call+result stay in the reconstructed prompt")
 }
+
+func TestBuildRoundFinalBatch_UserInteractionEventsOnlyPersistToolPairs(t *testing.T) {
+	t.Run("clarification", func(t *testing.T) {
+		info := testTurnPersistInfo()
+		result := `{"status":"awaiting_user","question":"Which range?","options":["7 days","30 days"]}`
+		merged := MergeEvents([]stream.StreamEvent{
+			stream.AgentStartEvent(stream.AgentConfucius),
+			stream.ToolCallEvent(stream.AgentConfucius, "clarify", "clarification", json.RawMessage(`{"question":"Which range?","options":["7 days","30 days"]}`)),
+			stream.ClarificationEvent(stream.AgentConfucius, "clarify", "Which range?", []string{"7 days", "30 days"}),
+			stream.ToolResultEvent(stream.AgentConfucius, "clarify", result),
+			stream.AgentEndEvent(stream.AgentConfucius),
+		})
+		batch, consumed := info.buildRoundFinalBatch(merged, 0, false, time.Now().UTC(), roundRenderOptions{terminal: true})
+		require.Equal(t, len(merged), consumed)
+		require.Len(t, batch.msgs, 3) // user + assistant final + one placeholder
+		require.Len(t, batch.calls, 1)
+		assert.Empty(t, batch.msgs[1].Content)
+		assert.Equal(t, "clarification", batch.msgs[2].Content)
+		assert.Equal(t, "clarification", batch.calls[0].Name)
+		assert.Equal(t, result, batch.calls[0].Result)
+		assert.Equal(t, model.ToolCallStatusCompleted, batch.calls[0].Status)
+
+		reconstructed, err := MessagesToAgentMessages(batch.msgs, batch.calls)
+		require.NoError(t, err)
+		require.Len(t, reconstructed, 3) // user + assistant tool call + tool result
+		assert.Equal(t, "clarification", reconstructed[1].ToolCalls[0].Function.Name)
+		assert.Equal(t, result, reconstructed[2].Content)
+	})
+
+	t.Run("follow ups", func(t *testing.T) {
+		info := testTurnPersistInfo()
+		result := `{"status":"recorded","questions":["Next?"]}`
+		merged := MergeEvents([]stream.StreamEvent{
+			stream.AgentStartEvent(stream.AgentConfucius),
+			stream.ToolCallEvent(stream.AgentConfucius, "follow", "suggest_follow_ups", json.RawMessage(`{"questions":["Next?"]}`)),
+			stream.ToolResultEvent(stream.AgentConfucius, "follow", result),
+			stream.TokenEvent(stream.AgentConfucius, "Answer"),
+			stream.FollowUpsEvent(stream.AgentConfucius, []string{"Next?"}),
+			stream.AgentEndEvent(stream.AgentConfucius),
+		})
+		batch, _ := info.buildRoundFinalBatch(merged, 0, false, time.Now().UTC(), roundRenderOptions{terminal: true})
+		require.Len(t, batch.msgs, 4) // user + tool round final/placeholder + answer final
+		require.Len(t, batch.calls, 1)
+		assert.Equal(t, result, batch.calls[0].Result)
+		assert.Equal(t, "Answer", batch.msgs[3].Content)
+		for _, row := range batch.msgs {
+			assert.NotContains(t, row.Content, `"questions":["Next?"]`)
+		}
+
+		reconstructed, err := MessagesToAgentMessages(batch.msgs, batch.calls)
+		require.NoError(t, err)
+		require.Len(t, reconstructed, 4) // user + assistant tool call + tool result + answer
+		assert.Equal(t, "Answer", reconstructed[3].Content)
+		assert.NotContains(t, reconstructed[3].Content, "Next?")
+	})
+}
+
+func TestMessagesToAgentMessages_ClarificationAnswerReplaysOnlyToolPair(t *testing.T) {
+	info := testTurnPersistInfo()
+	result := `{"status":"awaiting_user","question":"Which range?","options":["7 days","30 days"]}`
+	merged := MergeEvents([]stream.StreamEvent{
+		stream.AgentStartEvent(stream.AgentConfucius),
+		stream.ToolCallEvent(stream.AgentConfucius, "clarify", "clarification", json.RawMessage(`{"question":"Which range?","options":["7 days","30 days"]}`)),
+		stream.ClarificationEvent(stream.AgentConfucius, "clarify", "Which range?", []string{"7 days", "30 days"}),
+		stream.ToolResultEvent(stream.AgentConfucius, "clarify", result),
+		stream.AgentEndEvent(stream.AgentConfucius),
+	})
+	firstTurn, _ := info.buildRoundFinalBatch(merged, 0, false, time.Now().UTC(), roundRenderOptions{terminal: true})
+	rows := append(firstTurn.msgs, UserMessage("s", "trace-2", "7 days", time.Unix(2, 0).UTC()))
+
+	reconstructed, err := MessagesToAgentMessages(rows, firstTurn.calls)
+	require.NoError(t, err)
+	require.Len(t, reconstructed, 4) // original user + clarification pair + new user answer
+	require.Len(t, reconstructed[1].ToolCalls, 1)
+	assert.Equal(t, "clarification", reconstructed[1].ToolCalls[0].Function.Name)
+	assert.Equal(t, model.RoleTool, reconstructed[2].Role)
+	assert.Equal(t, "clarify", reconstructed[2].ToolCallID)
+	assert.Equal(t, result, reconstructed[2].Content)
+	assert.Equal(t, model.RoleUser, reconstructed[3].Role)
+	assert.Equal(t, "7 days", reconstructed[3].Content)
+	for _, message := range reconstructed {
+		if message.Role != model.RoleTool {
+			assert.NotContains(t, message.Content, "awaiting_user")
+		}
+	}
+}

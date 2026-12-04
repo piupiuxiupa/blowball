@@ -47,15 +47,17 @@ func truncatedToolCallResult(toolName string) string {
 // normal dispatch path is unavailable — dispatch is nil).
 const wrapUpToolCallNotExecutableResult = "not executed: tool calls are disabled in this wrap-up round. Do not re-issue tool calls; write the final answer as plain text."
 
-// lengthRoundDispatch executes the given tool_calls of a length response
-// whose arguments parsed as complete JSON. The wire protocol requires every
-// assistant tool_call to be answered by a role="tool" message before the next
-// request, so the complete calls dispatch HERE — inside the continuation
-// loop — and the closure must append each result message to the round (the
-// agents implement it over their extracted dispatch-and-record block). Nil
-// for tool-less rounds (wrap-up), where parseable calls get the synthetic
+// lengthRoundDispatch executes the tool_calls of a length response whose
+// arguments parsed as complete JSON. responseCallCount is the original response's
+// total call count, before truncated arguments are filtered, so assistant-round
+// invariants such as clarification exclusivity remain intact. The wire protocol
+// requires every assistant tool_call to be answered by a role="tool" message
+// before the next request, so the complete calls dispatch HERE — inside the
+// continuation loop — and the closure must append each result message to the
+// round (the agents implement it over their extracted dispatch-and-record block).
+// Nil for tool-less rounds (wrap-up), where parseable calls get the synthetic
 // wrap-up result instead.
-type lengthRoundDispatch func(ctx context.Context, calls []ToolCall)
+type lengthRoundDispatch func(ctx context.Context, calls []ToolCall, responseCallCount int)
 
 // roundResult is what one logical round produced across ALL of its attempts.
 type roundResult struct {
@@ -108,6 +110,13 @@ func runLLMRound(ctx context.Context, client LLMClient, hub stream.EventHub, age
 	req LLMRequest, round *[]Message, lc modelcatalog.LengthContinue, retry config.AgentRetryConfig,
 	rebuild func([]Message) []Message, dispatch lengthRoundDispatch,
 	onToken, onReasoning func(string) error) (roundResult, error) {
+	return runLLMRoundControlled(ctx, client, hub, agentName, req, round, lc, retry, rebuild, dispatch, onToken, onReasoning, nil)
+}
+
+func runLLMRoundControlled(ctx context.Context, client LLMClient, hub stream.EventHub, agentName string,
+	req LLMRequest, round *[]Message, lc modelcatalog.LengthContinue, retry config.AgentRetryConfig,
+	rebuild func([]Message) []Message, dispatch lengthRoundDispatch,
+	onToken, onReasoning func(string) error, stopAfterDispatch func() bool) (roundResult, error) {
 
 	step, maxRetries := lc.Resolve() // (0, 0) when disabled
 	baseTokens := req.MaxCompletionTokens
@@ -138,6 +147,9 @@ func runLLMRound(ctx context.Context, client LLMClient, hub stream.EventHub, age
 			zap.Int("continuation", attempt+1),
 			zap.Int("max_continuations", maxRetries))
 		scaffoldLengthRound(ctx, hub, agentName, round, resp, dispatch)
+		if stopAfterDispatch != nil && stopAfterDispatch() {
+			return res, nil
+		}
 		req.MaxCompletionTokens = baseTokens + (attempt+1)*step
 		req.Messages = rebuild(*round)
 	}
@@ -260,7 +272,7 @@ func scaffoldLengthRound(ctx context.Context, hub stream.EventHub, agentName str
 		return
 	}
 	if dispatch != nil {
-		dispatch(ctx, dispatchable)
+		dispatch(ctx, dispatchable, len(resp.ToolCalls))
 		return
 	}
 	// Wrap-up path: tools are stripped, so even complete calls cannot be

@@ -54,6 +54,25 @@ type Artifact struct {
 	Op        string `json:"op"`
 }
 
+// Candidate is one valid declared file found by Inspect. Extension retains the
+// path's original casing so callers can both report it and compare it with
+// strings.EqualFold.
+type Candidate struct {
+	Path      string
+	Size      int64
+	Mime      string
+	Extension string
+}
+
+// Inspection is the side-effect-free view of a reply's workspace declarations.
+// DeclaredLinks counts every markdown workspace link, including invalid paths;
+// DeclaredTargets retains their URL path text for correction diagnostics.
+type Inspection struct {
+	DeclaredLinks   int
+	DeclaredTargets []string
+	Candidates      []Candidate
+}
+
 // Index is the MySQL-backed metadata side of the version store. The blob
 // bytes live on disk (BlobStore); Index answers ownership, dedup and as-of
 // queries.
@@ -104,9 +123,13 @@ func isHiddenPath(rel string) bool {
 // markdown artifact links. Invalid links are skipped with a WARN; valid paths
 // are deduplicated and sorted so artifact events are deterministic.
 func declaredPaths(ctx context.Context, userID, content string) []string {
+	return declaredPathsFromMatches(ctx, userID, workspaceLinkRE.FindAllStringSubmatch(content, -1))
+}
+
+func declaredPathsFromMatches(ctx context.Context, userID string, matches [][]string) []string {
 	seen := make(map[string]struct{})
 	out := make([]string, 0)
-	for _, match := range workspaceLinkRE.FindAllStringSubmatch(content, -1) {
+	for _, match := range matches {
 		rel, err := workspacePath(match[1])
 		if err != nil {
 			warnSkip(ctx, "invalid artifact link", match[1], userID, err)
@@ -150,6 +173,30 @@ func workspacePath(raw string) (string, error) {
 	return rel, nil
 }
 
+// Inspect extracts and validates declared workspace files without consulting
+// the version index, uploading bytes, or emitting events. It shares path
+// normalization and regular-non-empty-file checks with FinalizeTurn.
+func (s *Service) Inspect(ctx context.Context, userID, wsRoot, assistantContent string) (Inspection, error) {
+	matches := workspaceLinkRE.FindAllStringSubmatch(assistantContent, -1)
+	out := Inspection{
+		DeclaredLinks:   len(matches),
+		DeclaredTargets: make([]string, 0, len(matches)),
+		Candidates:      []Candidate{},
+	}
+	for _, match := range matches {
+		out.DeclaredTargets = append(out.DeclaredTargets, strings.TrimPrefix(match[1], "blowball://workspace/"))
+	}
+	for _, rel := range declaredPathsFromMatches(ctx, userID, matches) {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		if candidate, ok := inspectOne(ctx, userID, wsRoot, rel); ok {
+			out.Candidates = append(out.Candidates, candidate)
+		}
+	}
+	return out, nil
+}
+
 // FinalizeTurn snapshots each artifact explicitly linked in assistantContent,
 // returning the artifacts in path order. Invalid links and unusable targets
 // are skipped. Other per-file failures (read/store/index errors, over-cap
@@ -173,21 +220,40 @@ func (s *Service) FinalizeTurn(ctx context.Context, userID, wsRoot, assistantCon
 // carries Path/Size/Mime/Op; VersionID is set only when the snapshot (or a
 // dedup hit) succeeded. ok=false means the target is not an existing regular,
 // non-empty file and must not be announced.
-func (s *Service) snapshotOne(ctx context.Context, userID, wsRoot, rel string) (Artifact, bool) {
+func inspectOne(ctx context.Context, userID, wsRoot, rel string) (Candidate, bool) {
 	abs := filepath.Join(wsRoot, filepath.FromSlash(rel))
-	a := Artifact{Path: rel, Op: OpCreate}
-
 	info, err := os.Lstat(abs)
 	if err != nil {
 		warnSkip(ctx, "target unavailable", rel, userID, err)
-		return Artifact{}, false
+		return Candidate{}, false
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		warnSkip(ctx, "target is not a regular non-empty file", rel, userID, nil)
+		return Candidate{}, false
+	}
+	file, err := os.Open(abs)
+	if err != nil {
+		warnSkip(ctx, "target is not readable", rel, userID, err)
+		return Candidate{}, false
+	}
+	if err := file.Close(); err != nil {
+		warnSkip(ctx, "target close failed", rel, userID, err)
+		return Candidate{}, false
+	}
+	return Candidate{
+		Path:      rel,
+		Size:      info.Size(),
+		Mime:      mimeOf(rel, abs),
+		Extension: filepath.Ext(rel),
+	}, true
+}
+
+func (s *Service) snapshotOne(ctx context.Context, userID, wsRoot, rel string) (Artifact, bool) {
+	candidate, ok := inspectOne(ctx, userID, wsRoot, rel)
+	if !ok {
 		return Artifact{}, false
 	}
-	a.Size = info.Size()
-	a.Mime = mimeOf(rel, abs)
+	a := Artifact{Path: rel, Size: candidate.Size, Mime: candidate.Mime, Op: OpCreate}
 
 	// Latest doubles as the op signal (nil -> create) and the dedup source.
 	// Index failures degrade to "no snapshot" below; the artifact is still
@@ -204,7 +270,7 @@ func (s *Service) snapshotOne(ctx context.Context, userID, wsRoot, rel string) (
 		warnSkip(ctx, "over size cap", rel, userID, nil)
 		return a, true
 	}
-	data, err := os.ReadFile(abs)
+	data, err := os.ReadFile(filepath.Join(wsRoot, filepath.FromSlash(rel)))
 	if err != nil {
 		warnSkip(ctx, "read failed", rel, userID, err)
 		return a, true

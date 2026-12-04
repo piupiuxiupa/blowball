@@ -92,6 +92,23 @@ func TestEventConstructors(t *testing.T) {
 		assert.NotContains(t, e.Meta, MetaAgentInstanceID)
 	})
 
+	t.Run("ClarificationEvent", func(t *testing.T) {
+		e := ClarificationEvent(AgentConfucius, "tc-clarify", "Which range?", []string{"7 days", "30 days"})
+		assert.Equal(t, EventClarification, e.Type)
+		assert.Equal(t, AgentConfucius, e.Agent)
+		assert.Equal(t, `{"question":"Which range?","options":["7 days","30 days"]}`, e.Content)
+		require.NotNil(t, e.Meta)
+		assert.Equal(t, "tc-clarify", e.Meta[MetaToolCallID])
+	})
+
+	t.Run("FollowUpsEvent", func(t *testing.T) {
+		e := FollowUpsEvent(AgentConfucius, []string{"Show details?", "Compare ranges?"})
+		assert.Equal(t, EventFollowUps, e.Type)
+		assert.Equal(t, AgentConfucius, e.Agent)
+		assert.Equal(t, `{"questions":["Show details?","Compare ranges?"]}`, e.Content)
+		assert.Nil(t, e.Meta)
+	})
+
 	t.Run("DoneEvent with usage", func(t *testing.T) {
 		usage := map[string]any{
 			"total_tokens": 1234,

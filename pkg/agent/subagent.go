@@ -187,7 +187,7 @@ func (s *SubAgent) Run(ctx context.Context, messages []Message, hub stream.Event
 			func(r []Message) []Message { return withSystem(s.spec.SystemPrompt, r) },
 			// Parseable tool_calls of an intermediate length response dispatch
 			// through the same record path as the main loop.
-			func(gctx context.Context, calls []ToolCall) {
+			func(gctx context.Context, calls []ToolCall, _ int) {
 				s.executeAndRecordToolCalls(gctx, calls, hub, &round, &usage)
 				round = append(round, newToolBudgetMessage(i+1, s.maxRounds))
 			},

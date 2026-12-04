@@ -68,7 +68,7 @@ func TestConfuciusDispatchToolCalls_EmitsAllCallEventsInResponseOrder(t *testing
 		testDispatchCall("c-slow", slow.name, `{ "delay": true }`),
 		testDispatchCall("c-plan", UpdatePlanTool, `{"steps":[{ "step": "x" }]}`),
 		testDispatchCall("c-fast", fast.name, `{ "delay": false }`),
-	}, hub, newRetryBudget(0), newTurnMeta(), &total, byAgent, &round)
+	}, hub, newRetryBudget(0), newTurnMeta(), &total, byAgent, &round, 3)
 
 	var callIDs []string
 	for _, e := range hub.snapshot() {

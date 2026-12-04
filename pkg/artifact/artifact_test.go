@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -310,4 +311,75 @@ func TestFinalizeTurn_ConcurrentSessionsOnlySeeOwnLinks(t *testing.T) {
 	assert.Equal(t, "reports/a.docx", a[0].Path)
 	require.Len(t, b, 1)
 	assert.Equal(t, "reports/b.docx", b[0].Path)
+}
+
+func TestInspect_ReportsDeclarationsAndValidCandidatesWithoutSideEffects(t *testing.T) {
+	ws := t.TempDir()
+	writeFile(t, ws, "reports/REPORT.DOCX", "word bytes")
+	writeFile(t, ws, "notes.md", "# notes")
+	writeFile(t, ws, "empty.pdf", "")
+	writeFile(t, ws, "target.txt", "regular")
+	require.NoError(t, os.Mkdir(filepath.Join(ws, "directory"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join(ws, "target.txt"), filepath.Join(ws, "symlink.pptx")))
+
+	content := strings.Join([]string{
+		linkTo("reports/REPORT.DOCX"),
+		linkTo("notes.md"),
+		linkTo("empty.pdf"),
+		linkTo("directory"),
+		linkTo("symlink.pptx"),
+		linkTo("missing.xlsx"),
+		linkTo("../outside.html"),
+	}, "\n")
+	idx := &fakeIndex{}
+	svc, store := newService(t, idx)
+
+	got, err := svc.Inspect(t.Context(), "u1", ws, content)
+	require.NoError(t, err)
+	assert.Equal(t, 7, got.DeclaredLinks)
+	assert.Equal(t, []string{
+		"reports/REPORT.DOCX", "notes.md", "empty.pdf", "directory",
+		"symlink.pptx", "missing.xlsx", "../outside.html",
+	}, got.DeclaredTargets)
+	require.Len(t, got.Candidates, 2)
+	assert.Equal(t, "notes.md", got.Candidates[0].Path)
+	assert.Equal(t, int64(len("# notes")), got.Candidates[0].Size)
+	assert.Equal(t, ".md", got.Candidates[0].Extension)
+	assert.NotEmpty(t, got.Candidates[0].Mime)
+	assert.Equal(t, "reports/REPORT.DOCX", got.Candidates[1].Path)
+	assert.Equal(t, int64(len("word bytes")), got.Candidates[1].Size)
+	assert.Equal(t, ".DOCX", got.Candidates[1].Extension)
+	assert.NotEmpty(t, got.Candidates[1].Mime)
+	assert.Zero(t, store.n, "Inspect must not upload version snapshots")
+	assert.Empty(t, idx.recs, "Inspect must not write file_versions")
+}
+
+func TestInspect_SkipsUnreadableRegularFile(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file mode 000 does not reliably deny reads on this platform/user")
+	}
+	ws := t.TempDir()
+	writeFile(t, ws, "report.docx", "word bytes")
+	require.NoError(t, os.Chmod(filepath.Join(ws, "report.docx"), 0))
+	svc, _ := newService(t, &fakeIndex{})
+
+	got, err := svc.Inspect(t.Context(), "u1", ws, linkTo("report.docx"))
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.DeclaredLinks)
+	assert.Empty(t, got.Candidates, "an unreadable file must not satisfy selected-format validation")
+}
+
+func TestInspect_NoDeclarationsAndCancellation(t *testing.T) {
+	svc, store := newService(t, &fakeIndex{})
+	got, err := svc.Inspect(t.Context(), "u1", t.TempDir(), "ordinary answer")
+	require.NoError(t, err)
+	assert.Zero(t, got.DeclaredLinks)
+	assert.Empty(t, got.DeclaredTargets)
+	assert.Empty(t, got.Candidates)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = svc.Inspect(ctx, "u1", t.TempDir(), linkTo("a.md"))
+	assert.ErrorIs(t, err, context.Canceled)
+	assert.Zero(t, store.n)
 }

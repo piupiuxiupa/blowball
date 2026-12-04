@@ -130,6 +130,14 @@ type TurnBreakdown struct {
 	// serialize identically to before).
 	RoundCapped bool
 
+	// AwaitingClarification reports that the root accepted a clarification and
+	// ended successfully before another model round. Rendered only when true.
+	AwaitingClarification bool
+
+	// ArtifactValidationSkipped reports a fail-open selected-format check. It is
+	// rendered as top-level done.meta.artifact_validation_skipped only when true.
+	ArtifactValidationSkipped bool
+
 	// LastRoundContextTokens is the FINAL LLM round's prompt+completion — the
 	// authoritative end-of-turn context size (context-compaction capability).
 	// Rendered into usage.meta.context_tokens (omitted when 0) so the
