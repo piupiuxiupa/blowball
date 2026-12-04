@@ -12,6 +12,8 @@ import (
 	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 )
 
 // fakeLLMTokenStore implements both service.LLMTokenStore and
@@ -60,14 +62,16 @@ func (f *fakeLLMTokenStore) UserLLMToken(ctx context.Context, userID string) (st
 // with; the client itself is a plain fakeLLMClient so call-site tests can
 // observe which path a summary/title call took.
 type userClientRecorder struct {
-	mu   sync.Mutex
-	keys []string
-	llm  *fakeLLMClient
+	mu      sync.Mutex
+	keys    []string
+	configs []config.OpenAIConfig
+	llm     *fakeLLMClient
 }
 
 func (r *userClientRecorder) factory(cfg config.OpenAIConfig, _ agent.RawCaptureSink) agent.LLMClient {
 	r.mu.Lock()
 	r.keys = append(r.keys, cfg.APIKey)
+	r.configs = append(r.configs, cfg)
 	r.mu.Unlock()
 	return r.llm
 }
@@ -76,6 +80,12 @@ func (r *userClientRecorder) apiKeys() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.keys...)
+}
+
+func (r *userClientRecorder) resolvedConfigs() []config.OpenAIConfig {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]config.OpenAIConfig(nil), r.configs...)
 }
 
 func TestLLMTokenService_StatusAndMasking(t *testing.T) {
@@ -160,7 +170,7 @@ func TestGenerateTitle_UsesUserTokenClient(t *testing.T) {
 		APIKey: "sk-title-token",
 	}))
 	rec := &userClientRecorder{llm: &fakeLLMClient{resp: agent.LLMResponse{Content: "User Token Title"}}}
-	resolver := agent.NewClientResolver(&fakeLLMClient{}, config.OpenAIConfig{}, nil, store)
+	resolver := agent.NewClientResolver(&fakeLLMClient{}, config.OpenAIConfig{BaseURL: "https://global.title.test/v1"}, nil, store, modelcatalog.Snapshot{})
 	resolver.SetClientFactory(rec.factory)
 	m := &fakeMySQLStore{}
 	svc := newTitleSvc(m, resolver)
@@ -168,7 +178,36 @@ func TestGenerateTitle_UsesUserTokenClient(t *testing.T) {
 	svc.GenerateTitle(agent.WithUserID(context.Background(), "user-title"), "s-title", "first question", "latest question")
 
 	require.Equal(t, []string{"sk-title-token"}, rec.apiKeys())
+	configs := rec.resolvedConfigs()
+	require.Len(t, configs, 1)
+	assert.Equal(t, "https://global.title.test/v1", configs[0].BaseURL, "the directory-external title model keeps the ordinary connection")
 	assert.Equal(t, "User Token Title", m.upsertTitleArg.Title)
+}
+
+func TestGenerateTitle_UsesCatalogModelConnection(t *testing.T) {
+	store := &fakeLLMTokenStore{}
+	require.NoError(t, store.UpsertUserLLMCredential(context.Background(), model.UserLLMCredential{
+		UserID: "user-title", APIKey: "sk-title-token-must-not-be-used",
+	}))
+	rec := &userClientRecorder{llm: &fakeLLMClient{resp: agent.LLMResponse{Content: "Dedicated Title"}}}
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "dedicated-title", Display: "Dedicated Title", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		BaseURL: "https://title.models.test/v1", APIKey: "sk-title-model",
+	}}, modelcatalog.Settings{TitleModel: "dedicated-title"})
+	resolver := agent.NewClientResolver(&fakeLLMClient{}, config.OpenAIConfig{
+		BaseURL: "https://global.title.test/v1", APIKey: "sk-global-title",
+	}, nil, store, snapshot)
+	resolver.SetClientFactory(rec.factory)
+	m := &fakeMySQLStore{}
+	svc := NewTitleService(resolver, m, snapshot.TitleModel)
+
+	svc.GenerateTitle(agent.WithUserID(context.Background(), "user-title"), "s-title", "first question", "latest question")
+
+	configs := rec.resolvedConfigs()
+	require.Len(t, configs, 1)
+	assert.Equal(t, "https://title.models.test/v1", configs[0].BaseURL)
+	assert.Equal(t, "sk-title-model", configs[0].APIKey)
+	assert.Equal(t, "Dedicated Title", m.upsertTitleArg.Title)
 }
 
 func TestCompactionService_Compact_UsesUserTokenClient(t *testing.T) {
@@ -181,7 +220,7 @@ func TestCompactionService_Compact_UsesUserTokenClient(t *testing.T) {
 		APIKey: "sk-compaction-token",
 	}))
 	rec := &userClientRecorder{llm: &fakeLLMClient{resp: agent.LLMResponse{Content: "checkpoint"}}}
-	resolver := agent.NewClientResolver(&fakeLLMClient{}, config.OpenAIConfig{}, nil, store)
+	resolver := agent.NewClientResolver(&fakeLLMClient{}, config.OpenAIConfig{}, nil, store, modelcatalog.Snapshot{})
 	resolver.SetClientFactory(rec.factory)
 
 	rows, msgs, lastRow := compactionFixture(50)
@@ -190,4 +229,30 @@ func TestCompactionService_Compact_UsesUserTokenClient(t *testing.T) {
 	require.True(t, ok)
 	require.NotNil(t, rec2)
 	require.Equal(t, []string{"sk-compaction-token"}, rec.apiKeys())
+}
+
+func TestCompactionService_Compact_UsesCatalogModelConnection(t *testing.T) {
+	store := &fakeLLMTokenStore{}
+	require.NoError(t, store.UpsertUserLLMCredential(context.Background(), model.UserLLMCredential{
+		UserID: "user-1", APIKey: "sk-compaction-token-must-not-be-used",
+	}))
+	rec := &userClientRecorder{llm: &fakeLLMClient{resp: agent.LLMResponse{Content: "checkpoint"}}}
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "gpt-test", Display: "GPT Test", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		BaseURL: "https://compaction.models.test/v1", APIKey: "sk-compaction-model",
+	}}, modelcatalog.Settings{})
+	resolver := agent.NewClientResolver(&fakeLLMClient{}, config.OpenAIConfig{
+		BaseURL: "https://global.compaction.test/v1", APIKey: "sk-global-compaction",
+	}, nil, store, snapshot)
+	resolver.SetClientFactory(rec.factory)
+
+	rows, msgs, lastRow := compactionFixture(50)
+	svc := newCompactionTestService(&fakeMySQLStore{}, &fakeRedisStore{}, resolver, 1000)
+	record, ok := svc.Compact(agent.WithUserID(context.Background(), "user-1"), compactionInput(rows, msgs, lastRow))
+	require.True(t, ok)
+	require.NotNil(t, record)
+	configs := rec.resolvedConfigs()
+	require.Len(t, configs, 1)
+	assert.Equal(t, "https://compaction.models.test/v1", configs[0].BaseURL)
+	assert.Equal(t, "sk-compaction-model", configs[0].APIKey)
 }

@@ -82,6 +82,60 @@ func TestNewSnapshotNormalizesLengthContinuation(t *testing.T) {
 	}
 }
 
+func TestNewSnapshotNormalizesConnectionPair(t *testing.T) {
+	tests := []struct {
+		name        string
+		baseURL     string
+		apiKey      string
+		wantBaseURL string
+		wantAPIKey  string
+	}{
+		{name: "empty pair uses ordinary connection"},
+		{name: "whitespace-only pair uses ordinary connection", baseURL: " \t\n", apiKey: "  "},
+		{
+			name: "complete pair is trimmed", baseURL: " https://models.example.test/v1 \n", apiKey: " sk-model-secret \t",
+			wantBaseURL: "https://models.example.test/v1", wantAPIKey: "sk-model-secret",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot, err := NewSnapshot([]Entry{{
+				Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				BaseURL: tt.baseURL, APIKey: tt.apiKey,
+			}}, Settings{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantBaseURL, snapshot.Entries[0].BaseURL)
+			assert.Equal(t, tt.wantAPIKey, snapshot.Entries[0].APIKey)
+		})
+	}
+}
+
+func TestNewSnapshotRejectsHalfConfiguredConnection(t *testing.T) {
+	tests := []struct {
+		name      string
+		baseURL   string
+		apiKey    string
+		wantField string
+		forbidden string
+	}{
+		{name: "missing base URL", baseURL: " \t", apiKey: "sk-model-secret", wantField: "base_url", forbidden: "sk-model-secret"},
+		{name: "missing API key", baseURL: "https://models.example.test/v1", wantField: "api_key", forbidden: "https://models.example.test/v1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewSnapshot([]Entry{{
+				Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				BaseURL: tt.baseURL, APIKey: tt.apiKey,
+			}}, Settings{})
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrInvalidSnapshot)
+			assert.ErrorContains(t, err, "model")
+			assert.ErrorContains(t, err, tt.wantField)
+			assert.NotContains(t, err.Error(), tt.forbidden)
+		})
+	}
+}
+
 func TestNewSnapshotRejectsBlankDisplay(t *testing.T) {
 	for _, display := range []string{"", " \t\n"} {
 		t.Run("display "+strconv.Quote(display), func(t *testing.T) {

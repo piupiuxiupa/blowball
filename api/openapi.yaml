@@ -1002,7 +1002,7 @@ components:
           properties:
             error_code: {type: string}
             retry: {type: boolean, description: True only for a non-terminal retry/correction signal.}
-            expected_extension: {type: string, description: Required selected artifact extension, for example .docx.}
+            expected_extension: {type: string, description: "Required selected artifact extension, for example .docx."}
             actual_extensions: {type: array, items: {type: string}, description: Sorted unique extensions of valid declared non-matching files.}
             parent_tool_call_id: {type: string, description: Present only on sub-agent events; the parent spawn_subagent tool_call id (run identity).}
             agent_instance_id: {type: string, description: Stable sub-agent instance identity; survives resume and groups threads across parent_tool_call_id values.}

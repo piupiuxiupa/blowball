@@ -14,6 +14,7 @@ func TestModelCatalogMigrationFreshAndExistingSchema(t *testing.T) {
 	// Fresh installation: the migration must create both tables with usable
 	// defaults, rather than relying on a previous fixture's hand-built schema.
 	execSQLFile(t, store, migration)
+	execSQLFile(t, store, "../../../migrations/037_model_catalog_entry_connections.sql")
 	_, err := store.db.Exec(`INSERT INTO model_catalog_entries
 		(name, display, max_context_tokens, max_completion_tokens, thinking, sort_order)
 		VALUES
@@ -36,14 +37,18 @@ func TestModelCatalogMigrationFreshAndExistingSchema(t *testing.T) {
 	assert.Empty(t, defaults.TitleModel)
 
 	var entryDefaults struct {
-		Vision                   bool `db:"vision"`
-		LengthContinueExpandStep int  `db:"length_continue_expand_step"`
-		LengthContinueMaxRetries int  `db:"length_continue_max_retries"`
+		Vision                   bool   `db:"vision"`
+		BaseURL                  string `db:"base_url"`
+		APIKey                   string `db:"api_key"`
+		LengthContinueExpandStep int    `db:"length_continue_expand_step"`
+		LengthContinueMaxRetries int    `db:"length_continue_max_retries"`
 	}
 	require.NoError(t, store.db.Get(&entryDefaults,
-		`SELECT vision, length_continue_expand_step, length_continue_max_retries
+		`SELECT vision, base_url, api_key, length_continue_expand_step, length_continue_max_retries
 		 FROM model_catalog_entries WHERE name = 'alpha'`))
 	assert.False(t, entryDefaults.Vision)
+	assert.Empty(t, entryDefaults.BaseURL)
+	assert.Empty(t, entryDefaults.APIKey)
 	assert.Zero(t, entryDefaults.LengthContinueExpandStep)
 	assert.Zero(t, entryDefaults.LengthContinueMaxRetries)
 

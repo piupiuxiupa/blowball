@@ -34,6 +34,7 @@ func driveModelsList(t *testing.T, h *ModelListHandler) *httptest.ResponseRecord
 func TestModelListHandler_CatalogEcho(t *testing.T) {
 	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{
 		{Name: "gpt-5", Display: "GPT 5", SortOrder: 0, MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true,
+			BaseURL: "https://list.models.test/v1", APIKey: "sk-model-list-secret",
 			LengthContinue: modelcatalog.LengthContinue{ExpandStep: 8192, MaxRetries: 2}},
 		{Name: "glm-5.3", Display: "GLM 5.3", SortOrder: 10, MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false, Vision: true},
 	}, modelcatalog.Settings{DefaultModel: "gpt-5", DefaultReasoningEffort: "high", TitleModel: "title-only"})
@@ -57,6 +58,10 @@ func TestModelListHandler_CatalogEcho(t *testing.T) {
 	assert.NotContains(t, w.Body.String(), "expand_step")
 	assert.NotContains(t, w.Body.String(), "title_model")
 	assert.NotContains(t, w.Body.String(), "sort_order")
+	assert.NotContains(t, w.Body.String(), "base_url")
+	assert.NotContains(t, w.Body.String(), "api_key")
+	assert.NotContains(t, w.Body.String(), "https://list.models.test/v1")
+	assert.NotContains(t, w.Body.String(), "sk-model-list-secret")
 }
 
 func TestModelListHandler_DefaultEffortNone(t *testing.T) {

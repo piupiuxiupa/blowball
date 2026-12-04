@@ -12,6 +12,8 @@ import (
 	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
 	"github.com/lush/blowball/pkg/stream"
@@ -67,6 +69,18 @@ func (*scheduledTitleTokenStore) UserLLMToken(_ context.Context, userID string) 
 }
 
 func TestMessageStreamScheduledServicesReachExecutor(t *testing.T) {
+	testMessageStreamScheduledServicesReachExecutor(t, modelcatalog.Snapshot{}, "user-token-user-1")
+}
+
+func TestMessageStreamScheduledServicesUseDedicatedConnection(t *testing.T) {
+	catalog := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "test-model", Display: "Test Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		BaseURL: "https://scheduled.models.test/v1", APIKey: "scheduled-model-key",
+	}}, modelcatalog.Settings{})
+	testMessageStreamScheduledServicesReachExecutor(t, catalog, "scheduled-model-key")
+}
+
+func testMessageStreamScheduledServicesReachExecutor(t *testing.T, catalog modelcatalog.Snapshot, wantTitleKey string) {
 	ordinary := &handlerFakeMySQL{}
 	ordinaryDeps := sessionDeps(ordinary, &handlerFakeRedis{}, newHandlerFakeFS())
 	scheduled := &scheduledMessageStore{handlerFakeMySQL: &handlerFakeMySQL{
@@ -83,7 +97,7 @@ func TestMessageStreamScheduledServicesReachExecutor(t *testing.T) {
 	titleCfg := "test-model"
 	titleClient := agent.NewClientResolver(
 		&scheduledTitleClient{key: "global-token", calls: titleCalls},
-		config.OpenAIConfig{}, nil, &scheduledTitleTokenStore{},
+		config.OpenAIConfig{}, nil, &scheduledTitleTokenStore{}, catalog,
 	)
 	titleClient.SetClientFactory(func(cfg config.OpenAIConfig, _ agent.RawCaptureSink) agent.LLMClient {
 		return &scheduledTitleClient{key: cfg.APIKey, calls: titleCalls}
@@ -116,7 +130,7 @@ func TestMessageStreamScheduledServicesReachExecutor(t *testing.T) {
 	}
 	select {
 	case key := <-titleCalls:
-		assert.Equal(t, "user-token-"+req.UserID, key, "headless titles must use the task owner's credential")
+		assert.Equal(t, wantTitleKey, key, "scheduled title must use the applicable model connection or owner token")
 	case <-time.After(5 * time.Second):
 		t.Fatal("scheduled title did not call its client")
 	}

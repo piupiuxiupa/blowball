@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool/skill"
 	"github.com/stretchr/testify/assert"
@@ -139,6 +140,34 @@ func TestOrchestrator_TurnConfig_ReachesAllAgents(t *testing.T) {
 		assert.Equal(t, "xhigh", s.effort, "call %d effort", i)
 		assert.Equal(t, 1024, s.maxTokens, "call %d quota (turn-resolved entry)", i)
 	}
+}
+
+func TestOrchestrator_ModelConnectionReachesAllAgents(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	tokens := &fakeTokenStore{}
+	tokens.set("user-1", "sk-user-must-not-be-used")
+	factory := &recordingFactory{fake: newFake(dispatchScript()...)}
+	snapshot, err := modelcatalog.NewSnapshot([]modelcatalog.Entry{{
+		Name: "sel-x", Display: "Selected", MaxContextTokens: 10000, MaxCompletionTokens: 1024,
+		BaseURL: "https://turn.models.test/v1", APIKey: "sk-turn-model",
+	}}, modelcatalog.Settings{})
+	require.NoError(t, err)
+	resolver := NewClientResolver(newFake(), config.OpenAIConfig{
+		BaseURL: "https://global.models.test/v1", APIKey: "sk-global-must-not-be-used",
+	}, nil, tokens, snapshot)
+	resolver.SetClientFactory(factory.build)
+	o := newTurnConfigOrchestrator(t, resolver)
+
+	runTurn(t, o, ModelOverride{Model: "sel-x", Thinking: true, ReasoningEffort: "xhigh", MaxCompletionTokens: 1024})
+
+	configs, _ := factory.resolved()
+	require.Len(t, configs, 4, "want Confucius×2 + two sub-agents")
+	for i, cfg := range configs {
+		assert.Equal(t, "https://turn.models.test/v1", cfg.BaseURL, "call %d base URL", i)
+		assert.Equal(t, "sk-turn-model", cfg.APIKey, "call %d key", i)
+	}
+	assert.Zero(t, tokens.callCount())
 }
 
 // TestOrchestrator_TurnConfig_NoneEffortStaysLiteral verifies the B2 wire

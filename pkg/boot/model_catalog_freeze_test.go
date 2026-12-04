@@ -53,7 +53,9 @@ func TestModelCatalogSnapshotFrozenUntilNextStartup(t *testing.T) {
 
 	ctx := t.Context()
 	_, err = mysqlStore.DB().ExecContext(ctx, `UPDATE model_catalog_entries
-		SET name = 'renamed', max_context_tokens = 999999 WHERE name = 'old'`)
+		SET name = 'renamed', max_context_tokens = 999999,
+		    base_url = 'https://new.models.test/v1', api_key = 'sk-new-model-secret'
+		WHERE name = 'old'`)
 	require.NoError(t, err)
 	_, err = mysqlStore.DB().ExecContext(ctx, `DELETE FROM model_catalog_entries WHERE name = 'vision'`)
 	require.NoError(t, err)
@@ -81,11 +83,19 @@ func TestModelCatalogSnapshotFrozenUntilNextStartup(t *testing.T) {
 	assert.Equal(t, 123, llm.requests[0].MaxCompletionTokens)
 
 	// A second startup creates a new generation and republishes Redis, but does
-	// not mutate the first process's resolver/list/sidecar.
+	// not mutate the first process's resolver/list/sidecar or private connection.
+	oldEntry, ok := firstRuntime.ModelCatalog.FindEntry("old")
+	require.True(t, ok)
+	assert.Equal(t, "https://old.models.test/v1", oldEntry.BaseURL)
+	assert.Equal(t, "sk-old-model-secret", oldEntry.APIKey)
 	secondRuntime := newRuntime()
 	require.NoError(t, initModelCatalog(ctx, secondRuntime, mysqlStore, redisStore))
 	assert.Equal(t, "new-model", secondRuntime.ModelCatalog.DefaultModel)
 	assert.Equal(t, []string{"new-model", "renamed"}, frozenEntryNames(secondRuntime.ModelCatalog))
+	secondEntry, ok := secondRuntime.ModelCatalog.FindEntry("renamed")
+	require.True(t, ok)
+	assert.Equal(t, "https://new.models.test/v1", secondEntry.BaseURL)
+	assert.Equal(t, "sk-new-model-secret", secondEntry.APIKey)
 	ttl, err := redisStore.Client().TTL(ctx, redisstore.ModelCatalogSnapshotKey).Result()
 	require.NoError(t, err)
 	assert.Equal(t, time.Duration(-1), ttl)
@@ -199,16 +209,17 @@ func setupFrozenCatalogMySQL(t *testing.T) *mysql.Store {
 		_ = store.Close()
 	})
 	execFrozenCatalogSQL(t, store, "../../migrations/033_model_catalog.sql")
+	execFrozenCatalogSQL(t, store, "../../migrations/037_model_catalog_entry_connections.sql")
 	return store
 }
 
 func seedFrozenCatalog(t *testing.T, store *mysql.Store) {
 	t.Helper()
 	_, err := store.DB().ExecContext(t.Context(), `INSERT INTO model_catalog_entries
-		(name, display, max_context_tokens, max_completion_tokens, thinking, vision, sort_order)
+		(name, display, max_context_tokens, max_completion_tokens, thinking, vision, sort_order, base_url, api_key)
 		VALUES
-		('old', 'Old', 111111, 1111, 0, 0, 0),
-		('vision', 'Vision', 222222, 2222, 1, 1, 10)`)
+		('old', 'Old', 111111, 1111, 0, 0, 0, 'https://old.models.test/v1', 'sk-old-model-secret'),
+		('vision', 'Vision', 222222, 2222, 1, 1, 10, '', '')`)
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(t.Context(), `INSERT INTO model_catalog_settings
 		(id, default_model, default_reasoning_effort, title_model) VALUES (1, 'old', 'none', '')`)

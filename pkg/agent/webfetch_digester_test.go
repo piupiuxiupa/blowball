@@ -64,7 +64,7 @@ func TestWebfetchPromptClient_PromptUsesUserTokenClient(t *testing.T) {
 	tokens := &fakeTokenStore{}
 	tokens.set("user-1", "sk-digest-token")
 	factory := &recordingFactory{fake: newFake(fakeResponse{content: "digested"})}
-	resolver := NewClientResolver(newFake(fakeResponse{content: "from fallback"}), cfg, nil, tokens)
+	resolver := NewClientResolver(newFake(fakeResponse{content: "from fallback"}), cfg, nil, tokens, modelcatalog.Snapshot{})
 	resolver.SetClientFactory(factory.build)
 
 	promptClient, err := NewWebfetchPromptClient(resolver, snapshot, "gpt-5")
@@ -73,6 +73,31 @@ func TestWebfetchPromptClient_PromptUsesUserTokenClient(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "digested", out)
 	assert.Equal(t, []string{"sk-digest-token"}, factory.apiKeys())
+}
+
+func TestWebfetchPromptClient_PromptUsesCatalogModelConnection(t *testing.T) {
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true,
+		BaseURL: "https://digest.models.test/v1", APIKey: "sk-digest-model",
+	}}, modelcatalog.Settings{})
+	tokens := &fakeTokenStore{}
+	tokens.set("user-1", "sk-digest-token-must-not-be-used")
+	factory := &recordingFactory{fake: newFake(fakeResponse{content: "digested"})}
+	resolver := NewClientResolver(newFake(), config.OpenAIConfig{
+		BaseURL: "https://global.digest.test/v1", APIKey: "sk-global-digest",
+	}, nil, tokens, snapshot)
+	resolver.SetClientFactory(factory.build)
+
+	promptClient, err := NewWebfetchPromptClient(resolver, snapshot, "gpt-5")
+	require.NoError(t, err)
+	out, err := promptClient.Prompt(WithUserID(t.Context(), "user-1"), "digest system", "digest user", 100)
+	require.NoError(t, err)
+	assert.Equal(t, "digested", out)
+	configs, _ := factory.resolved()
+	require.Len(t, configs, 1)
+	assert.Equal(t, "https://digest.models.test/v1", configs[0].BaseURL)
+	assert.Equal(t, "sk-digest-model", configs[0].APIKey)
+	assert.Zero(t, tokens.callCount())
 }
 
 func webfetchTestSnapshot(t *testing.T) modelcatalog.Snapshot {

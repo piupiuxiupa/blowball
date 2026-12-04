@@ -337,6 +337,41 @@ func TestConfucius_ArtifactIntentTrueCorrectsWithoutReclassification(t *testing.
 	assert.Contains(t, client.lastRequest().Messages[len(client.lastRequest().Messages)-1].Content, ".docx")
 }
 
+func TestConfucius_ArtifactIntentAndCorrectionUseModelConnection(t *testing.T) {
+	const link = "[report](blowball://workspace/report.docx)"
+	factory := &recordingFactory{fake: newFake(
+		fakeResponse{content: "report body only", finishReason: "stop"},
+		fakeResponse{content: `{"needs_artifact":true}`, finishReason: "stop"},
+		fakeResponse{content: link, finishReason: "stop"},
+	)}
+	snapshot, err := modelcatalog.NewSnapshot([]modelcatalog.Entry{{
+		Name: "gpt-test", Display: "GPT Test", MaxContextTokens: 10000, MaxCompletionTokens: 1000,
+		BaseURL: "https://artifact.models.test/v1", APIKey: "sk-artifact-model",
+	}}, modelcatalog.Settings{})
+	require.NoError(t, err)
+	tokens := &fakeTokenStore{err: errors.New("token store must not be read")}
+	resolver := NewClientResolver(newFake(), config.OpenAIConfig{
+		BaseURL: "https://global.artifact.test/v1", APIKey: "sk-global-artifact",
+	}, nil, tokens, snapshot)
+	resolver.SetClientFactory(factory.build)
+	validator := &fakeArtifactValidator{results: []artifactValidatorResult{
+		{inspection: ArtifactInspection{ExpectedExtension: ".docx"}},
+		{inspection: validArtifactInspection("docx")},
+	}}
+	c := newArtifactConfucius(t, resolver, 5)
+	ctx := WithUserID(artifactTurnContext("docx", validator), "user-1")
+
+	_, _, _, _, err = runConfuciusAndCollectContext(t, c, []Message{{Role: "user", Content: "write a report"}}, ctx)
+	require.NoError(t, err)
+	configs, _ := factory.resolved()
+	require.Len(t, configs, 3, "initial reply + needs_artifact + correction")
+	for _, cfg := range configs {
+		assert.Equal(t, "https://artifact.models.test/v1", cfg.BaseURL)
+		assert.Equal(t, "sk-artifact-model", cfg.APIKey)
+	}
+	assert.Zero(t, tokens.callCount())
+}
+
 func TestConfucius_ArtifactIntentFailuresFailOpen(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

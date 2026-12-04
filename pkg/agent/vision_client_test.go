@@ -10,6 +10,8 @@ import (
 	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/lush/blowball/pkg/config"
 )
 
 // fakeVisionLLM captures the LLMRequest handed to StreamChat so the vision
@@ -67,6 +69,31 @@ func TestVisionClient_DescribeBuildsSidecarRequest(t *testing.T) {
 	assert.Equal(t, "image/png", llm.gotReq.vision.MIMEType)
 	assert.Equal(t, img, llm.gotReq.vision.Data)
 	assert.Equal(t, "vision", llm.gotAgent, "raw-capture attribution must be the vision pseudo-agent")
+}
+
+func TestVisionClient_DescribeUsesCatalogModelConnection(t *testing.T) {
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "glm-4v-flash", Display: "GLM 4V Flash", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		BaseURL: "https://vision.models.test/v1", APIKey: "sk-vision-model",
+	}}, modelcatalog.Settings{})
+	tokens := &fakeTokenStore{}
+	tokens.set("user-1", "sk-vision-token-must-not-be-used")
+	factory := &recordingFactory{fake: newFake(fakeResponse{content: "vision description"})}
+	resolver := NewClientResolver(newFake(), config.OpenAIConfig{
+		BaseURL: "https://global.vision.test/v1", APIKey: "sk-global-vision",
+	}, nil, tokens, snapshot)
+	resolver.SetClientFactory(factory.build)
+	vc, err := NewVisionClient(resolver, snapshot, "glm-4v-flash", 64)
+	require.NoError(t, err)
+
+	got, err := vc.Describe(WithUserID(context.Background(), "user-1"), "question", "", []byte("image"), "image/png")
+	require.NoError(t, err)
+	assert.Equal(t, "vision description", got)
+	configs, _ := factory.resolved()
+	require.Len(t, configs, 1)
+	assert.Equal(t, "https://vision.models.test/v1", configs[0].BaseURL)
+	assert.Equal(t, "sk-vision-model", configs[0].APIKey)
+	assert.Zero(t, tokens.callCount())
 }
 
 func TestVisionClient_EffortAxis(t *testing.T) {

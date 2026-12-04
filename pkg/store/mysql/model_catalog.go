@@ -50,6 +50,8 @@ type modelCatalogSettingsRow struct {
 type modelCatalogEntryRow struct {
 	Name                     string `db:"name"`
 	Display                  string `db:"display"`
+	BaseURL                  string `db:"base_url"`
+	APIKey                   string `db:"api_key"`
 	MaxContextTokens         int    `db:"max_context_tokens"`
 	MaxCompletionTokens      int    `db:"max_completion_tokens"`
 	Thinking                 bool   `db:"thinking"`
@@ -84,7 +86,7 @@ FROM model_catalog_settings WHERE id = 1 LIMIT 1`
 	}
 
 	rows := []modelCatalogEntryRow{}
-	const entriesQuery = `SELECT name, display, max_context_tokens, max_completion_tokens, thinking, vision,
+	const entriesQuery = `SELECT name, display, base_url, api_key, max_context_tokens, max_completion_tokens, thinking, vision,
        length_continue_expand_step, length_continue_max_retries, sort_order
 FROM model_catalog_entries ORDER BY sort_order, name`
 	logQuery(ctx, "model_catalog.entries", entriesQuery)
@@ -102,6 +104,8 @@ FROM model_catalog_entries ORDER BY sort_order, name`
 		entries = append(entries, modelcatalog.Entry{
 			Name:                row.Name,
 			Display:             row.Display,
+			BaseURL:             row.BaseURL,
+			APIKey:              row.APIKey,
 			MaxContextTokens:    row.MaxContextTokens,
 			MaxCompletionTokens: row.MaxCompletionTokens,
 			Thinking:            row.Thinking,

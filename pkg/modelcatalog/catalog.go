@@ -40,11 +40,14 @@ func (l LengthContinue) Resolve() (expandStep, maxRetries int) {
 	return l.ExpandStep, l.MaxRetries
 }
 
-// Entry is one selectable gateway model. SortOrder is operational metadata and
-// is not part of the public /models response.
+// Entry is one selectable gateway model. BaseURL and APIKey form an optional
+// per-model connection and are deliberately excluded from published JSON.
+// SortOrder is operational metadata and is not part of the public /models response.
 type Entry struct {
 	Name                string         `json:"name"`
 	Display             string         `json:"display"`
+	BaseURL             string         `json:"-"`
+	APIKey              string         `json:"-"`
 	MaxContextTokens    int            `json:"max_context_tokens"`
 	MaxCompletionTokens int            `json:"max_completion_tokens"`
 	Thinking            bool           `json:"thinking"`
@@ -91,6 +94,16 @@ func NewSnapshot(entries []Entry, settings Settings) (Snapshot, error) {
 		if strings.TrimSpace(entry.Display) == "" {
 			return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].display for %q must be non-empty", ErrInvalidSnapshot, i, entry.Name)
 		}
+		baseURL := strings.TrimSpace(entry.BaseURL)
+		apiKey := strings.TrimSpace(entry.APIKey)
+		if baseURL == "" && apiKey != "" {
+			return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].base_url for %q must be non-empty when api_key is configured", ErrInvalidSnapshot, i, entry.Name)
+		}
+		if apiKey == "" && baseURL != "" {
+			return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].api_key for %q must be non-empty when base_url is configured", ErrInvalidSnapshot, i, entry.Name)
+		}
+		ordered[i].BaseURL = baseURL
+		ordered[i].APIKey = apiKey
 		if entry.MaxContextTokens <= 0 {
 			return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].max_context_tokens for %q must be positive", ErrInvalidSnapshot, i, entry.Name)
 		}

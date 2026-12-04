@@ -2,28 +2,118 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/stream"
 )
+
+type gatewayRequest struct {
+	authorization string
+	path          string
+	model         string
+	err           error
+}
+
+type testGateway struct {
+	server   *httptest.Server
+	requests chan gatewayRequest
+	attempts atomic.Int64
+}
+
+func newTestGateway(t *testing.T, respond func(http.ResponseWriter, int)) *testGateway {
+	t.Helper()
+	g := &testGateway{requests: make(chan gatewayRequest, 8)}
+	g.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct {
+			Model string `json:"model"`
+		}
+		err := json.NewDecoder(r.Body).Decode(&payload)
+		g.requests <- gatewayRequest{
+			authorization: r.Header.Get("Authorization"), path: r.URL.Path, model: payload.Model, err: err,
+		}
+		if err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		respond(w, int(g.attempts.Add(1)))
+	}))
+	t.Cleanup(g.server.Close)
+	return g
+}
+
+func (g *testGateway) nextRequest(t *testing.T) gatewayRequest {
+	t.Helper()
+	select {
+	case req := <-g.requests:
+		return req
+	case <-time.After(time.Second):
+		t.Fatal("gateway did not receive a request")
+		return gatewayRequest{}
+	}
+}
+
+func (g *testGateway) callCount() int {
+	return int(g.attempts.Load())
+}
+
+func writeGatewaySuccess(w http.ResponseWriter, _ int) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = w.Write([]byte(sseSuccessBody))
+}
+
+func observeResolverLogs(t *testing.T) *observer.ObservedLogs {
+	t.Helper()
+	core, logs := observer.New(zap.DebugLevel)
+	previous := logger.L()
+	logger.SetDefault(zap.New(core))
+	t.Cleanup(func() { logger.SetDefault(previous) })
+	return logs
+}
+
+func assertResolverSecretsAbsent(t *testing.T, logs *observer.ObservedLogs, sink *fakeCaptureSink, secrets ...string) {
+	t.Helper()
+	for _, entry := range logs.All() {
+		for _, secret := range secrets {
+			assert.NotContains(t, entry.Message, secret)
+			for _, field := range entry.Context {
+				assert.NotContains(t, field.String, secret)
+			}
+		}
+	}
+	for _, rec := range sink.snapshot() {
+		for _, secret := range secrets {
+			assert.NotContains(t, rec.Raw, secret)
+		}
+	}
+}
 
 // fakeTokenStore is a mutable in-memory UserLLMTokenStore.
 type fakeTokenStore struct {
 	mu     sync.Mutex
 	tokens map[string]string
 	err    error
+	calls  int
 }
 
 func (f *fakeTokenStore) UserLLMToken(_ context.Context, userID string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.err != nil {
 		return "", f.err
 	}
@@ -39,19 +129,28 @@ func (f *fakeTokenStore) set(userID, token string) {
 	f.tokens[userID] = token
 }
 
-// recordingFactory captures the config each per-user client was built from
-// and routes the call to a dedicated fake so tests can tell user-client calls
-// apart from fallback calls.
-type recordingFactory struct {
-	mu    sync.Mutex
-	keys  []string
-	calls int
-	fake  *fakeLLMClient
+func (f *fakeTokenStore) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
 }
 
-func (r *recordingFactory) build(cfg config.OpenAIConfig, _ RawCaptureSink) LLMClient {
+// recordingFactory captures every resolved client config and routes calls to a
+// dedicated fake so tests can distinguish model/user clients from fallback.
+type recordingFactory struct {
+	mu      sync.Mutex
+	keys    []string
+	configs []config.OpenAIConfig
+	sinks   []RawCaptureSink
+	calls   int
+	fake    *fakeLLMClient
+}
+
+func (r *recordingFactory) build(cfg config.OpenAIConfig, sink RawCaptureSink) LLMClient {
 	r.mu.Lock()
 	r.keys = append(r.keys, cfg.APIKey)
+	r.configs = append(r.configs, cfg)
+	r.sinks = append(r.sinks, sink)
 	r.calls++
 	r.mu.Unlock()
 	return r.fake
@@ -63,8 +162,227 @@ func (r *recordingFactory) apiKeys() []string {
 	return append([]string(nil), r.keys...)
 }
 
+func (r *recordingFactory) resolved() ([]config.OpenAIConfig, []RawCaptureSink) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]config.OpenAIConfig(nil), r.configs...), append([]RawCaptureSink(nil), r.sinks...)
+}
+
 func userCtx(userID string) context.Context {
 	return WithUserID(context.Background(), userID)
+}
+
+func connectionTestSnapshot(t *testing.T) modelcatalog.Snapshot {
+	t.Helper()
+	snapshot, err := modelcatalog.NewSnapshot([]modelcatalog.Entry{
+		{
+			Name: "dedicated", Display: "ordinary", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+			BaseURL: "https://dedicated.models.test/v1", APIKey: "sk-dedicated",
+		},
+		{
+			Name: "other-dedicated", Display: "Other", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+			BaseURL: "https://other.models.test/v1", APIKey: "sk-other",
+		},
+		{Name: "ordinary", Display: "Ordinary", MaxContextTokens: 1000, MaxCompletionTokens: 100},
+	}, modelcatalog.Settings{})
+	require.NoError(t, err)
+	return snapshot
+}
+
+func TestClientResolver_ModelConnectionPrecedesUserToken(t *testing.T) {
+	tests := []struct {
+		name      string
+		userID    string
+		userToken string
+		storeErr  error
+		nilStore  bool
+	}{
+		{name: "configured user token", userID: "user-1", userToken: "sk-user-token"},
+		{name: "no configured token", userID: "user-1"},
+		{name: "no user identity"},
+		{name: "token store error", userID: "user-1", storeErr: errors.New("token store unavailable")},
+		{name: "nil token store", userID: "user-1", nilStore: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &fakeTokenStore{err: tt.storeErr}
+			if tt.userToken != "" {
+				store.set(tt.userID, tt.userToken)
+			}
+			var tokens UserLLMTokenStore = store
+			if tt.nilStore {
+				tokens = nil
+			}
+			fallback := newFake(fakeResponse{content: "from fallback"})
+			factory := &recordingFactory{fake: newFake(fakeResponse{content: "from model"})}
+			sink := &fakeCaptureSink{}
+			cfg := config.OpenAIConfig{
+				APIKey: "sk-global", BaseURL: "https://global.models.test/v1",
+				StreamIdleTimeout: 23 * time.Second, AnyOutputSchema: true,
+			}
+			r := NewClientResolver(fallback, cfg, sink, tokens, connectionTestSnapshot(t))
+			r.SetClientFactory(factory.build)
+			ctx := context.Background()
+			if tt.userID != "" {
+				ctx = userCtx(tt.userID)
+			}
+
+			resp, err := r.StreamChat(ctx, LLMRequest{Model: "dedicated"}, nil, nil)
+			require.NoError(t, err)
+			assert.Equal(t, "from model", resp.Content)
+			configs, sinks := factory.resolved()
+			require.Len(t, configs, 1)
+			assert.Equal(t, config.OpenAIConfig{
+				BaseURL: "https://dedicated.models.test/v1", APIKey: "sk-dedicated",
+				StreamIdleTimeout: 23 * time.Second, AnyOutputSchema: true,
+			}, configs[0])
+			require.Len(t, sinks, 1)
+			assert.Same(t, sink, sinks[0])
+			assert.Zero(t, store.callCount(), "dedicated models must not query user tokens")
+			assert.Empty(t, fallback.calls)
+		})
+	}
+}
+
+func TestClientResolver_ModelConnectionsAreIsolatedByEntryName(t *testing.T) {
+	tokens := &fakeTokenStore{}
+	tokens.set("user-1", "sk-user-token")
+	fallback := newFake(fakeResponse{content: "from fallback"})
+	factory := &recordingFactory{fake: newFake(
+		fakeResponse{content: "dedicated"}, fakeResponse{content: "ordinary"}, fakeResponse{content: "other"},
+	)}
+	cfg := config.OpenAIConfig{APIKey: "sk-global", BaseURL: "https://global.models.test/v1"}
+	r := NewClientResolver(fallback, cfg, nil, tokens, connectionTestSnapshot(t))
+	r.SetClientFactory(factory.build)
+
+	for _, model := range []string{"dedicated", "ordinary", "other-dedicated"} {
+		_, err := r.StreamChat(userCtx("user-1"), LLMRequest{Model: model}, nil, nil)
+		require.NoError(t, err)
+	}
+	configs, _ := factory.resolved()
+	require.Len(t, configs, 3)
+	assert.Equal(t, "https://dedicated.models.test/v1", configs[0].BaseURL)
+	assert.Equal(t, "sk-dedicated", configs[0].APIKey)
+	assert.Equal(t, "https://global.models.test/v1", configs[1].BaseURL, "dedicated entry display=ordinary must not capture the ordinary model")
+	assert.Equal(t, "sk-user-token", configs[1].APIKey)
+	assert.Equal(t, "https://other.models.test/v1", configs[2].BaseURL)
+	assert.Equal(t, "sk-other", configs[2].APIKey)
+	assert.Equal(t, 1, tokens.callCount(), "only the ordinary model should resolve a user token")
+	assert.Empty(t, fallback.calls)
+}
+
+func TestClientResolver_ActualGatewaysUseModelConnectionPrecedence(t *testing.T) {
+	logs := observeResolverLogs(t)
+	sink := &fakeCaptureSink{}
+	global := newTestGateway(t, writeGatewaySuccess)
+	dedicated := newTestGateway(t, writeGatewaySuccess)
+	snapshot, err := modelcatalog.NewSnapshot([]modelcatalog.Entry{
+		{
+			Name: "dedicated", Display: "Dedicated", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+			BaseURL: dedicated.server.URL + "/v1", APIKey: "sk-dedicated-http",
+		},
+		{Name: "ordinary", Display: "Ordinary", MaxContextTokens: 1000, MaxCompletionTokens: 100},
+	}, modelcatalog.Settings{})
+	require.NoError(t, err)
+	tokens := &fakeTokenStore{}
+	tokens.set("user-1", "sk-user-http")
+	cfg := config.OpenAIConfig{BaseURL: global.server.URL + "/gateway", APIKey: "sk-global-http"}
+	resolver := NewClientResolver(NewOpenAIClientWithSink(cfg, sink), cfg, sink, tokens, snapshot)
+
+	_, err = resolver.StreamChat(userCtx("user-1"), LLMRequest{Model: "dedicated"}, nil, nil)
+	require.NoError(t, err)
+	dedicatedReq := dedicated.nextRequest(t)
+	require.NoError(t, dedicatedReq.err)
+	assert.Equal(t, "/v1/chat/completions", dedicatedReq.path)
+	assert.Equal(t, "Bearer sk-dedicated-http", dedicatedReq.authorization)
+	assert.Equal(t, "dedicated", dedicatedReq.model)
+	assert.Zero(t, global.callCount())
+	assert.Zero(t, tokens.callCount())
+
+	_, err = resolver.StreamChat(userCtx("user-1"), LLMRequest{Model: "ordinary"}, nil, nil)
+	require.NoError(t, err)
+	globalReq := global.nextRequest(t)
+	require.NoError(t, globalReq.err)
+	assert.Equal(t, "/gateway/chat/completions", globalReq.path)
+	assert.Equal(t, "Bearer sk-user-http", globalReq.authorization)
+	assert.Equal(t, "ordinary", globalReq.model)
+	assert.Equal(t, 1, dedicated.callCount())
+	assert.Equal(t, 1, tokens.callCount())
+	require.NotEmpty(t, logs.All())
+	require.NotEmpty(t, sink.snapshot())
+	assertResolverSecretsAbsent(t, logs, sink,
+		"sk-dedicated-http", "sk-user-http", "sk-global-http", "Authorization", "OpenAIConfig")
+}
+
+func TestClientResolver_DedicatedGatewayFailuresNeverCrossConnections(t *testing.T) {
+	tests := []struct {
+		name         string
+		respond      func(http.ResponseWriter, int)
+		wantErr      bool
+		wantAttempts int
+	}{
+		{
+			name: "authentication failure is terminal",
+			respond: func(w http.ResponseWriter, _ int) {
+				http.Error(w, `{"error":{"message":"invalid dedicated key"}}`, http.StatusUnauthorized)
+			},
+			wantErr: true, wantAttempts: 1,
+		},
+		{
+			name: "transient failure retries the same gateway",
+			respond: func(w http.ResponseWriter, attempt int) {
+				if attempt == 1 {
+					http.Error(w, `{"error":{"message":"temporary upstream failure"}}`, http.StatusInternalServerError)
+					return
+				}
+				writeGatewaySuccess(w, attempt)
+			},
+			wantAttempts: 2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := observeResolverLogs(t)
+			sink := &fakeCaptureSink{}
+			dedicated := newTestGateway(t, tt.respond)
+			global := newTestGateway(t, writeGatewaySuccess)
+			snapshot, err := modelcatalog.NewSnapshot([]modelcatalog.Entry{{
+				Name: "dedicated", Display: "Dedicated", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				BaseURL: dedicated.server.URL + "/v1", APIKey: "sk-dedicated-retry",
+			}}, modelcatalog.Settings{})
+			require.NoError(t, err)
+			tokens := &fakeTokenStore{}
+			tokens.set("user-1", "sk-user-must-not-leak")
+			cfg := config.OpenAIConfig{BaseURL: global.server.URL + "/v1", APIKey: "sk-global-must-not-be-used"}
+			resolver := NewClientResolver(NewOpenAIClientWithSink(cfg, sink), cfg, sink, tokens, snapshot)
+			hub := stream.NewHub(16)
+			defer hub.Close()
+
+			_, _, err = streamChatWithRetry(
+				userCtx("user-1"), resolver, hub, "test", LLMRequest{Model: "dedicated"},
+				config.AgentRetryConfig{Enabled: true, MaxAttempts: 2, InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond},
+				nil, nil,
+			)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tt.wantAttempts, dedicated.callCount())
+			assert.Zero(t, global.callCount(), "failures must never fall back to the global gateway")
+			assert.Zero(t, tokens.callCount(), "failures must never fall back to the user token")
+			for range dedicated.callCount() {
+				req := dedicated.nextRequest(t)
+				require.NoError(t, req.err)
+				assert.Equal(t, "Bearer sk-dedicated-retry", req.authorization)
+				assert.Equal(t, "dedicated", req.model)
+			}
+			require.NotEmpty(t, logs.All())
+			require.NotEmpty(t, sink.snapshot())
+			assertResolverSecretsAbsent(t, logs, sink,
+				"sk-dedicated-retry", "sk-user-must-not-leak", "sk-global-must-not-be-used", "Authorization", "OpenAIConfig")
+		})
+	}
 }
 
 func TestClientResolver_ConfiguredTokenUsesUserClient(t *testing.T) {
@@ -74,7 +392,7 @@ func TestClientResolver_ConfiguredTokenUsesUserClient(t *testing.T) {
 	factory := &recordingFactory{fake: newFake(fakeResponse{content: "from user client"})}
 	cfg := config.OpenAIConfig{APIKey: "sk-global", BaseURL: "https://gw.example"}
 
-	r := NewClientResolver(fallback, cfg, nil, tokens)
+	r := NewClientResolver(fallback, cfg, nil, tokens, modelcatalog.Snapshot{})
 	r.SetClientFactory(factory.build)
 
 	resp, err := r.StreamChat(userCtx("user-1"), LLMRequest{Model: "gpt-5"}, nil, nil)
@@ -100,7 +418,7 @@ func TestClientResolver_UnconfiguredFallsBackToGlobalClient(t *testing.T) {
 	fallback := newFake(fakeResponse{content: "from fallback"}, fakeResponse{content: "from fallback"})
 	factory := &recordingFactory{fake: newFake(fakeResponse{content: "from user client"})}
 
-	r := NewClientResolver(fallback, config.OpenAIConfig{APIKey: "sk-global"}, nil, tokens)
+	r := NewClientResolver(fallback, config.OpenAIConfig{APIKey: "sk-global"}, nil, tokens, modelcatalog.Snapshot{})
 	r.SetClientFactory(factory.build)
 
 	resp, err := r.StreamChat(userCtx("user-unset"), LLMRequest{Model: "gpt-5"}, nil, nil)
@@ -119,7 +437,7 @@ func TestClientResolver_TokenUpdateTakesEffectOnNextCall(t *testing.T) {
 	tokens := &fakeTokenStore{}
 	tokens.set("user-1", "sk-first")
 	factory := &recordingFactory{fake: newFake(fakeResponse{content: "x"}, fakeResponse{content: "x"})}
-	r := NewClientResolver(newFake(fakeResponse{content: "y"}), config.OpenAIConfig{}, nil, tokens)
+	r := NewClientResolver(newFake(fakeResponse{content: "y"}), config.OpenAIConfig{}, nil, tokens, modelcatalog.Snapshot{})
 	r.SetClientFactory(factory.build)
 
 	_, err := r.StreamChat(userCtx("user-1"), LLMRequest{Model: "gpt-5"}, nil, nil)
@@ -131,7 +449,7 @@ func TestClientResolver_TokenUpdateTakesEffectOnNextCall(t *testing.T) {
 
 	// Deleting the token (empty string) routes back to the fallback.
 	fallback := newFake(fakeResponse{content: "from fallback"})
-	r = NewClientResolver(fallback, config.OpenAIConfig{}, nil, tokens)
+	r = NewClientResolver(fallback, config.OpenAIConfig{}, nil, tokens, modelcatalog.Snapshot{})
 	r.SetClientFactory(factory.build)
 	tokens.set("user-1", "")
 	resp, err := r.StreamChat(userCtx("user-1"), LLMRequest{Model: "gpt-5"}, nil, nil)
@@ -144,7 +462,7 @@ func TestClientResolver_ConfiguredTokenFailureDoesNotFallback(t *testing.T) {
 	tokens.set("user-1", "sk-invalid-user-token")
 	fallback := newFake(fakeResponse{content: "from fallback"})
 	factory := &recordingFactory{fake: newFake(fakeResponse{err: errors.New("401 unauthorized")})}
-	r := NewClientResolver(fallback, config.OpenAIConfig{APIKey: "sk-global"}, nil, tokens)
+	r := NewClientResolver(fallback, config.OpenAIConfig{APIKey: "sk-global"}, nil, tokens, modelcatalog.Snapshot{})
 	r.SetClientFactory(factory.build)
 
 	_, err := r.StreamChat(userCtx("user-1"), LLMRequest{Model: "gpt-5"}, nil, nil)
@@ -163,7 +481,7 @@ func TestClientResolver_ConfiguredTokenNeverAppearsInRawCapture(t *testing.T) {
 	tokens := &fakeTokenStore{}
 	tokens.set("user-1", userToken)
 	sink := &fakeCaptureSink{}
-	resolver := NewClientResolver(newFake(), config.OpenAIConfig{BaseURL: srv.URL}, sink, tokens)
+	resolver := NewClientResolver(newFake(), config.OpenAIConfig{BaseURL: srv.URL}, sink, tokens, modelcatalog.Snapshot{})
 	resolver.SetClientFactory(func(cfg config.OpenAIConfig, sink RawCaptureSink) LLMClient {
 		return NewOpenAIClientWithSink(cfg, sink)
 	})
@@ -178,7 +496,7 @@ func TestClientResolver_ConfiguredTokenNeverAppearsInRawCapture(t *testing.T) {
 func TestClientResolver_StoreErrorFailsExplicitly(t *testing.T) {
 	tokens := &fakeTokenStore{err: errors.New("mysql down")}
 	fallback := newFake(fakeResponse{content: "from fallback"})
-	r := NewClientResolver(fallback, config.OpenAIConfig{}, nil, tokens)
+	r := NewClientResolver(fallback, config.OpenAIConfig{}, nil, tokens, modelcatalog.Snapshot{})
 
 	_, err := r.StreamChat(userCtx("user-1"), LLMRequest{Model: "gpt-5"}, nil, nil)
 	require.Error(t, err)
@@ -188,7 +506,7 @@ func TestClientResolver_StoreErrorFailsExplicitly(t *testing.T) {
 
 func TestClientResolver_NilTokenStoreUsesFallback(t *testing.T) {
 	fallback := newFake(fakeResponse{content: "from fallback"})
-	r := NewClientResolver(fallback, config.OpenAIConfig{}, nil, nil)
+	r := NewClientResolver(fallback, config.OpenAIConfig{}, nil, nil, modelcatalog.Snapshot{})
 	resp, err := r.StreamChat(userCtx("user-1"), LLMRequest{Model: "gpt-5"}, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "from fallback", resp.Content)

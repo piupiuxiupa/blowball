@@ -16,7 +16,10 @@ import (
 )
 
 func TestInitModelCatalogSuccessOrderAndLocalValue(t *testing.T) {
-	snapshot := modelcatalogtest.Snapshot(t)
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		BaseURL: "https://startup.models.test/v1", APIKey: "sk-model-startup-secret",
+	}}, modelcatalog.Settings{})
 	calls := []string{}
 	loader := &fakeCatalogLoader{snapshot: snapshot, calls: &calls}
 	publisher := &fakeCatalogPublisher{publishedExternally: true, calls: &calls}
@@ -38,9 +41,11 @@ func TestInitModelCatalogSuccessOrderAndLocalValue(t *testing.T) {
 
 	for _, entry := range logs.All() {
 		assert.NotContains(t, entry.Message, "sk-global-secret")
+		assert.NotContains(t, entry.Message, "sk-model-startup-secret")
 		assert.NotContains(t, entry.Message, "dsn-secret")
 		for _, field := range entry.Context {
 			assert.NotContains(t, field.String, "sk-global-secret")
+			assert.NotContains(t, field.String, "sk-model-startup-secret")
 			assert.NotContains(t, field.String, "dsn-secret")
 		}
 	}
@@ -51,6 +56,10 @@ func TestInitModelCatalogFailuresDoNotBecomeReady(t *testing.T) {
 	high := modelcatalogtest.New(t, []modelcatalog.Entry{{
 		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, Thinking: true,
 	}}, modelcatalog.Settings{DefaultReasoningEffort: "high"})
+	_, halfConnectionErr := modelcatalog.NewSnapshot([]modelcatalog.Entry{{
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, APIKey: "sk-half-secret",
+	}}, modelcatalog.Settings{})
+	require.Error(t, halfConnectionErr)
 	tests := []struct {
 		name          string
 		snapshot      modelcatalog.Snapshot
@@ -61,7 +70,7 @@ func TestInitModelCatalogFailuresDoNotBecomeReady(t *testing.T) {
 		wantErr       string
 	}{
 		{name: "database read", snapshot: valid, loadErr: errors.New("read failed"), wantErr: "read failed"},
-		{name: "invalid database snapshot", snapshot: valid, loadErr: modelcatalog.ErrInvalidSnapshot, wantErr: "invalid snapshot"},
+		{name: "invalid half-configured connection", snapshot: valid, loadErr: halfConnectionErr, wantErr: "base_url"},
 		{name: "role cross validation", snapshot: high, anySchema: true, wantErr: "any_output_schema"},
 		{name: "redis publication", snapshot: valid, publishErr: errors.New("set failed"), wantPublisher: true, wantErr: "set failed"},
 	}

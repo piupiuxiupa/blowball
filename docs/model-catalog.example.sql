@@ -1,4 +1,5 @@
--- Example initial data for migrations/033_model_catalog.sql.
+-- Example initial data for migrations/033_model_catalog.sql plus the optional
+-- connection columns added by 037_model_catalog_entry_connections.sql.
 --
 -- Review and replace every model name, quota, capability, and default for the
 -- target deployment before running this file. These values mirror the two
@@ -6,7 +7,7 @@
 -- a gateway and are not production recommendations.
 --
 -- This is deliberately INSERT-only: duplicate names fail instead of silently
--- overwriting production rows. Apply migrations/033_model_catalog.sql first.
+-- overwriting production rows. Apply migrations/033_model_catalog.sql and 037_model_catalog_entry_connections.sql first. The new connection columns default to empty strings, preserving the global gateway for these rows.
 -- API and Agent refuse to boot while model_catalog_entries is empty. Restart
 -- every API/Agent replica after any later SQL change; Scheduler does not load
 -- these tables.
@@ -44,3 +45,10 @@ INSERT INTO `model_catalog_settings` (
 );
 
 COMMIT;
+
+-- Optional per-model connection example. Replace both placeholders together;
+-- a half-configured pair fails API/Agent startup. Never use a real key here.
+-- UPDATE `model_catalog_entries`
+-- SET `base_url` = 'https://replace-with-model-gateway.example/v1',
+--     `api_key` = 'REPLACE_WITH_MODEL_KEY'
+-- WHERE `name` = 'glm-4.7';

@@ -1,26 +1,29 @@
 # 数据库模型目录运行手册
 
-MySQL 是模型目录、默认模型、默认 reasoning effort 和标题模型的唯一权威来源。API 与 Agent 不再从本地 YAML 或 Nacos 读取这些值，也没有模型管理 CRUD 或热更新 HTTP API。
+MySQL 是模型目录、默认模型、默认 reasoning effort、标题模型和可选逐模型连接的唯一权威来源。API 与 Agent 不再从本地 YAML 或 Nacos 读取这些值，也没有模型管理 CRUD 或热更新 HTTP API。
 
 ## 启动不变量
 
 每个 API/Agent 进程在业务装配和监听前依次执行：
 
 1. 在同一个 MySQL `REPEATABLE READ`、只读事务中读取 `model_catalog_settings` 与 `model_catalog_entries`，按 `sort_order, name` 排序。
-2. 完整校验目录和设置，应用缺省值。
+2. 完整校验目录、设置和逐模型连接成对完整性，应用缺省值与空白清理。
 3. 结合当前角色的 YAML 校验 `openai.any_output_schema`、Agent 实际 `output_schema`、启用的 `tools.xizhi.view_image.model` 和显式 `tools.webfetch.digest.model`。
-4. 将同一份完整 JSON 用 `SET model_catalog:snapshot <json>` 覆盖写入 Redis，expiration 为 0。
+4. 将同一份不含连接字段的公开元数据 JSON 用 `SET model_catalog:snapshot <json>` 覆盖写入 Redis，expiration 为 0。
 5. 只有 Redis 发布成功后，才把本地已验证快照赋给进程 Runtime。
 
 任一阶段失败都阻止该进程就绪。不会从旧 YAML、Nacos、旧 Redis 或隐式合成目录降级，也不会在发布后再读回 Redis。
 
 ## 初始部署 / fresh install
 
-先应用 `migrations/033_model_catalog.sql`。已有数据库按项目惯例手动执行；Docker initdb 只在全新 volume 上运行 migration。
+依次应用 `migrations/033_model_catalog.sql` 和 `migrations/037_model_catalog_entry_connections.sql`。已有数据库按项目惯例手动执行；Docker initdb 只在全新 volume 上运行 migration。
 
 ```bash
 mysql -h 127.0.0.1 -u root -p blowball < migrations/033_model_catalog.sql
+mysql -h 127.0.0.1 -u root -p blowball < migrations/037_model_catalog_entry_connections.sql
 ```
+
+037 是加法变更：既有条目的 `base_url`/`api_key` 自动为 `''`，继续沿用原全局连接。旧二进制使用显式列查询，因此回滚旧代码时可以保留这两个新增列。
 
 然后编辑并执行 [`model-catalog.example.sql`](model-catalog.example.sql)，或用等价的部署 SQL。示例保留原 example 中的 `gpt-5`、`glm-4.7`、默认 `none`、标题 `gpt-4o-mini` 和 `gpt-5` 续写参数；它们不是生产环境自动探测结果。
 
@@ -37,7 +40,9 @@ mysql -h 127.0.0.1 -u root -p blowball < docs/model-catalog.example.sql
 | 字段 | 规则 |
 | --- | --- |
 | `name` | 非空、全局唯一的主键和稳定模型 ID；客户端提交及发往网关都使用该值，如 `glm-5.3` |
-| `display` | 非空且非纯空白的用户展示名，如 `GLM 5.3`；可重复，不参与查找、排序或默认项匹配，也不是请求别名 |
+| `display` | 非空且非纯空白的用户展示名，如 `GLM 5.3`；可重复，不参与查找、排序、默认项或连接匹配，也不是请求别名 |
+| `base_url` | 可选模型专属 OpenAI-compatible 地址，`VARCHAR(2048)`；与 `api_key` 必须成对为空或非空 |
+| `api_key` | 可选模型专属 key，`VARCHAR(512)`；与 `base_url` 必须成对为空或非空，属于明文秘密 |
 | `max_context_tokens` | 正整数 |
 | `max_completion_tokens` | 正整数；thinking 条目在 wire 上使用 `max_completion_tokens`，非 thinking 条目使用 `max_tokens` |
 | `thinking` | 必填布尔值，决定 reasoning 能力和 wire 家族 |
@@ -47,6 +52,21 @@ mysql -h 127.0.0.1 -u root -p blowball < docs/model-catalog.example.sql
 | `sort_order` | 整数；按 `sort_order, name` 稳定排序 |
 
 两个续写字段全零表示禁用；任一非零即启用，零值兄弟字段在快照构造时分别补为 `8192` 和 `3`。负值拒绝启动。
+
+### 模型专属连接与凭据优先级
+
+`base_url` 和 `api_key` 在启动快照构造时去首尾空白。两者均为空表示普通模型；两者均非空表示完整专属连接；只填一个（含另一个为纯空白）会使 API/Agent 在监听前失败，不发布新 Redis 快照，也不会由全局或用户凭据补全。校验错误只指出模型名和缺失字段，不包含 URL/key 的值。
+
+| 实际请求的模型 | URL | Key | 用户 token |
+| --- | --- | --- | --- |
+| 配置了完整专属连接 | 条目 `base_url` | 条目 `api_key` | 不读取、不使用 |
+| 未配置专属连接 | 全局 `openai.base_url` | 用户 token；未配置则全局 `openai.api_key` | 保持现有规则 |
+
+Agent 的共享 `ClientResolver` 按每次调用的实际 `LLMRequest.Model`（只匹配条目 `name`，不匹配 `display`）选择连接。根 Agent、动态子 Agent、标题、compaction、vision、webfetch、scheduled turn 和共享客户端的格式修正都遵循同一规则；辅助调用按各自模型名独立命中，不交叉继承其他模型的连接。专属连接的认证、权限、连接失败及既有 transient retry 均留在同一连接上，不回退用户 token、全局 URL/key 或其他模型。
+
+`title_model` 等于某目录条目的 `name` 时会继承该条目的专属连接；目录外独立 `title_model` 没有可继承的条目连接，继续使用普通全局/用户 token 规则。
+
+模型 key 与现有用户 token 一样以明文保存在受控 MySQL 中。限制表、备份和运维 SQL 的访问；示例只能使用占位值。key 不得进入 Redis、任何 API 响应、结构化日志、raw capture、turn 配置或任务快照，模型 base URL 也不进入 Redis 快照和 `/models`。
 
 `model_catalog_settings` 只有 `id = 1` 一行：
 
@@ -58,7 +78,7 @@ mysql -h 127.0.0.1 -u root -p blowball < docs/model-catalog.example.sql
 
 设置行不存在等价于三个字段均为空。`default_model` 和缺省 `title_model` 都使用条目的 `name`；显式 `title_model` 也是网关模型 ID，可不在可选目录中。
 
-`/api/v1/models` 条目同时返回 `name` 和 `display`，顶层 `default` 返回默认条目的 `name`。前端以 `display` 为 label、以 `name` 为 value；直接提交 `display` 会得到 `INVALID_MODEL`，它绝不会进入供应商请求。`title_model`、续写参数、`sort_order` 等运维字段不出现在该响应中。
+`/api/v1/models` 条目同时返回 `name` 和 `display`，顶层 `default` 返回默认条目的 `name`。前端以 `display` 为 label、以 `name` 为 value；直接提交 `display` 会得到 `INVALID_MODEL`，它绝不会进入供应商请求。`title_model`、续写参数、`sort_order`、`base_url`、`api_key` 等运维字段不出现在该响应中。
 
 ### 启动后交叉校验
 
@@ -83,9 +103,15 @@ WHERE name = 'gpt-5';
 UPDATE model_catalog_settings
 SET default_reasoning_effort = 'none'
 WHERE id = 1;
+
+-- 可选：替换两个占位值后同时更新；不要只设置其中一列。
+UPDATE model_catalog_entries
+SET base_url = 'https://replace-with-model-gateway.example/v1',
+    api_key = 'REPLACE_WITH_MODEL_KEY'
+WHERE name = 'glm-4.7';
 ```
 
-修改后 **协调重启所有 API/Agent 副本**。Scheduler 不读取模型表，仅因此修改时无需重启。每个进程确认出现 `model catalog snapshot ready` 日志，日志只含条目数和非秘密模型/默认项信息。
+修改后 **协调重启所有 API/Agent 副本**，连接变更也只在重启后生效。Scheduler 不读取模型表，仅因此修改时无需重启。每个进程确认出现 `model catalog snapshot ready` 日志，日志只含条目数和非秘密模型/默认项信息，不含模型 key。
 
 仅修改 `display` 也遵循同样的重启生效规则，但只要 `name` 不变，既有任务、occurrence、消息和 usage 引用就继续有效；这不会触发下述模型 ID 删除/改名的失败路径，也不会把新展示名写回历史记录。
 
@@ -111,7 +137,7 @@ redis-cli GET model_catalog:snapshot
 redis-cli TTL model_catalog:snapshot   # 必须为 -1
 ```
 
-JSON 含完整有序条目（含 `name`/`display`）、默认模型/effort、标题模型和续写参数；不得含 API key、用户 token、MCP 凭据或 DSN。
+JSON 含完整有序条目的公开元数据（含 `name`/`display`）、默认模型/effort、标题模型和续写参数；不得含条目 `base_url`/`api_key`、全局 API key、用户 token、MCP 凭据或 DSN。
 
 运行请求不查询 MySQL 或 Redis。外部 UPDATE/INSERT/DELETE、覆盖或驱逐 Redis key、Nacos 发布都不会热更新已运行进程。只有下一次成功启动才重新读取 MySQL 并覆盖 Redis；不存在 watcher、轮询、Pub/Sub 或 cache-miss fallback。
 
@@ -119,6 +145,6 @@ JSON 含完整有序条目（含 `name`/`display`）、默认模型/effort、标
 
 1. 恢复原 API/Agent 旧二进制及与之匹配的旧 YAML/Nacos 模型字段（从受控备份恢复，不重新猜测生产值）。
 2. 按旧版本的启动顺序协调重启所有副本。
-3. 保留新表和 `model_catalog:snapshot`，不执行破坏性 down migration；旧二进制不会读取它们。
+3. 保留新表、037 新增连接列和 `model_catalog:snapshot`，不执行破坏性 down migration；旧二进制的显式列查询不受新增列影响。
 
-若只需回滚一次模型 SQL 修改，也可恢复原目录行并重启当前二进制。空目录不能作为回滚或故障降级手段。
+若只需回滚一次模型 SQL 修改，也可恢复原目录行并重启当前二进制。回滚专属连接时把两列同时恢复为空串或先前的完整值，不得留下半配置。空目录不能作为回滚或故障降级手段。

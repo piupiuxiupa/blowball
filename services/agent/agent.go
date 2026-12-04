@@ -194,14 +194,15 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	rawFlusher.Start()
 
 	openAIClient := agent.NewOpenAIClientWithSink(cfg.OpenAI, rawSink)
-	// Per-user LLM credentials (user-llm-token): every LLM call attributed to
-	// a user — the turn's whole spawn tree, title generation, compaction
-	// summaries and webfetch digestion — flows through this resolver. A user
-	// with a stored token hits the shared openai.base_url with their own
-	// credential; everyone else (and any call without a user identity) uses
-	// the global openai.api_key client unchanged. Credential resolution
-	// failures fail the call explicitly — never a silent global-key retry.
-	llmClient := agent.NewClientResolver(openAIClient, cfg.OpenAI, rawSink, rt.MySQLStore)
+	// Connection and credential resolution: every LLM call — the turn's whole
+	// spawn tree, title generation, compaction summaries and webfetch digestion —
+	// flows through this resolver. A catalog model with a complete dedicated
+	// base_url/api_key pair uses that connection without consulting user tokens.
+	// Other models keep the shared openai.base_url and use the user's stored token
+	// when present, otherwise the global openai.api_key client unchanged.
+	// Ordinary credential resolution failures fail explicitly, never silently retry
+	// with the global key; dedicated connection failures never cross connections.
+	llmClient := agent.NewClientResolver(openAIClient, cfg.OpenAI, rawSink, rt.MySQLStore, rt.ModelCatalog)
 	var webfetchDigester webfetch.ContentDigester
 	if cfg.Tools.Webfetch.Digest.Enabled {
 		promptClient, err := agent.NewWebfetchPromptClient(llmClient, rt.ModelCatalog, cfg.Tools.Webfetch.Digest.Model)

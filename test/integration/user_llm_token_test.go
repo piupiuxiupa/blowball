@@ -12,6 +12,7 @@ import (
 
 	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
 )
 
 // fakeResolverTokens is the integration harness's in-memory
@@ -100,7 +101,7 @@ func TestUserLLMToken_ChatAndTitleUseUserTokenThenFallBack(t *testing.T) {
 	tokens := &fakeResolverTokens{}
 	tokens.set(defaultUserID, "sk-integration-user-token")
 	rec := &resolverKeyRecorder{fake: llm}
-	resolver := agent.NewClientResolver(llm, config.OpenAIConfig{APIKey: "sk-global"}, nil, tokens)
+	resolver := agent.NewClientResolver(llm, config.OpenAIConfig{APIKey: "sk-global"}, nil, tokens, modelcatalog.Snapshot{})
 	resolver.SetClientFactory(rec.factory)
 
 	env := newTestEnv(t, resolver)

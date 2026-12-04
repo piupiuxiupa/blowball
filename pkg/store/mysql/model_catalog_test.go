@@ -18,7 +18,7 @@ func TestLoadModelCatalogUsesOneReadOnlyConsistentTransaction(t *testing.T) {
 		{Name: "zeta", Display: "Shared label", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: 20},
 		{Name: "beta", Display: "Shared label", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: 20},
 		{Name: "alpha", Display: "Alpha", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: -10,
-			LengthContinueExpandStep: 4096},
+			BaseURL: " https://alpha.models.test/v1 ", APIKey: " sk-alpha-secret ", LengthContinueExpandStep: 4096},
 	}
 	db.tx.settingsMissing = true
 
@@ -33,6 +33,10 @@ func TestLoadModelCatalogUsesOneReadOnlyConsistentTransaction(t *testing.T) {
 	assert.False(t, db.tx.rolledBack)
 	assert.Equal(t, []string{"alpha", "beta", "zeta"}, entryNamesForRows(snapshot.Entries))
 	assert.Equal(t, "Alpha", snapshot.Entries[0].Display)
+	assert.Equal(t, "https://alpha.models.test/v1", snapshot.Entries[0].BaseURL)
+	assert.Equal(t, "sk-alpha-secret", snapshot.Entries[0].APIKey)
+	assert.Empty(t, snapshot.Entries[1].BaseURL)
+	assert.Empty(t, snapshot.Entries[1].APIKey)
 	assert.Equal(t, "Shared label", snapshot.Entries[1].Display)
 	assert.Equal(t, "alpha", snapshot.DefaultModel)
 	assert.Equal(t, "none", snapshot.DefaultReasoningEffort)
@@ -43,14 +47,17 @@ func TestLoadModelCatalogUsesOneReadOnlyConsistentTransaction(t *testing.T) {
 
 func TestLoadModelCatalogRejectsEmptyInvalidAndUnknownDefault(t *testing.T) {
 	tests := []struct {
-		name     string
-		entries  []modelCatalogEntryRow
-		settings modelCatalogSettingsRow
-		want     string
+		name      string
+		entries   []modelCatalogEntryRow
+		settings  modelCatalogSettingsRow
+		want      string
+		forbidden string
 	}{
 		{name: "empty catalog", settings: modelCatalogSettingsRow{}, want: "at least one"},
 		{name: "invalid row", entries: []modelCatalogEntryRow{{Name: "bad", Display: "Bad", MaxCompletionTokens: 100}}, settings: modelCatalogSettingsRow{}, want: "max_context_tokens"},
 		{name: "negative continuation", entries: []modelCatalogEntryRow{{Name: "bad", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100, LengthContinueMaxRetries: -1}}, settings: modelCatalogSettingsRow{}, want: "length_continue"},
+		{name: "missing base URL", entries: []modelCatalogEntryRow{{Name: "bad", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100, APIKey: "sk-mysql-secret"}}, settings: modelCatalogSettingsRow{}, want: "base_url", forbidden: "sk-mysql-secret"},
+		{name: "missing API key", entries: []modelCatalogEntryRow{{Name: "bad", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100, BaseURL: "https://mysql.models.test/v1"}}, settings: modelCatalogSettingsRow{}, want: "api_key", forbidden: "https://mysql.models.test/v1"},
 		{name: "unknown default", entries: []modelCatalogEntryRow{{Name: "known", Display: "Known", MaxContextTokens: 1000, MaxCompletionTokens: 100}}, settings: modelCatalogSettingsRow{DefaultModel: sql.NullString{String: "missing", Valid: true}}, want: "default_model"},
 	}
 	for _, tt := range tests {
@@ -63,6 +70,9 @@ func TestLoadModelCatalogRejectsEmptyInvalidAndUnknownDefault(t *testing.T) {
 			require.Error(t, err)
 			assert.ErrorIs(t, err, modelcatalog.ErrInvalidSnapshot)
 			assert.ErrorContains(t, err, tt.want)
+			if tt.forbidden != "" {
+				assert.NotContains(t, err.Error(), tt.forbidden)
+			}
 			assert.True(t, db.tx.rolledBack)
 			assert.False(t, db.tx.committed)
 		})
@@ -103,6 +113,7 @@ func TestLoadModelCatalogReadErrorsAreDomainErrorsWithoutDSN(t *testing.T) {
 func TestStoreLoadModelCatalogMySQL(t *testing.T) {
 	store := setupModelCatalogMigrationTest(t)
 	execSQLFile(t, store, "../../../migrations/033_model_catalog.sql")
+	execSQLFile(t, store, "../../../migrations/037_model_catalog_entry_connections.sql")
 	ctx := t.Context()
 
 	_, err := store.LoadModelCatalog(ctx)
@@ -123,6 +134,8 @@ func TestStoreLoadModelCatalogMySQL(t *testing.T) {
 	assert.Equal(t, "first", snapshot.TitleModel)
 	require.Len(t, snapshot.Entries, 2)
 	assert.Equal(t, 3, snapshot.Entries[0].LengthContinue.MaxRetries)
+	assert.Empty(t, snapshot.Entries[0].BaseURL)
+	assert.Empty(t, snapshot.Entries[0].APIKey)
 
 	_, err = store.db.ExecContext(ctx, `INSERT INTO model_catalog_settings
 		(id, default_model, default_reasoning_effort, title_model)
@@ -131,6 +144,9 @@ func TestStoreLoadModelCatalogMySQL(t *testing.T) {
 	_, err = store.LoadModelCatalog(ctx)
 	assert.ErrorIs(t, err, modelcatalog.ErrInvalidSnapshot)
 
+	_, err = store.db.ExecContext(ctx, `UPDATE model_catalog_entries
+		SET base_url = ' https://first.models.test/v1 ', api_key = ' sk-first-secret ' WHERE name = 'first'`)
+	require.NoError(t, err)
 	_, err = store.db.ExecContext(ctx, `UPDATE model_catalog_settings
 		SET default_model = 'second', default_reasoning_effort = 'high', title_model = 'title-only' WHERE id = 1`)
 	require.NoError(t, err)
@@ -139,6 +155,8 @@ func TestStoreLoadModelCatalogMySQL(t *testing.T) {
 	assert.Equal(t, "second", snapshot.DefaultModel)
 	assert.Equal(t, "high", snapshot.DefaultReasoningEffort)
 	assert.Equal(t, "title-only", snapshot.TitleModel)
+	assert.Equal(t, "https://first.models.test/v1", snapshot.Entries[0].BaseURL)
+	assert.Equal(t, "sk-first-secret", snapshot.Entries[0].APIKey)
 }
 
 type fakeModelCatalogDB struct {
