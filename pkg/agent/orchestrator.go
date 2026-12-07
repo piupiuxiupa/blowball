@@ -480,6 +480,9 @@ func (o *Orchestrator) HandleWithSeams(ctx context.Context, workspaceRoot, userI
 
 func (o *Orchestrator) handleWithSeams(ctx context.Context, workspaceRoot, userID string, messages []Message, hub *stream.Hub, roundHook RoundHook, estimator RoundRequestEstimator, budgetedHook BudgetedRoundHook, override ModelOverride) error {
 	ctx = skill.WithUserID(ctx, userID)
+	if f, ok := o.factory.(*orchestratorFactory); ok {
+		ctx = withProvenanceSourceCatalog(ctx, newProvenanceSourceCatalog(f.serverTools))
+	}
 	confucius, closer, err := o.factory.Build(ctx, workspaceRoot, userID, override)
 	if err != nil {
 		return fmt.Errorf("orchestrator: build agents: %w", err)
@@ -589,6 +592,9 @@ type WorkspaceRootForUser = func(userID string) string
 // factory can load user-specific skills and validate skill permissions.
 func (o *Orchestrator) Handle(ctx context.Context, workspaceRoot, userID string, messages []Message, hub *stream.Hub, roundHook RoundHook, override ModelOverride) error {
 	ctx = skill.WithUserID(ctx, userID)
+	if f, ok := o.factory.(*orchestratorFactory); ok {
+		ctx = withProvenanceSourceCatalog(ctx, newProvenanceSourceCatalog(f.serverTools))
+	}
 	confucius, closer, err := o.factory.Build(ctx, workspaceRoot, userID, override)
 	if err != nil {
 		return fmt.Errorf("orchestrator: build agents: %w", err)

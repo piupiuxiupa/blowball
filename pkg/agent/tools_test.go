@@ -19,7 +19,7 @@ func TestBuildConfuciusToolsJSON_RootSyntheticTools(t *testing.T) {
 		} `json:"function"`
 	}
 	require.NoError(t, json.Unmarshal(data, &tools))
-	require.Len(t, tools, 4)
+	require.Len(t, tools, 5)
 	assert.Equal(t, SpawnSubagentTool, tools[0].Function.Name)
 	assert.Equal(t, SpawnSubagentDescription, tools[0].Function.Description)
 	assert.Equal(t, UpdatePlanTool, tools[1].Function.Name)
@@ -28,6 +28,8 @@ func TestBuildConfuciusToolsJSON_RootSyntheticTools(t *testing.T) {
 	assert.Equal(t, ClarificationDescription, tools[2].Function.Description)
 	assert.Equal(t, SuggestFollowUpsTool, tools[3].Function.Name)
 	assert.Equal(t, SuggestFollowUpsDescription, tools[3].Function.Description)
+	assert.Equal(t, CiteSourcesTool, tools[4].Function.Name)
+	assert.Equal(t, CiteSourcesDescription, tools[4].Function.Description)
 }
 
 func TestBuildConfuciusToolsJSON_ScheduledExcludesUserInteractions(t *testing.T) {

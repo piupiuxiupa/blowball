@@ -94,6 +94,9 @@ func combineRegularAndRootTools(regularJSON []byte, interactive bool) ([]byte, e
 			openAITool{Type: "function", Function: openAIToolFunc{
 				Name: SuggestFollowUpsTool, Description: SuggestFollowUpsDescription, Parameters: suggestFollowUpsArgsSchema,
 			}},
+			openAITool{Type: "function", Function: openAIToolFunc{
+				Name: CiteSourcesTool, Description: CiteSourcesDescription, Parameters: citeSourcesArgsSchema,
+			}},
 		)
 	}
 	return json.Marshal(regular)

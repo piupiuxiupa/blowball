@@ -459,6 +459,37 @@ func TestBuildRoundFinalBatch_UserInteractionEventsOnlyPersistToolPairs(t *testi
 	})
 }
 
+func TestBuildRoundFinalBatch_CiteSourcesReplay(t *testing.T) {
+	info := testTurnPersistInfo()
+	result := `{"citations":[{"content":"99.95%","markdown":"[99.95%](anchor_mcp:mcp__gildata__query)","verified":true,"tool_call_id":"call_mcp"}]}`
+	answer := "Answer: [99.95%](anchor_mcp:mcp__gildata__query)"
+	merged := MergeEvents([]stream.StreamEvent{
+		stream.AgentStartEvent(stream.AgentConfucius),
+		stream.ToolCallEvent(stream.AgentConfucius, "cite_1", "cite_sources", json.RawMessage(`{"citations":[{"content":"99.95%","type":"mcp","mcp_server":"gildata","mcp_tool":"query"}]}`)),
+		stream.ToolResultEvent(stream.AgentConfucius, "cite_1", result),
+		stream.TokenEvent(stream.AgentConfucius, answer),
+		stream.AgentEndEvent(stream.AgentConfucius),
+	})
+
+	batch, consumed := info.buildRoundFinalBatch(merged, 0, false, time.Now().UTC(), roundRenderOptions{terminal: true})
+	require.Equal(t, len(merged), consumed)
+	require.Len(t, batch.msgs, 4) // user + citation round final/placeholder + answer final
+	require.Len(t, batch.calls, 1)
+	assert.Equal(t, "cite_sources", batch.msgs[2].Content)
+	assert.Equal(t, "cite_sources", batch.calls[0].Name)
+	assert.Equal(t, result, batch.calls[0].Result)
+	assert.Equal(t, model.ToolCallStatusCompleted, batch.calls[0].Status)
+	assert.Equal(t, answer, batch.msgs[3].Content)
+
+	reconstructed, err := MessagesToAgentMessages(batch.msgs, batch.calls)
+	require.NoError(t, err)
+	require.Len(t, reconstructed, 4) // user + assistant tool call + tool result + answer
+	assert.Equal(t, "cite_sources", reconstructed[1].ToolCalls[0].Function.Name)
+	assert.Equal(t, "cite_1", reconstructed[2].ToolCallID)
+	assert.Equal(t, result, reconstructed[2].Content)
+	assert.Equal(t, answer, reconstructed[3].Content)
+}
+
 func TestMessagesToAgentMessages_ClarificationAnswerReplaysOnlyToolPair(t *testing.T) {
 	info := testTurnPersistInfo()
 	result := `{"status":"awaiting_user","question":"Which range?","options":["7 days","30 days"]}`

@@ -1,0 +1,138 @@
+## Context
+
+Confucius 的 registry 工具分发集中经过 `dispatchRegistryTool`，每次调用已有 `tool_call_id`，结果通过统一 envelope 进入模型上下文、SSE 和 `tool_calls`。用户 MCP 的真实 server/tool 位于 `mcp_call` 参数中；operator MCP 由独立 proxy ToolSpec 执行，orchestrator 已持有 server→registered-tool 映射；webfetch 返回请求对应的最终 URL 和 body。这些现有信息足以在不重新请求远端、不修改工具返回形状的情况下建立引用台账。
+
+本设计只提供“来源存在且返回内容包含被引用文字”的确定性证明，不把字符串包含包装成事实真实性或自然语言蕴含判断。最终回答仍由模型生成，提示词负责引导其使用工具结果。
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- 在交互式 root Confucius 中提供无需 YAML 配置的批量 `cite_sources` 合成工具。
+- 只引用当前 Run 内 root 直接执行成功的 MCP/webfetch 调用，并精确保留 `tool_call_id`。
+- 对解码后的实际工具返回文本做精确包含校验，对多次同类调用进行唯一性检查。
+- 由后端生成统一、安全、可直接写入最终回答的 Markdown。
+- 复用现有工具事件、持久化和历史重建，不增加新的对外协议。
+
+**Non-Goals:**
+
+- 不接收完整回答草稿，不做全文替换，不让工具调用直接成为终态回答。
+- 不在最终 token 之后检查、追加或改写回答；模型是否调用工具和采用结果是提示词契约，不是后端硬保证。
+- 不支持动态子 Agent 内部调用、scheduled turn、跨 turn 或历史会话来源。
+- 不修改前端，不解释或渲染 `anchor_mcp:`。
+- 不判断释义、单位换算、计算结论或自然语言事实真实性。
+- 不读取 MCP spill 文件补足 preview 之外的内容，不保留或校验 webfetch digest 前的网页原文。
+
+## Decisions
+
+### D1：使用交互式 root 合成工具，而不是 registry 工具
+
+`cite_sources` 在 `combineRegularAndRootTools` 中仅当 `interactive=true` 时加入 tools[]，并在 root `dispatchToolCalls` 的确定性预分发阶段拦截。它不注册进进程级 `tool.Registry`，不要求出现在 `agents.confucius.tools`，也不会进入动态子 Agent 或 scheduled turn。
+
+这与交互工具的可见性模式一致，同时让实现直接访问当前 Run 的可变台账。伪造同名调用的非目标 Agent 按现有 unknown-tool 路径处理。
+
+### D2：台账是 Run 局部对象，静态 MCP 归属通过 turn context 注入
+
+在 `Confucius.Run` 开始时创建 `sourceLedger`，Run 结束后自然释放。ledger 使用 mutex 保护并发工具结果写入；不同 session、用户和 Run 不共享可变状态。
+
+orchestrator 将现有 `serverTools` 反向整理为不可变的 registered-tool→server catalog，并通过 context 注入当前 turn。Confucius 构造签名保持不变；生产路径和测试均可显式提供 catalog。catalog 只描述身份，不保存结果或凭据。
+
+root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅当 envelope `status=0` 时按工具类型捕获一条来源记录。失败、未知工具和渲染失败均不可引用。中间 length-continuation 的工具分发复用同一入口，因此同样被记录。
+
+### D3：三类来源分别适配，内容以实际返回值为准
+
+每条来源记录至少包含 `tool_call_id`、类型、规范来源身份和若干可搜索文本片段：
+
+- 用户 `mcp_call`：从调用参数读取 `server`、`tool`；从返回结果的 `content[]` 中分别收集 `type=text` 的 `text`，不跨 content item 拼接证据。发生 spill 时只收集实际返回 envelope 的 `preview`，不读取 `path`。
+- operator MCP proxy：通过静态 catalog 取得 server；`mcp_tool` 使用模型在 tools[] 中看到的完整 registered tool 名称，包含 operator 配置的 prefix，不猜测远端原名。文本提取与 MCP `content[]` 相同。
+- `webfetch`：记录调用参数 URL 和返回结果的最终 `url`，可搜索文本为返回的 `body`。重定向后输出最终 URL；digest、truncated 等状态不改变精确包含规则。
+
+验证发生在 JSON envelope 解码之后，避免换行、引号等 JSON 转义造成假阴性。非文本 MCP content、preview 之外内容以及 digest 前原文均不在可验证集合内。引用验证不发起网络请求，也不重新执行工具。
+
+### D4：批量参数采用严格条件校验
+
+工具接收：
+
+```json
+{
+  "citations": [
+    {
+      "content": "99.95%",
+      "type": "mcp",
+      "mcp_server": "gildata",
+      "mcp_tool": "query_service",
+      "tool_call_id": "call_optional"
+    },
+    {
+      "content": "官方公告",
+      "type": "internet",
+      "url": "https://example.com/announcement"
+    }
+  ]
+}
+```
+
+`citations` 必须包含 1–20 项，保持输入顺序。每项 `content` trim 后为 1–500 runes，`type` 只接受 `mcp` 或 `internet`，`tool_call_id` 为可选的本轮精确定位键。MCP 项要求非空 `mcp_server`、`mcp_tool` 并禁止 `url`；internet 项要求绝对 http(s) `url` 并禁止 MCP 字段。schema 和服务端解码均拒绝未知字段。
+
+一次调用采用原子语义：任一引用参数、来源或内容校验失败，整个调用返回错误 tool result，不返回部分可用 citations，也不产生额外事件；模型可在后续 round 修正。
+
+### D5：先定位来源，再验证内容；任何歧义都失败
+
+无 `tool_call_id` 时，先按类型和来源字段筛选当前 Run 的记录，再保留任一文本片段精确包含 `content` 的记录：
+
+- MCP 必须匹配 server 和 registered/remote tool 身份。
+- internet 的输入 URL 可匹配请求 URL 或最终 URL，避免重定向导致无法引用。
+
+只有恰好一条记录满足时才成功。零条表示来源不存在或内容未验证；多条表示引用有歧义，错误信息要求模型补充对应 `tool_call_id`。不得按时间、参数相似度或“最近一次”静默选择。
+
+提供 `tool_call_id` 时，只检查该条记录，同时要求类型和来源字段一致、调用成功且内容包含；ID 不存在或不一致均失败。该 ID 用于内部定位和成功结果回显，不写入 MCP anchor。
+
+### D6：后端统一生成 Markdown，模型不得改写目标
+
+成功结果为每个输入项返回相同位置的 `content`、`markdown`、`verified:true` 和实际 `tool_call_id`：
+
+```json
+{
+  "citations": [
+    {
+      "content": "99.95%",
+      "markdown": "[99.95%](anchor_mcp:mcp__gildata__query_service)",
+      "verified": true,
+      "tool_call_id": "call_123"
+    }
+  ]
+}
+```
+
+MCP 目标固定为 `anchor_mcp:mcp__<server>__<tool>`；internet 目标固定为所选 webfetch 记录的最终 URL。label 中的 Markdown 特殊字符以及目标中的空格、括号等分隔字符由统一 renderer 转义或百分号编码；internet 仅输出 http(s)，不输出请求 headers、MCP auth 或其他凭据。
+
+root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用工具，在对应引用位置原样使用成功结果的 `markdown`，不得修改链接目标、使用失败项或编造未验证来源。后端不检查最终文本是否照做。
+
+### D7：引用调用是普通的非终态工具轮次
+
+`cite_sources` 可以与其他调用出现在同一 assistant round，但只能引用此前已经完成的工具轮次。由于确定性预分发先于本轮 registry/sub-agent 执行，同轮引用一个正在并行产生的来源会失败；提示词明确要求在来源结果返回后另行调用。
+
+成功的引用调用不修改 `followUps`、clarification、round cap、finalContent 或 artifact gate。模型收到结果后仍需生成正常最终回答。
+
+### D8：复用现有持久化，不增加引用副本表
+
+`cite_sources` 的 assistant tool_call 和规范化 tool result 按现有 round-final batch 写入 `tool_calls`。成功 result 中的 `tool_call_id` 和 Markdown 已提供足够的审计快照；不新增消息行类型、SSE 事件、Redis key 或 MySQL 表。
+
+历史重建继续把该工具对作为普通模型 transcript 重放。旧 turn 没有台账时不能在后续 turn 补引用；最终回答里已经生成的 Markdown 只是 assistant 正文，不需要迁移。
+
+## Risks / Trade-offs
+
+- [模型忽略工具或改写 Markdown，导致最终回答没有规范引用] → 首期明确这是提示词约束而非硬保证；通过工具描述、root 提示词和集成测试覆盖预期路径，后续如需硬保证再单独设计终局校验。
+- [精确包含拒绝合法释义或计算结论] → 有意将证明范围限制为文字/数值来源；错误信息引导模型引用实际返回片段，不引入模糊匹配或额外 LLM 判断。
+- [同一工具多次调用得到相同内容] → 拒绝歧义并要求 `tool_call_id`，避免错误归因。
+- [大 MCP 结果只有 preview 可校验，或网页经过 digest] → 明确只证明实际工具返回内容，不读取可能被后续覆盖的 spill 文件，也不宣称原始网页包含该文字。
+- [并行工具写台账产生数据竞争或跨用户泄漏] → Run 局部 ledger、mutex 和 context 静态 catalog；测试覆盖并发记录和不同 Run 隔离。
+- [特殊字符破坏 Markdown 或引入非预期 scheme] → 统一 renderer、严格来源白名单和 table-driven 测试；不允许模型直接提供最终 MCP target。
+
+## Migration Plan
+
+仅需发布并重启 agent 服务，API/Scheduler/officevers 无需配合。无配置、数据库或缓存迁移。回滚时恢复旧 agent 二进制即可；历史中的 `cite_sources` 工具对仍可作为普通工具记录重建，已生成的 assistant Markdown 不需要清理或改写。
+
+## Open Questions
+
+无。全文替换、终局强制校验、子 Agent/scheduled 支持和原始网页语义校验均明确留作后续独立变更。

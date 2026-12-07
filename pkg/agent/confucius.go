@@ -37,8 +37,11 @@ type Confucius struct {
 	// followUps slice is reset at Run start and replaced by each valid call.
 	userInteractionsEnabled bool
 	followUps               []string
-	toolsJSON               []byte // pre-rendered OpenAI tools[] including synthetic tools
-	toolsIsNotNil           bool
+	// sources is reset for every interactive Run and records only root-dispatched
+	// successful MCP/webfetch results used by cite_sources.
+	sources       *sourceLedger
+	toolsJSON     []byte // pre-rendered OpenAI tools[] including synthetic tools
+	toolsIsNotNil bool
 	// maxRounds bounds the tool-calling loop; resolved from cfg.MaxRounds
 	// (default config.DefaultAgentMaxRounds) at construction.
 	maxRounds int
@@ -204,6 +207,10 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	c.coordinator.meta = tmeta
 	c.plan = &planLedger{}
 	c.followUps = nil
+	c.sources = nil
+	if c.userInteractionsEnabled {
+		c.sources = &sourceLedger{catalog: provenanceSourceCatalogFromContext(ctx)}
+	}
 	c.hitCapThisRun = false
 	c.overflowRecoveryUsed = false
 	c.preflightCompactionUsed = false
@@ -756,6 +763,10 @@ func (c *Confucius) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub
 			results[tc.ID] = c.dispatchSuggestFollowUpsCall(ctx, tc, hub)
 			continue
 		}
+		if c.userInteractionsEnabled && tc.Function.Name == CiteSourcesTool {
+			results[tc.ID] = c.dispatchCiteSourcesCall(ctx, tc, hub)
+			continue
+		}
 		executionCalls = append(executionCalls, tc)
 	}
 
@@ -958,7 +969,9 @@ func (c *Confucius) dispatchRegistryTool(ctx context.Context, tc ToolCall, hub s
 	// tool_result status field. No agent_error is emitted for tool failures —
 	// that would misrepresent a recoverable tool hiccup as an agent failure and
 	// double-display on reload (capability: tool-result-envelope).
-	return toolResult{content: renderToolResult(out, err), isError: err != nil}
+	rendered := renderToolResult(out, err)
+	c.sources.capture(tc, rendered)
+	return toolResult{content: rendered, isError: err != nil}
 }
 
 // withSystem prepends a system message to msgs iff prompt is non-empty.

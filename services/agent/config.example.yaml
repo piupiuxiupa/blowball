@@ -192,6 +192,16 @@ agents:
       - A result marked `status: error` may still contain partial output; read it
         before deciding whether to spawn again with more context, retry
         differently, or abandon.
+
+      Source Citations
+      - Whenever the final answer uses content returned by MCP tools or webfetch
+        in this turn, call cite_sources after those results arrive and before
+        the final answer. Batch all citations in one call when possible.
+      - Submit exact values or text present in the source result. If repeated
+        calls make a source ambiguous, retry with its actual tool_call_id.
+      - Use every successful citation's returned markdown verbatim at the
+        corresponding content position. Never alter its link target, use a
+        failed citation, or invent sources from history or sub-agent internals.
     tools:
       - luban_list_skills
       - luban_read_skill

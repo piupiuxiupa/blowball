@@ -1,0 +1,24 @@
+## 1. 来源目录与台账
+
+- [x] 1.1 在 `pkg/agent` 实现不可变 operator MCP 来源目录及 turn context 注入，复用 orchestrator 现有 `serverTools` 建立 registered-tool→server 反查；用测试覆盖 nil/空目录、通配符展开的已注册名称和带 prefix 的工具身份。
+- [x] 1.2 实现 Run 局部、并发安全的来源台账及三类结果适配器：用户 `mcp_call`、operator MCP proxy、`webfetch`；用 table-driven 测试验证 envelope 解码、MCP content item 边界、spill preview-only、webfetch 请求/最终 URL 和 body 提取。
+- [x] 1.3 在 root `dispatchRegistryTool` 的统一结果渲染后记录 `status=0` 来源，确保 length-continuation 路径同样覆盖；测试失败/渲染失败不记录、并发写入无 race、不同 Run 不共享记录。
+
+## 2. `cite_sources` 工具
+
+- [x] 2.1 定义 `cite_sources` 常量、模型描述、严格批量 JSON schema 和 tools[] 合成；测试交互式 root 无需 YAML 配置即可见，registry、动态子 Agent 和 scheduled turn 不可见。
+- [x] 2.2 实现严格参数解析、1–20 项及 content 长度限制、类型专属字段校验、原子来源解析和内容精确包含校验；测试唯一内容匹配、显式 tool_call_id、重复结果歧义、来源/身份不匹配、跨 turn 和未执行 URL 拒绝，且验证过程无网络或工具重执行。
+- [x] 2.3 实现成功结果的有序 `content/markdown/verified/tool_call_id` 输出和统一 Markdown renderer；测试 MCP anchor、operator 完整 registered tool 名、webfetch 最终 URL、label 特殊字符、URL 分隔字符编码及非 http(s) 拒绝。
+- [x] 2.4 在 root 确定性预分发阶段拦截 `cite_sources`，保持非终态和现有工具错误通道；测试同轮并行来源不能被提前引用、其他独立工具不受影响、clarification/follow-ups/artifact gate 状态不变。
+
+## 3. 提示词与端到端行为
+
+- [x] 3.1 更新 `services/agent/config.example.yaml` 的 root 提示词，要求在来源结果返回后先批量登记引用，并在最终回答对应位置原样使用成功 Markdown，禁止修改目标、使用失败项或编造来源；确认不新增配置字段。
+- [x] 3.2 增加 Agent/集成测试覆盖“MCP 或 webfetch 成功调用 → cite_sources 校验 → 后续最终回答”的完整路径，验证工具事件顺序、成功结果内容、普通最终 token 和模型未调用时后端不改写正文。
+
+## 4. 持久化、文档与回归
+
+- [x] 4.1 验证引用工具对经现有 round-final batch 写入并可重建为普通 transcript，最终 assistant Markdown 原样保留；断言无新增消息类型、SSE 事件、Redis key、MySQL 表，且新 turn 不能补引旧 tool_call_id。
+- [x] 4.2 同步 `CLAUDE.md`、`AGENTS.md` 的 Agent/工具行为说明，保持新 capability spec、design 和实际实现一致；明确不包含前端、全文替换、终态提交、spill 文件补读和原始网页语义校验。
+- [x] 4.3 对所有改动执行 gofmt，运行相关 `go test -race`、完整 `make test` 和 `make lint`，修复并复跑至全部通过；确认未生成或提交配置、凭据、运行时数据及 bin 产物。
+- [x] 4.4 按贡献指南提交一个仅包含本功能源码、测试和文档的 Conventional Commit：`feat(agent): add result provenance`。
