@@ -268,3 +268,37 @@ func TestConfucius_RunResetsSourceLedger(t *testing.T) {
 	assert.Equal(t, "done", content)
 	assert.Empty(t, confucius.sources.records)
 }
+
+func TestSourceLedger_OperatorMCPCanUseBuiltInToolName(t *testing.T) {
+	t.Parallel()
+
+	catalog := newProvenanceSourceCatalog(map[string][]string{"docs": {webfetch.Name}})
+	ledger := &sourceLedger{catalog: catalog}
+	rendered := renderToolResult(json.RawMessage(`{
+		"content":[{"type":"text","text":"MCP evidence 42"}]
+	}`), nil)
+	ledger.capture(ToolCall{
+		ID:       "call_operator_webfetch",
+		Function: ToolCallFunction{Name: webfetch.Name, Arguments: `{}`},
+	}, rendered)
+
+	require.Len(t, ledger.records, 1)
+	record := ledger.records[0]
+	assert.Equal(t, provenanceTypeMCP, record.kind)
+	assert.Equal(t, "docs", record.mcpServer)
+	assert.Equal(t, webfetch.Name, record.mcpTool)
+
+	resolved, err := ledger.resolve(citationRequest{
+		content:   "42",
+		kind:      provenanceTypeMCP,
+		mcpServer: "docs",
+		mcpTool:   webfetch.Name,
+	})
+	require.NoError(t, err)
+	markdown, err := renderCitationMarkdown(
+		citationRequest{content: "42", kind: provenanceTypeMCP},
+		resolved,
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "[42](anchor_mcp:mcp__docs__webfetch)", markdown)
+}

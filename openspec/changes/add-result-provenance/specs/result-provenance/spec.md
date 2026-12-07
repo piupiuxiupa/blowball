@@ -36,6 +36,11 @@
 - **WHEN** root 分别成功执行一次用户 mcp_call、operator MCP proxy 和 webfetch
 - **THEN** 台账分别保存对应 tool_call_id、规范 server/tool 或 URL 身份和实际返回的可搜索文本，且不需要重新请求远端
 
+#### Scenario: operator MCP 与内置工具同名
+
+- **WHEN** 内置 webfetch 未启用，operator MCP catalog 明确将名称 webfetch 归属 server docs，且该代理返回 MCP content[] 文本
+- **THEN** 台账优先按 catalog 记录为 docs/webfetch 的 MCP 来源，不使用网页适配器，后续可按该真实身份生成 anchor_mcp 引用
+
 #### Scenario: 失败结果不可引用
 
 - **WHEN** 工具执行失败、结果渲染失败或 envelope status 非 0
@@ -97,7 +102,7 @@
 
 校验成功后，工具 SHALL 按输入顺序为每项返回 `content`、`markdown`、`verified:true` 和实际 `tool_call_id`。MCP 的 `markdown` SHALL 为 `[content](anchor_mcp:mcp__<server>__<tool>)`，其中 tool 为规范来源身份；internet 的 `markdown` SHALL 为 `[content](<所选 webfetch 记录的最终 URL>)`。
 
-后端 SHALL 统一转义 label 的 Markdown 特殊字符，并对目标中的空格、括号等分隔字符进行安全编码。internet 输出 SHALL 仅允许 http(s) 目标；模型提交的 URL、MCP server/tool 或 tool_call_id SHALL NOT 绕过实际来源记录直接成为链接目标。请求 headers、MCP auth 和其他凭据 SHALL NOT 进入引用结果。
+后端 SHALL 统一转义 label 的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法，并对目标中的空格、括号等分隔字符进行安全编码。含空行分段的 content SHALL 在参数校验和 renderer 路径均被拒绝，不得返回 verified:true。internet 输出 SHALL 仅允许 http(s) 目标；请求 URL 或最终 URL 带 userinfo 时 SHALL 拒绝，且错误结果不得回显用户名或密码。模型提交的 URL、MCP server/tool 或 tool_call_id SHALL NOT 绕过实际来源记录直接成为链接目标。请求 headers、MCP auth 和其他凭据 SHALL NOT 进入引用结果。
 
 #### Scenario: MCP 与网页引用格式
 
@@ -113,6 +118,21 @@
 
 - **WHEN** 通过校验的 content 含方括号，或最终 URL 含空格、括号
 - **THEN** 后端返回转义或百分号编码后的合法 Markdown，而不是原样拼接出额外链接结构
+
+#### Scenario: URL userinfo 不进入引用结果
+
+- **WHEN** 输入 URL 或所选 webfetch 最终 URL 为 `https://alice:secret@example.com/a`
+- **THEN** 引用被拒绝，不返回 Markdown 或 verified:true，且错误内容不包含 alice 或 secret
+
+#### Scenario: 自动链接与行内语法被限制在引用 label 内
+
+- **WHEN** 通过校验的 content 为 `See <https://other.example> *now* & ~~old~~`
+- **THEN** renderer 转义尖括号及其他行内标记，返回的 Markdown 只把该 label 指向实际来源，不产生额外自动链接
+
+#### Scenario: 空行分段不生成已验证引用
+
+- **WHEN** content 包含 `\n\n` 或带空白字符的等价段落分隔符
+- **THEN** 参数校验或 renderer 明确拒绝，不返回 verified:true 或部分 Markdown
 
 ### Requirement: 最终回答使用约束与普通工具轮次语义
 

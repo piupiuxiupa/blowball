@@ -41,6 +41,8 @@ root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅
 
 ### D3：三类来源分别适配，内容以实际返回值为准
 
+来源分类 SHALL 先查询 operator MCP catalog，再识别内置 `mcp_call`/`webfetch`，从而允许内置 webfetch 未启用时由 operator MCP 合法注册同名工具。内置名称不再优先于已登记的 MCP 归属。
+
 每条来源记录至少包含 `tool_call_id`、类型、规范来源身份和若干可搜索文本片段：
 
 - 用户 `mcp_call`：从调用参数读取 `server`、`tool`；从返回结果的 `content[]` 中分别收集 `type=text` 的 `text`，不跨 content item 拼接证据。发生 spill 时只收集实际返回 envelope 的 `preview`，不读取 `path`。
@@ -104,7 +106,7 @@ root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅
 }
 ```
 
-MCP 目标固定为 `anchor_mcp:mcp__<server>__<tool>`；internet 目标固定为所选 webfetch 记录的最终 URL。label 中的 Markdown 特殊字符以及目标中的空格、括号等分隔字符由统一 renderer 转义或百分号编码；internet 仅输出 http(s)，不输出请求 headers、MCP auth 或其他凭据。
+MCP 目标固定为 `anchor_mcp:mcp__<server>__<tool>`；internet 目标固定为所选 webfetch 记录的最终 URL。label 中的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法由统一 renderer 转义；含空行分段的 content 在校验和 renderer 两层均拒绝，不产生 verified 结果。目标中的空格、括号等分隔字符由统一 renderer 百分号编码；internet 仅输出 http(s)，带 userinfo 的请求或最终 URL 均拒绝，且错误不得回显用户名或密码。请求 headers、MCP auth 和其他凭据不进入引用结果。
 
 root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用工具，在对应引用位置原样使用成功结果的 `markdown`，不得修改链接目标、使用失败项或编造未验证来源。后端不检查最终文本是否照做。
 

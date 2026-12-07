@@ -125,6 +125,9 @@ func normalizeCitationRequest(item citationArgs) (citationRequest, error) {
 	if utf8.RuneCountInString(request.content) > 500 {
 		return citationRequest{}, errors.New("content exceeds 500 characters")
 	}
+	if err := validateCitationLabelContent(request.content); err != nil {
+		return citationRequest{}, err
+	}
 	if item.ToolCallID != nil {
 		request.toolCallID = strings.TrimSpace(*item.ToolCallID)
 		if request.toolCallID == "" {
@@ -162,14 +165,29 @@ func normalizeCitationRequest(item citationArgs) (citationRequest, error) {
 	return request, nil
 }
 
+func validateCitationLabelContent(content string) error {
+	normalized := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(content)
+	for line := range strings.SplitSeq(normalized, "\n") {
+		if strings.TrimSpace(line) == "" {
+			return errors.New("content must not contain a blank line")
+		}
+	}
+	return nil
+}
+
 func validateInternetCitationURL(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("invalid url: %w", err)
+		// This is a model-facing boundary: do not echo the raw URL through
+		// url.Error, which may contain userinfo credentials.
+		return errors.New("invalid url")
 	}
 	if !parsed.IsAbs() || parsed.Host == "" ||
 		(parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return errors.New("url must be an absolute http(s) URL")
+	}
+	if parsed.User != nil {
+		return errors.New("url must not contain userinfo")
 	}
 	return nil
 }
@@ -278,6 +296,9 @@ func renderCitationMarkdown(
 	request citationRequest,
 	record provenanceSourceRecord,
 ) (string, error) {
+	if err := validateCitationLabelContent(request.content); err != nil {
+		return "", err
+	}
 	var target string
 	switch record.kind {
 	case provenanceTypeMCP:
@@ -296,9 +317,17 @@ func renderCitationMarkdown(
 func escapeMarkdownLinkLabel(value string) string {
 	return strings.NewReplacer(
 		`\`, `\\`,
+		"`", "\\`",
+		"*", `\*`,
+		"_", `\_`,
 		"[", `\[`,
 		"]", `\]`,
+		"<", `\<`,
+		">", `\>`,
 		"|", `\|`,
+		"&", `\&`,
+		"~", `\~`,
+		"!", `\!`,
 	).Replace(value)
 }
 

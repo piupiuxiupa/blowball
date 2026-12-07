@@ -22,3 +22,10 @@
 - [x] 4.2 同步 `CLAUDE.md`、`AGENTS.md` 的 Agent/工具行为说明，保持新 capability spec、design 和实际实现一致；明确不包含前端、全文替换、终态提交、spill 文件补读和原始网页语义校验。
 - [x] 4.3 对所有改动执行 gofmt，运行相关 `go test -race`、完整 `make test` 和 `make lint`，修复并复跑至全部通过；确认未生成或提交配置、凭据、运行时数据及 bin 产物。
 - [x] 4.4 按贡献指南提交一个仅包含本功能源码、测试和文档的 Conventional Commit：`feat(agent): add result provenance`。
+
+## 5. 溯源问题修复
+
+- [x] 5.1 拒绝输入或最终 URL 中的 userinfo，确保 Markdown 和错误结果均不包含凭据，并补充输入/渲染两层回归测试。
+- [x] 5.2 完整转义引用 label 的自动链接和行内 Markdown 语法，明确拒绝空行分段，覆盖 LF/CRLF 与空白行。
+- [x] 5.3 将 operator MCP catalog 判断置于内置工具名分类之前，补充 operator MCP 注册同名 webfetch 的端到端来源解析测试。
+- [x] 5.4 同步 design/spec 并运行相关 race 测试、完整 `make test` 和 `make lint`，通过后提交独立修复 Commit。

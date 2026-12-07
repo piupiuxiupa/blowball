@@ -144,6 +144,7 @@ func TestParseCiteSourcesArgs_RejectsInvalidInput(t *testing.T) {
 		{name: "unknown citation field", raw: `{"citations":[{"content":"x","type":"mcp","mcp_server":"s","mcp_tool":"t","source":"other"}]}`},
 		{name: "blank content", raw: `{"citations":[{"content":" ","type":"mcp","mcp_server":"s","mcp_tool":"t"}]}`},
 		{name: "content too long", raw: `{"citations":[{"content":"` + longContent + `","type":"mcp","mcp_server":"s","mcp_tool":"t"}]}`},
+		{name: "content with paragraph break", raw: `{"citations":[{"content":"First.\n\nSecond.","type":"mcp","mcp_server":"s","mcp_tool":"t"}]}`},
 		{name: "unknown type", raw: `{"citations":[{"content":"x","type":"file"}]}`},
 		{name: "empty explicit call ID", raw: `{"citations":[{"content":"x","type":"mcp","mcp_server":"s","mcp_tool":"t","tool_call_id":" "}]}`},
 		{name: "MCP missing server", raw: `{"citations":[{"content":"x","type":"mcp","mcp_tool":"t"}]}`},
@@ -152,6 +153,7 @@ func TestParseCiteSourcesArgs_RejectsInvalidInput(t *testing.T) {
 		{name: "internet missing URL", raw: `{"citations":[{"content":"x","type":"internet"}]}`},
 		{name: "internet requires absolute HTTP URL", raw: `{"citations":[{"content":"x","type":"internet","url":"ftp://example.com/file"}]}`},
 		{name: "internet requires host", raw: `{"citations":[{"content":"x","type":"internet","url":"https:///missing"}]}`},
+		{name: "internet rejects userinfo", raw: `{"citations":[{"content":"x","type":"internet","url":"https://alice:secret@example.com/a"}]}`},
 		{name: "internet forbids MCP fields", raw: `{"citations":[{"content":"x","type":"internet","url":"https://example.com","mcp_server":""}]}`},
 		{name: "trailing JSON", raw: `{"citations":[]} {}`},
 	}
@@ -163,6 +165,34 @@ func TestParseCiteSourcesArgs_RejectsInvalidInput(t *testing.T) {
 			assert.Error(t, err)
 		})
 	}
+}
+
+func TestCiteSources_URLUserinfoNeverLeaks(t *testing.T) {
+	t.Parallel()
+
+	_, err := parseCiteSourcesArgs(`{
+		"citations":[{
+			"content":"evidence",
+			"type":"internet",
+			"url":"https://alice:secret@example.com/a"
+		}]
+	}`)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "alice")
+	assert.NotContains(t, err.Error(), "secret")
+
+	content, err := buildCiteSourcesResult(
+		[]citationRequest{{content: "evidence", kind: provenanceTypeInternet}},
+		[]provenanceSourceRecord{{
+			toolCallID: "call_web",
+			kind:       provenanceTypeInternet,
+			finalURL:   "https://alice:secret@example.com/a",
+		}},
+	)
+	require.Error(t, err)
+	assert.Empty(t, content)
+	assert.NotContains(t, err.Error(), "alice")
+	assert.NotContains(t, err.Error(), "secret")
 }
 
 func TestSourceLedger_ResolveSource(t *testing.T) {
@@ -318,6 +348,24 @@ func TestRenderCitationMarkdown(t *testing.T) {
 			request: citationRequest{content: "value", kind: provenanceTypeMCP},
 			record:  provenanceSourceRecord{kind: provenanceTypeMCP, mcpServer: "server name", mcpTool: "tool?(v1)"},
 			want:    "[value](anchor_mcp:mcp__server%20name__tool%3F%28v1%29)",
+		},
+		{
+			name:    "label escapes autolink and inline Markdown",
+			request: citationRequest{content: "See <https://other.example> *now* & ~~old~~", kind: provenanceTypeInternet},
+			record:  provenanceSourceRecord{kind: provenanceTypeInternet, finalURL: "https://example.com/source"},
+			want:    `[See \<https://other.example\> \*now\* \& \~\~old\~\~](https://example.com/source)`,
+		},
+		{
+			name:    "paragraph break is rejected",
+			request: citationRequest{content: "First paragraph.\n\nSecond paragraph.", kind: provenanceTypeInternet},
+			record:  provenanceSourceRecord{kind: provenanceTypeInternet, finalURL: "https://example.com/source"},
+			wantErr: true,
+		},
+		{
+			name:    "whitespace-only paragraph break is rejected",
+			request: citationRequest{content: "First paragraph.\r\n \t\r\nSecond paragraph.", kind: provenanceTypeInternet},
+			record:  provenanceSourceRecord{kind: provenanceTypeInternet, finalURL: "https://example.com/source"},
+			wantErr: true,
 		},
 		{
 			name:    "internet rejects non HTTP final URL",

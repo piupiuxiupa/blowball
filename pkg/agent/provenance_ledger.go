@@ -94,13 +94,16 @@ func newProvenanceSourceRecord(
 		return provenanceSourceRecord{}, false
 	}
 
-	switch {
-	case call.Function.Name == mcp.ToolCall:
+	if _, ok := catalog.serverForTool(call.Function.Name); ok {
+		return newOperatorMCPSourceRecord(call, envelope.Result, catalog)
+	}
+	switch call.Function.Name {
+	case mcp.ToolCall:
 		return newUserMCPSourceRecord(call, envelope.Result)
-	case call.Function.Name == webfetch.Name:
+	case webfetch.Name:
 		return newWebfetchSourceRecord(call, envelope.Result)
 	default:
-		return newOperatorMCPSourceRecord(call, envelope.Result, catalog)
+		return provenanceSourceRecord{}, false
 	}
 }
 
