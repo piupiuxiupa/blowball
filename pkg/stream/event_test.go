@@ -164,3 +164,30 @@ func TestStreamEvent_OmitEmptyMeta(t *testing.T) {
 	_, present := got["meta"]
 	assert.False(t, present, "nil meta should be omitted from JSON")
 }
+
+// TestInternalEventFlag verifies the internal-event flag helpers: MarkInternal
+// sets MetaInternal without mutating a caller-shared Meta map, IsInternal reads
+// it back only from flagged events, and the flag survives the JSON round trip a
+// resumed run event log delivers.
+func TestInternalEventFlag(t *testing.T) {
+	t.Run("mark copies a populated meta", func(t *testing.T) {
+		shared := map[string]any{MetaToolCallID: "c1"}
+		marked := MarkInternal(StreamEvent{Type: EventToolCall, Meta: shared})
+		assert.True(t, IsInternal(marked))
+		assert.Equal(t, true, marked.Meta[MetaInternal])
+		assert.NotContains(t, shared, MetaInternal, "the caller's map must not be mutated")
+	})
+
+	t.Run("unflagged events are not internal", func(t *testing.T) {
+		assert.False(t, IsInternal(TokenEvent(AgentConfucius, "x")))
+		assert.False(t, IsInternal(ToolResultEvent(AgentConfucius, "c1", "recorded")))
+	})
+
+	t.Run("flag survives the event log round trip", func(t *testing.T) {
+		raw, err := json.Marshal(MarkInternal(ToolResultEvent(AgentConfucius, "c1", "recorded")))
+		require.NoError(t, err)
+		var replayed StreamEvent
+		require.NoError(t, json.Unmarshal(raw, &replayed))
+		assert.True(t, IsInternal(replayed))
+	})
+}

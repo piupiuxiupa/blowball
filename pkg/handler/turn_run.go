@@ -234,6 +234,9 @@ func turnStatusBody(runID, status string) gin.H {
 //   - the owning turn completed (turnDone; degraded no-Redis path), or
 //   - the caller's context is cancelled (client disconnect — the turn
 //     itself keeps running by design).
+//
+// Events flagged stream.MetaInternal are never written: they stay in the log
+// for persistence and resume bookkeeping, but the client never sees them.
 func writeRunEventStream(ctx context.Context, w http.ResponseWriter, runs *run.Manager, runID, after string, extraHeaders map[string]string, turnDone <-chan struct{}) error {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -268,10 +271,16 @@ func writeRunEventStream(ctx context.Context, w http.ResponseWriter, runs *run.M
 			continue
 		}
 		for _, ent := range entries {
+			cursor = ent.ID
+			// Internal events — the internal tools' tool pairs — stay in the
+			// log for persistence and are recorded, never shown. The cursor
+			// still advances, so Last-Event-ID resume remains exact.
+			if stream.IsInternal(ent.Event) {
+				continue
+			}
 			if err := stream.WriteSSEFrame(w, ent.Event, ent.ID); err != nil {
 				return err
 			}
-			cursor = ent.ID
 			if ent.Event.Type == stream.EventDone {
 				sawDone = true
 			}
@@ -313,6 +322,9 @@ func writeRunEventStream(ctx context.Context, w http.ResponseWriter, runs *run.M
 			// cheap tail read guarantees the client saw the done event.
 			tail, _ := runs.Store.ReadEvents(ctx, runID, cursor, 0)
 			for _, ent := range tail {
+				if stream.IsInternal(ent.Event) {
+					continue
+				}
 				if err := stream.WriteSSEFrame(w, ent.Event, ent.ID); err != nil {
 					return err
 				}

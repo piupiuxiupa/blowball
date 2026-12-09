@@ -6,7 +6,10 @@
 // producer (agent goroutines) from consumer (the SSE handler).
 package stream
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"maps"
+)
 
 // Event type values, emitted as StreamEvent.Type and used as the SSE event name.
 const (
@@ -81,7 +84,35 @@ const (
 	// MetaQueuePosition carries a queued event's 1-based queue depth at
 	// admission time (informational for frontends).
 	MetaQueuePosition = "queue_position"
+	// MetaInternal marks an event that stays in the run event log — round
+	// persistence and transcript reconstruction read it there — but is never
+	// written to a client stream. The root-only internal tools set it on their
+	// tool_call/tool_result events: the calls are recorded, not shown.
+	MetaInternal = "internal"
 )
+
+// MarkInternal returns e with MetaInternal set, copying a populated Meta before
+// mutation so a caller-shared map is never modified in place.
+func MarkInternal(e StreamEvent) StreamEvent {
+	if e.Meta == nil {
+		e.Meta = map[string]any{MetaInternal: true}
+		return e
+	}
+	meta := make(map[string]any, len(e.Meta)+1)
+	maps.Copy(meta, e.Meta)
+	meta[MetaInternal] = true
+	e.Meta = meta
+	return e
+}
+
+// IsInternal reports whether e is flagged MetaInternal and must be skipped by
+// client-facing stream writers. The flag travels inside the event, so a
+// Last-Event-ID resume that begins between a call and its result still
+// recognises the result.
+func IsInternal(e StreamEvent) bool {
+	internal, _ := e.Meta[MetaInternal].(bool)
+	return internal
+}
 
 // StreamEvent is the unit of data exchanged between agents and the SSE consumer.
 // Agents emit events into a *Hub; WriteSSE serializes them as

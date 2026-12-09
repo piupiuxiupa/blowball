@@ -38,13 +38,12 @@ func TestClarificationTurn_TerminalResumeAndOrdinaryAnswer(t *testing.T) {
 	require.Equal(t, http.StatusOK, first.Code, "body: %s", first.Body.String())
 	runID := first.Header().Get("X-Run-Id")
 	require.NotEmpty(t, runID)
+	// The clarification tool pair is internal: it is recorded, never sent.
 	types, payloads := parseSSEBody(t, first.Body.String())
 	assert.Equal(t, []string{
-		stream.EventAgentStart, stream.EventToolCall, stream.EventClarification,
-		stream.EventToolResult, stream.EventAgentEnd, stream.EventDone,
+		stream.EventAgentStart, stream.EventClarification, stream.EventAgentEnd, stream.EventDone,
 	}, types)
-	assert.Equal(t, `{"question":"Which range?","options":["7 days","30 days"]}`, payloads[2]["content"])
-	assert.Equal(t, `{"status":"awaiting_user","question":"Which range?","options":["7 days","30 days"]}`, payloads[3]["content"])
+	assert.Equal(t, `{"question":"Which range?","options":["7 days","30 days"]}`, payloads[1]["content"])
 	doneMeta, ok := payloads[len(payloads)-1]["meta"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, true, doneMeta[stream.MetaAwaitingClarification])
@@ -66,18 +65,22 @@ func TestClarificationTurn_TerminalResumeAndOrdinaryAnswer(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, calls, 1)
 	assert.Equal(t, agent.ClarificationTool, calls[0].Name)
-	assert.Equal(t, payloads[3]["content"], calls[0].Result)
+	assert.JSONEq(t, `{"status":"awaiting_user","question":"Which range?","options":["7 days","30 days"]}`, calls[0].Result)
 
 	store := env.redisSvc.RunStore()
 	active, err := store.ActiveRuns(context.Background(), []string{defaultSessionID})
 	require.NoError(t, err)
 	assert.Empty(t, active[defaultSessionID], "clarification must release the session claim")
 
+	// The run event log still holds every entry, the internal ones included.
 	entries, err := store.ReadEvents(context.Background(), runID, "", 0)
 	require.NoError(t, err)
-	require.Len(t, entries, len(types))
+	require.Len(t, entries, 6)
 	require.Equal(t, stream.EventToolCall, entries[1].Event.Type)
-	require.Equal(t, stream.EventClarification, entries[2].Event.Type)
+	require.Equal(t, stream.EventToolResult, entries[3].Event.Type)
+	assert.True(t, stream.IsInternal(entries[1].Event))
+	assert.True(t, stream.IsInternal(entries[3].Event))
+	assert.False(t, stream.IsInternal(entries[2].Event))
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/sessions/"+defaultSessionID+"/turns/"+runID+"/events", nil)
@@ -88,9 +91,9 @@ func TestClarificationTurn_TerminalResumeAndOrdinaryAnswer(t *testing.T) {
 	require.Equal(t, http.StatusOK, resumed.Code, "body: %s", resumed.Body.String())
 	resumeTypes, resumePayloads := parseSSEBody(t, resumed.Body.String())
 	assert.Equal(t, []string{
-		stream.EventClarification, stream.EventToolResult, stream.EventAgentEnd, stream.EventDone,
+		stream.EventClarification, stream.EventAgentEnd, stream.EventDone,
 	}, resumeTypes)
-	assert.Equal(t, payloads[2]["content"], resumePayloads[0]["content"])
+	assert.Equal(t, payloads[1]["content"], resumePayloads[0]["content"])
 	resumeDoneMeta, ok := resumePayloads[len(resumePayloads)-1]["meta"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, true, resumeDoneMeta[stream.MetaAwaitingClarification])
@@ -170,7 +173,9 @@ func TestClarificationTurn_QueuePumpsAnswerAfterTerminalPersistence(t *testing.T
 	require.Equal(t, http.StatusOK, recA.Code, "body: %s", recA.Body.String())
 	require.Equal(t, http.StatusOK, recB.Code, "body: %s", recB.Body.String())
 	typesA, payloadsA := parseSSEBody(t, recA.Body.String())
-	requireEventSubsequence(t, typesA, []string{stream.EventClarification, stream.EventToolResult, stream.EventAgentEnd, stream.EventDone})
+	requireEventSubsequence(t, typesA, []string{stream.EventClarification, stream.EventAgentEnd, stream.EventDone})
+	assert.NotContains(t, typesA, stream.EventToolCall)
+	assert.NotContains(t, typesA, stream.EventToolResult)
 	doneMeta, ok := payloadsA[len(payloadsA)-1]["meta"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, true, doneMeta[stream.MetaAwaitingClarification])

@@ -149,6 +149,11 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	// Attribute every LLM call this loop makes (including round-cap wrap-up
 	// rounds, which inherit this ctx) to this agent in the raw-capture log.
 	ctx = WithAgentName(ctx, c.Name())
+	// Internal-tool tool pairs are recorded but never shown: flagging them at
+	// the hub covers every emission path (see internalToolHub).
+	if c.userInteractionsEnabled {
+		hub = newInternalToolHub(hub, c.Name())
+	}
 	trackedHub := newAssistantTrackingHub(hub)
 	hub = trackedHub
 

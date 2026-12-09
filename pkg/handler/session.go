@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
@@ -199,10 +200,13 @@ func (h *SessionHandler) GetSessionMessages(c *gin.Context) {
 		return
 	}
 
-	items := make([]sessionMessageItem, len(messages))
+	items := make([]sessionMessageItem, 0, len(messages))
 	needsCalls := false
-	for i, m := range messages {
-		items[i] = sessionMessageItem{Message: m}
+	for _, m := range messages {
+		if isHiddenToolRow(m) {
+			continue
+		}
+		items = append(items, sessionMessageItem{Message: m})
 		if m.ToolCallID != "" {
 			needsCalls = true
 		}
@@ -229,6 +233,15 @@ func (h *SessionHandler) GetSessionMessages(c *gin.Context) {
 		"messages":        items,
 		"next_page_token": nextCursor,
 	})
+}
+
+// isHiddenToolRow reports whether a history row is the placeholder of a tool
+// whose calls are recorded but never shown. cite_sources is the only internal
+// tool whose rows would otherwise render as an ordinary tool card; the
+// clarification and suggest_follow_ups pairs stay in the history because
+// clients rebuild their interaction cards from them.
+func isHiddenToolRow(m model.Message) bool {
+	return m.EventType == model.EventTypeToolCall && m.Content == agent.CiteSourcesTool
 }
 
 // DeleteSession handles DELETE /api/v1/sessions/:session_id. Ownership is

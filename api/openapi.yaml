@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: blowball Multi-Agent Backend API
-  version: "1.7.0"
+  version: "1.8.0"
   description: |
     HTTP API surface for the blowball multi-agent backend.
 
@@ -40,6 +40,12 @@ info:
     1.7.0 — authenticated session content search (`GET /api/v1/sessions/search`)
     with MySQL ngram full-text matching, session-level stable keyset pagination,
     and bounded plain-text snippets; no exact count is returned.
+
+    1.8.0 — BREAKING: the root-only internal tools `clarification`,
+    `suggest_follow_ups` and `cite_sources` no longer send `tool_call` /
+    `tool_result` events on the message or resume streams. Their calls are
+    still recorded; `clarification` and `follow_ups` events are unchanged, and
+    the session message history omits `cite_sources` rows.
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -840,10 +846,12 @@ components:
         status envelope `{"status":0,"result":...}` / `{"status":1,"error":...}`;
         for spawn_subagent dispatches, the sub-agent's output (or error text)
         followed by a machine-readable `agent_id` and `status` suffix
-        (`completed`, `capped`, or `error`). Accepted clarification results are
-        canonical `{"status":"awaiting_user","question":...,"options":[...]}` JSON;
-        accepted suggest_follow_ups results are
-        `{"status":"recorded","questions":[...]}` JSON. The status envelope is the sole channel for a registry-tool
+        (`completed`, `capped`, or `error`). The root-only internal tools
+        (`clarification`, `suggest_follow_ups`, `cite_sources`) never send
+        `tool_call`/`tool_result` on the stream: their pairs are recorded in
+        history only. In history, an accepted clarification result is canonical
+        `{"status":"awaiting_user","question":...,"options":[...]}` JSON and an
+        accepted suggest_follow_ups result is `{"status":"recorded","questions":[...]}` JSON. The status envelope is the sole channel for a registry-tool
         failure: no `agent_error` event is emitted for tool errors (the frontend
         renders tool errors from `content`'s `status` field).
       properties:
@@ -907,11 +915,12 @@ components:
       type: object
       required: [type, agent, content, meta]
       description: |
-        Accepted root-only clarification. Emitted between its `clarification`
-        tool_call and normalized tool_result. The turn then ends successfully
-        without another model request; the user answers with an ordinary new
-        message. The event is replayable through the run event stream but is
-        not persisted as an additional message row.
+        Accepted root-only clarification. Its `clarification` tool_call and
+        normalized tool_result are internal — recorded in history, never sent
+        on the stream. The turn then ends successfully without another model
+        request; the user answers with an ordinary new message. The event is
+        replayable through the run event stream but is not persisted as an
+        additional message row.
       properties:
         type: {type: string, enum: [clarification]}
         agent: {type: string, description: Root orchestrator label (normally Confucius).}
@@ -943,7 +952,8 @@ components:
         Latest accepted root follow-up suggestions, emitted once after the
         successful final response's tokens and before agent_end/done. The event
         is replayable but not persisted as an additional message row; history
-        reconstructs the suggestions from the suggest_follow_ups tool pair.
+        reconstructs the suggestions from the suggest_follow_ups tool pair,
+        whose tool_call/tool_result events are internal and never sent.
       properties:
         type: {type: string, enum: [follow_ups]}
         agent: {type: string, description: Root orchestrator label (normally Confucius).}
@@ -2691,7 +2701,9 @@ paths:
         that combine history with live run replay should deduplicate rows by
         `trace_id` and `msg_index` (equivalently, the deterministic
         `client_msg_id` when present); the event stream remains authoritative
-        for live output.
+        for live output. Rows of the internal `cite_sources` tool are omitted;
+        the `clarification` and `suggest_follow_ups` tool pairs are returned so
+        clients can rebuild their interaction cards.
       parameters:
         - name: session_id
           in: path
@@ -2795,8 +2807,9 @@ paths:
             available from the message-history endpoint.
             Event types: `agent_start`, `token`, `reasoning`, `tool_call`, `tool_result`, `plan_updated`,
             `clarification`, `follow_ups`, `agent_end`, `agent_error`, `artifact`, `done`. The `done` event is always the final event.
-            Accepted clarification emits tool_call → clarification → tool_result → agent_end → done;
-            successful follow-ups emit once between the final token and agent_end.
+            Accepted clarification emits clarification → agent_end → done (its
+            tool_call/tool_result pair is internal and not sent); successful
+            follow-ups emit once between the final token and agent_end.
             Recoverable selected-format mismatch emits agent_error(retry=true) without
             agent_end, then continues the correction loop. Artifact events follow
             the final validation result and precede done.

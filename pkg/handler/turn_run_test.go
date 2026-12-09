@@ -96,6 +96,18 @@ func (e *turnRunTestEnv) postMessage(sessionID string) *httptest.ResponseRecorde
 	return w
 }
 
+// getTurnEvents replays a run's event stream through the resume endpoint,
+// optionally positioned after the given Last-Event-ID, and returns the SSE body.
+func (e *turnRunTestEnv) getTurnEvents(t *testing.T, runID, lastEventID string) string {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1/turns/"+runID+"/events", nil)
+	req.Header.Set("Last-Event-ID", lastEventID)
+	w := httptest.NewRecorder()
+	e.engine.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	return w.Body.String()
+}
+
 // TestSendMessage_RunIDDotachedAndBusy covers the happy path and the
 // single-active-run mutex: the first request runs to completion with the
 // X-Run-Id header + run_id-stamped events, releases the session claim, and a
@@ -346,4 +358,49 @@ func TestTurnEvents_DeadRunSynthesizesInterruptedDone(t *testing.T) {
 	assert.Equal(t, run.StatusInterrupted, meta.Status)
 	runs, _ := env.store.ActiveRuns(ctx, []string{"sess-7"})
 	require.Empty(t, runs["sess-7"], "dead run did not release the claim")
+}
+
+// TestTurnEvents_SkipsInternalToolEvents verifies the client-facing stream
+// filter: internal tool_call/tool_result events stay in the run event log (the
+// log still holds every entry) but are never written to a client, live or on a
+// Last-Event-ID resume, and the frames that are written keep their own entry
+// ids so the resume cursor stays exact.
+func TestTurnEvents_SkipsInternalToolEvents(t *testing.T) {
+	env := newTurnRunEnv(t, newBlockingStub())
+	ctx := context.Background()
+	require.NoError(t, env.store.InitMeta(ctx, "run-internal", run.RunMeta{
+		SessionID: "sess-1", UserID: "user-1", Status: run.StatusDone,
+	}))
+
+	events := []stream.StreamEvent{
+		stream.AgentStartEvent(stream.AgentConfucius),
+		stream.MarkInternal(stream.ToolCallEvent(stream.AgentConfucius, "clarify", "clarification", nil)),
+		stream.ClarificationEvent(stream.AgentConfucius, "clarify", "Pick", []string{"A", "B"}),
+		stream.MarkInternal(stream.ToolResultEvent(stream.AgentConfucius, "clarify", `{"status":"awaiting_user"}`)),
+		stream.AgentEndEvent(stream.AgentConfucius),
+		stream.DoneEvent(nil),
+	}
+	for _, event := range events {
+		require.NoError(t, env.store.AppendEvent(ctx, "run-internal", event))
+	}
+	entries, err := env.store.ReadEvents(ctx, "run-internal", "0", 0)
+	require.NoError(t, err)
+	require.Len(t, entries, len(events), "internal events must remain in the run event log")
+
+	body := env.getTurnEvents(t, "run-internal", "")
+	assert.Equal(t, 4, strings.Count(body, "event: "), "body: %s", body)
+	for _, visible := range []string{"event: agent_start", "event: clarification", "event: agent_end", "event: done"} {
+		assert.Contains(t, body, visible)
+	}
+	assert.NotContains(t, body, "event: tool_call")
+	assert.NotContains(t, body, "event: tool_result")
+	assert.Contains(t, body, "id: "+entries[2].ID+"\n", "visible frames keep their own entry ids")
+	assert.NotContains(t, body, "id: "+entries[1].ID+"\n")
+	assert.NotContains(t, body, "id: "+entries[3].ID+"\n")
+
+	// A resume positioned on an internal entry skips it and its internal result.
+	resumed := env.getTurnEvents(t, "run-internal", entries[1].ID)
+	assert.Equal(t, 3, strings.Count(resumed, "event: "), "body: %s", resumed)
+	assert.Contains(t, resumed, "event: clarification")
+	assert.NotContains(t, resumed, "event: tool_result")
 }

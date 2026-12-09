@@ -169,7 +169,7 @@ root 提示词 SHALL 要求模型：最终回答涉及本轮 MCP 或网页内容
 
 ### Requirement: 持久化、重建与时间边界
 
-`cite_sources` 的 assistant tool_call 和规范化 tool result SHALL 通过现有 round-final batch 写入 `tool_calls`，并进入既有 Redis Stream/SSE 事件顺序。系统 SHALL NOT 为引用新增独立 MySQL 消息类型、SSE 事件、Redis key 或数据库表。
+`cite_sources` 的 assistant tool_call 和规范化 tool result SHALL 带 `internal` 标记进入既有 run 事件流，并通过现有 round-final batch 写入 `tool_calls`；这些工具事件 SHALL NOT 下发给客户端。历史消息接口 SHALL 省略 cite_sources 的占位行。系统 SHALL NOT 为引用新增独立 MySQL 消息类型、SSE 事件、Redis key 或数据库表。
 
 后续历史重建 SHALL 将引用工具对作为普通模型 transcript 重放，最终回答中的 Markdown 作为 assistant 正文保留。来源台账 SHALL NOT 跨 turn 重建；旧 turn 的工具结果即使仍在 MySQL 中，也不能在后续 turn 被 `cite_sources` 当作本轮来源使用。
 
@@ -177,6 +177,7 @@ root 提示词 SHALL 要求模型：最终回答涉及本轮 MCP 或网页内容
 
 - **WHEN** 一个包含成功 cite_sources 调用的 turn 完成后重新加载并在下一 turn 重建上下文
 - **THEN** 模型历史包含该工具调用及规范结果，最终 assistant Markdown 保持原样，不生成额外用户/assistant 消息或引用事件
+- **AND** 历史消息接口不返回该调用的占位行，客户端事件流从未出现它的 tool_call/tool_result
 
 #### Scenario: 后续 turn 不能补引旧来源
 

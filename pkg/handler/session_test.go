@@ -1482,6 +1482,44 @@ func TestGetSessionMessages_SubagentContentInvalid(t *testing.T) {
 	assert.Zero(t, env.mysql.listMessagesPagedCalls, "an invalid subagent_content must not reach the store")
 }
 
+// TestGetSessionMessages_HidesInternalToolRows verifies the history view drops
+// the rows of an internal tool that must not render as a tool card
+// (cite_sources), while the suggest_follow_ups pair clients use to rebuild
+// their interaction cards and ordinary tool rows are returned untouched.
+func TestGetSessionMessages_HidesInternalToolRows(t *testing.T) {
+	env := newSessionHandlerEnv(t, nil)
+	base := time.Unix(1_700_000_000, 0).UTC()
+	env.mysql.listMessagesRows = []model.Message{
+		{ID: 1, SessionID: "sess-1", MsgTime: base, MsgIndex: 0, Role: model.RoleUser, EventType: model.EventTypeMessage, Content: "question"},
+		{ID: 2, SessionID: "sess-1", MsgTime: base, MsgIndex: 1, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.CiteSourcesTool, ToolCallID: "cite-1", TraceID: "trace-1"},
+		{ID: 3, SessionID: "sess-1", MsgTime: base, MsgIndex: 2, Role: model.RoleAssistant, EventType: model.EventTypeMessage, Content: "answer"},
+		{ID: 4, SessionID: "sess-1", MsgTime: base, MsgIndex: 3, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.SuggestFollowUpsTool, ToolCallID: "follow-1", TraceID: "trace-1"},
+		{ID: 5, SessionID: "sess-1", MsgTime: base, MsgIndex: 4, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: "xizhi_read_file", ToolCallID: "read-1", TraceID: "trace-2"},
+	}
+	env.mysql.listToolCallsRows = []model.ToolCall{
+		{SessionID: "sess-1", TurnID: "trace-1", ToolCallID: "cite-1", Name: agent.CiteSourcesTool, Result: `{"citations":[]}`, Status: model.ToolCallStatusCompleted},
+		{SessionID: "sess-1", TurnID: "trace-1", ToolCallID: "follow-1", Name: agent.SuggestFollowUpsTool, Result: `{"status":"recorded","questions":["Next?"]}`, Status: model.ToolCallStatusCompleted},
+		{SessionID: "sess-1", TurnID: "trace-2", ToolCallID: "read-1", Name: "xizhi_read_file", Result: `{"status":0}`, Status: model.ToolCallStatusCompleted},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1/messages", nil)
+	w := httptest.NewRecorder()
+	env.engine.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	var resp struct {
+		Messages []sessionMessageItem `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Len(t, resp.Messages, 4)
+	assert.Equal(t, "question", resp.Messages[0].Content)
+	assert.Equal(t, "answer", resp.Messages[1].Content)
+	require.Len(t, resp.Messages[2].ToolCalls, 1, "the follow-up pair must stay available for the card rebuild")
+	assert.Equal(t, agent.SuggestFollowUpsTool, resp.Messages[2].ToolCalls[0].Name)
+	assert.Equal(t, "xizhi_read_file", resp.Messages[3].Content)
+	assert.NotContains(t, w.Body.String(), agent.CiteSourcesTool)
+}
+
 // TestSendMessage_FirstTurnFiresTitle verifies that the first user message
 // (n=1) fires title generation at SEND time — in parallel with the turn, not
 // after it. The env's default TitleService has a nil LLM, so we configure one
