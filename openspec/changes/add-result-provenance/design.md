@@ -12,6 +12,7 @@ Confucius 的 registry 工具分发集中经过 `dispatchRegistryTool`，每次�
 - 只引用当前 Run 内 root 直接执行成功的 MCP/webfetch 调用，并精确保留 `tool_call_id`。
 - 对解码后的实际工具返回文本做精确包含校验，对多次同类调用进行唯一性检查。
 - 由后端生成统一、安全、可直接写入最终回答的 Markdown。
+- 用按 round 计的失败预算约束模型反复重发失败引用调用的开销，并让每类定位失败都说明修正方式。
 - 复用现有工具事件、持久化和历史重建，不增加新的对外协议。
 
 **Non-Goals:**
@@ -82,6 +83,8 @@ root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅
 
 提供 `tool_call_id` 时，只检查该条记录，同时要求类型和来源字段一致、调用成功且内容包含；ID 不存在或不一致均失败。该 ID 用于内部定位和成功结果回显，不写入 MCP anchor。
 
+定位失败不再统一报告为“不匹配”，而是按阶段区分原因并给出修正方式：`tool_call_id` 不对应本轮任何来源调用（省略它，或改用此前成功的 webfetch/MCP 调用的真实 ID）；来源身份在本轮没有成功调用（internet 原样复制请求或返回的 URL，MCP 原样复制此前成功调用的 server/tool）；来源存在但未逐字包含 value（从来源结果原样复制）；歧义（列出候选 `tool_call_id`）。区分 ID 与内容尤其重要：占位符 `"."` 之类的 ID 能通过参数校验，却让每次定位都落空，若只报“内容不匹配”，模型会一直修改 value。错误不回显模型提交的 URL、server 或 tool；三类落空错误保留 `no matching current-turn source` 前缀以便检索。类型专属字段的参数错误同样点名要省略的字段，并列出该类型应提交的字段。
+
 ### D6：后端统一生成 Markdown，模型不得改写目标
 
 成功结果为每个输入 `value` 返回相同位置的 `content`、`markdown`、`verified:true` 和实际 `tool_call_id`：
@@ -107,13 +110,25 @@ root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用�
 
 `cite_sources` 可以与其他调用出现在同一 assistant round，但只能引用此前已经完成的工具轮次。由于确定性预分发先于本轮 registry/sub-agent 执行，同轮引用一个正在并行产生的来源会失败；提示词明确要求在来源结果返回后另行调用。
 
-成功的引用调用不修改 `followUps`、clarification、round cap、finalContent 或 artifact gate。模型收到结果后仍需生成正常最终回答。
+成功的引用调用不修改 `followUps`、clarification、round cap、finalContent 或 artifact gate。模型收到结果后仍需生成正常最终回答。连续失败时的撤回见 D9。
 
 ### D8：复用现有持久化，不增加引用副本表
 
 `cite_sources` 的 assistant tool_call 和规范化 tool result 按现有 round-final batch 写入 `tool_calls`。成功 result 中的 `tool_call_id` 和 Markdown 已提供足够的审计快照；不新增消息行类型、SSE 事件、Redis key 或 MySQL 表。
 
 历史重建继续把该工具对作为普通模型 transcript 重放。旧 turn 没有台账时不能在后续 turn 补引用；最终回答里已经生成的 Markdown 只是 assistant 正文，不需要迁移。
+
+### D9：失败预算与工具撤回
+
+失败的引用调用只是普通的 tool 错误，模型可以每轮重发。没有预算时唯一的上限是 `max_rounds`：弱模型会用占位符填满互斥字段并原样重发，直到耗尽整轮配额（2026-12-09 的事故即烧满 500 轮）。
+
+root 以 assistant round 为单位统计失败：某 round 只要存在失败的 `cite_sources` 调用即计为失败 round，全部成功才清零，不含该工具的 round 不改变计数。按 round 而不是按调用计数，使“同一轮里一次成功、一次失败”的循环无法靠成功项不断清零。
+
+连续 3 个失败 round 后，当前 Run 撤回该工具：`toolsJSON` 换成构造时渲染好的 `toolsJSONWithoutCite`（只少 `cite_sources`，其余条目不变），后续请求的 token 估算、compaction 信封与实际请求保持一致；Run 开始时恢复完整列表并清零计数。撤回不依赖模型配合：模型若继续调用，只得到一条固定的“已撤回”结果，不再校验参数、不访问台账、不再计数。
+
+撤回的 round 末尾（该 round 的 `<tool_budget>` 之后）追加一条隐藏 user 指令，说明工具已不在 tools[] 中，要求模型继续完成任务并在不新增引用链接的情况下作答，已验证的 Markdown 仍可使用。它与 artifact 修正一样进入 turn 局部的 live overlay：mid-turn compaction 从持久化行重建上下文，而该指令没有行，只能由 overlay 带回。为避免它被当成用户请求，artifact 意图分类使用 Run 开始时捕获的 live messages，而不是追加过隐藏指令的列表。指令不产生消息行、`tool_calls` 行或 SSE 事件；撤回只记一条 WARN 日志。
+
+预算取 3：给一个顽固来源三次尝试，同时把最坏情况下的浪费限制在三个 round。工具描述和 root 提示词同时要求“失败后修正重试一次，再失败就放弃”，让合作的模型在触及预算前自行退出。
 
 ## Risks / Trade-offs
 
@@ -124,10 +139,13 @@ root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用�
 - [大 MCP 结果只有 preview 可校验，或网页经过 digest] → 明确只证明实际工具返回内容，不读取可能被后续覆盖的 spill 文件，也不宣称原始网页包含该文字。
 - [并行工具写台账产生数据竞争或跨用户泄漏] → Run 局部 ledger、mutex 和 context 静态 catalog；测试覆盖并发记录和不同 Run 隔离。
 - [特殊字符破坏 Markdown 或引入非预期 scheme] → 统一 renderer、严格来源白名单和 table-driven 测试；不允许模型直接提供最终 MCP target。
+- [模型反复重发失败的引用调用，直到耗尽 max_rounds] → 连续 3 个失败 round 后撤回工具并追加隐藏指令；撤回不依赖模型配合，伪造调用只得到固定错误。
+- [撤回在 turn 中途改变 tools[]，使 provider prefix cache 失效] → 只在失败预算耗尽后发生一次；此时该 turn 已经异常，估算与 compaction 信封随实际 tools[] 变化，保持准确。
+- [预算切断本可收敛的引用] → 最多损失引用链接而不影响回答；成功的 round 会清零计数，提示词的退出规则让合作的模型在触及预算前放弃。
 
 ## Migration Plan
 
-仅需发布并重启 agent 服务，API/Scheduler/officevers 无需配合。无配置、数据库或缓存迁移。回滚时恢复旧 agent 二进制即可；历史中的 `cite_sources` 工具对仍可作为普通工具记录重建，已生成的 assistant Markdown 不需要清理或改写。
+仅需发布并重启 agent 服务，API/Scheduler/officevers 无需配合。无配置、数据库或缓存迁移。回滚时恢复旧 agent 二进制即可；历史中的 `cite_sources` 工具对仍可作为普通工具记录重建，已生成的 assistant Markdown 不需要清理或改写。失败预算没有配置字段；`services/agent/config.example.yaml` 的 root 提示词新增了退出规则，使用自有提示词的部署需要自行同步这一条。
 
 ## Open Questions
 

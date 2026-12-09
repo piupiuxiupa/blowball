@@ -9,7 +9,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/stream"
+	"go.uber.org/zap"
 )
 
 const (
@@ -21,7 +23,8 @@ const (
 		"Never submit a sentence or paragraph; call once per source, as many times as needed. " +
 		"For MCP provide mcp_server and the exact mcp_tool name visible to you; for internet provide the fetched url. " +
 		"Use optional tool_call_id when repeated calls make a source ambiguous. Do not cite historical turns, sub-agent-internal calls, or a source produced in the same assistant round. " +
-		"In the final answer, insert each returned markdown value verbatim at the corresponding position; never alter its link target or use a failed citation."
+		"In the final answer, insert each returned markdown value verbatim at the corresponding position; never alter its link target or use a failed citation. " +
+		"If a call fails, fix the reported problem and retry that source once; if it fails again, continue without that citation and never repeat a failed call unchanged."
 
 	// maxCitationValues bounds the atomic values one cite_sources call may
 	// submit for its single source.
@@ -32,6 +35,18 @@ const (
 	// maxCitationURLValueRunes is the label budget for a value that is itself a
 	// URL — atomic at any length, so it keeps the legacy content ceiling.
 	maxCitationURLValueRunes = 500
+
+	// maxCiteSourcesFailRounds is the number of consecutive assistant rounds
+	// with a failed cite_sources call a turn tolerates before withdrawing the
+	// tool. It bounds what a model that keeps re-sending a failing call can
+	// spend; without it the only limit is max_rounds.
+	maxCiteSourcesFailRounds = 3
+
+	// citeSourcesWithdrawnInstruction is the hidden user message that ends the
+	// round exhausting the budget; citeSourcesWithdrawnResult answers any
+	// later call to the withdrawn tool.
+	citeSourcesWithdrawnInstruction = "cite_sources failed repeatedly and has been withdrawn for the rest of this turn, so it is no longer among your tools. Do not call it again. Continue your task and write the final answer without new citation links; values that earlier successful cite_sources calls verified may still be used verbatim."
+	citeSourcesWithdrawnResult      = "cite_sources is withdrawn for the rest of this turn because its calls kept failing: do not call it again, and answer without new citation links"
 )
 
 var citeSourcesArgsSchema = json.RawMessage(`{
@@ -146,7 +161,7 @@ func parseCiteSource(args citeSourcesArgs) (citationRequest, error) {
 	switch source.kind {
 	case provenanceTypeMCP:
 		if args.URL != nil {
-			return citationRequest{}, errors.New("url is forbidden for type mcp")
+			return citationRequest{}, errors.New("url is forbidden for type mcp: omit it and send only type, mcp_server, mcp_tool and values")
 		}
 		if args.MCPServer == nil || args.MCPTool == nil {
 			return citationRequest{}, errors.New("mcp_server and mcp_tool are required for type mcp")
@@ -158,7 +173,7 @@ func parseCiteSource(args citeSourcesArgs) (citationRequest, error) {
 		}
 	case provenanceTypeInternet:
 		if args.MCPServer != nil || args.MCPTool != nil {
-			return citationRequest{}, errors.New("mcp_server and mcp_tool are forbidden for type internet")
+			return citationRequest{}, errors.New("mcp_server and mcp_tool are forbidden for type internet: omit both and send only type, url and values")
 		}
 		if args.URL == nil {
 			return citationRequest{}, errors.New("url is required for type internet")
@@ -233,6 +248,12 @@ func (l *sourceLedger) resolveAll(requests []citationRequest) ([]provenanceSourc
 	return resolved, nil
 }
 
+// resolve locates the one current-turn source a value cites. Each failed
+// stage reports its own reason, so the model learns which part of the
+// citation to fix instead of seeing one blanket "no match": a tool_call_id
+// that selects nothing, a source identity nothing returned this turn, a
+// value the source does not contain verbatim, or an ambiguous match that
+// lists the candidate ids.
 func (l *sourceLedger) resolve(request citationRequest) (provenanceSourceRecord, error) {
 	if l == nil {
 		return provenanceSourceRecord{}, errors.New("no matching current-turn source")
@@ -240,23 +261,51 @@ func (l *sourceLedger) resolve(request citationRequest) (provenanceSourceRecord,
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 
+	// admitted counts the records tool_call_id selects; identified, those of
+	// them that also carry the requested source identity.
+	admitted, identified := 0, 0
 	matches := make([]provenanceSourceRecord, 0, 1)
 	for _, record := range l.records {
 		if request.toolCallID != "" && record.toolCallID != request.toolCallID {
 			continue
 		}
-		if !record.matchesIdentity(request) || !record.contains(request.content) {
+		admitted++
+		if !record.matchesIdentity(request) {
 			continue
 		}
-		matches = append(matches, record)
+		identified++
+		if record.contains(request.content) {
+			matches = append(matches, record)
+		}
 	}
-	if len(matches) == 0 {
-		return provenanceSourceRecord{}, errors.New("no matching current-turn source contains content")
-	}
-	if len(matches) > 1 {
-		return provenanceSourceRecord{}, errors.New("multiple current-turn sources match; provide tool_call_id")
+	switch {
+	case request.toolCallID != "" && admitted == 0:
+		return provenanceSourceRecord{}, errors.New("no matching current-turn source: tool_call_id matches no source call this turn; omit it, or copy the exact id of an earlier successful webfetch or MCP call")
+	case identified == 0:
+		return provenanceSourceRecord{}, fmt.Errorf("no matching current-turn source: %s", request.identityMissHint())
+	case len(matches) == 0:
+		return provenanceSourceRecord{}, errors.New("no matching current-turn source contains the value: a matching source was returned this turn, but not with this exact spelling; copy the value verbatim from the source result")
+	case len(matches) > 1:
+		ids := make([]string, 0, len(matches))
+		for _, record := range matches {
+			ids = append(ids, record.toolCallID)
+		}
+		return provenanceSourceRecord{}, fmt.Errorf("multiple current-turn sources match; provide tool_call_id set to one of: %s", strings.Join(ids, ", "))
 	}
 	return matches[0], nil
+}
+
+// identityMissHint names the kind of source identity no record carries. It
+// describes the identity instead of echoing what the model submitted.
+func (r citationRequest) identityMissHint() string {
+	switch r.kind {
+	case provenanceTypeInternet:
+		return "no successful webfetch this turn used this url; copy the url exactly as it was requested or returned"
+	case provenanceTypeMCP:
+		return "no successful MCP call this turn used this mcp_server and mcp_tool; copy both names exactly as the earlier successful call shows them"
+	default:
+		return "no successful source call this turn has this type"
+	}
 }
 
 func (r provenanceSourceRecord) matchesIdentity(request citationRequest) bool {
@@ -373,6 +422,11 @@ func (c *Confucius) dispatchCiteSourcesCall(
 	call ToolCall,
 	hub stream.EventHub,
 ) toolResult {
+	if c.citeSourcesWithdrawn {
+		// No longer offered: a model that calls it anyway gets the same
+		// instruction, without argument validation or a ledger lookup.
+		return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: citeSourcesWithdrawnResult, isError: true})
+	}
 	requests, err := parseCiteSourcesArgs(call.Function.Arguments)
 	if err == nil {
 		var records []provenanceSourceRecord
@@ -386,4 +440,32 @@ func (c *Confucius) dispatchCiteSourcesCall(
 		}
 	}
 	return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: err.Error(), isError: true})
+}
+
+// observeCiteSourcesRound updates the turn's failure streak once an assistant
+// round's tool results are recorded. A round with at least one failed
+// cite_sources call extends the streak and a round whose cite_sources calls
+// all succeeded resets it: one stubborn source gets maxCiteSourcesFailRounds
+// attempts, scattered failures never accumulate, and a round mixing success
+// with failure still counts as failing. Rounds without the tool leave the
+// streak untouched. When the streak reaches the budget the tool is withdrawn
+// for the rest of the Run: later requests offer toolsJSONWithoutCite.
+func (c *Confucius) observeCiteSourcesRound(ctx context.Context, calls, failures int) {
+	if !c.userInteractionsEnabled || c.citeSourcesWithdrawn || calls == 0 {
+		return
+	}
+	if failures == 0 {
+		c.citeFailRounds = 0
+		return
+	}
+	c.citeFailRounds++
+	if c.citeFailRounds < maxCiteSourcesFailRounds {
+		return
+	}
+	c.citeSourcesWithdrawn = true
+	c.toolsJSON = c.toolsJSONWithoutCite
+	logger.FromContext(ctx).Warn("cite_sources withdrawn for the rest of the turn after repeated failures",
+		zap.String("op", "agent.cite_sources"),
+		zap.String("agent", c.Name()),
+	)
 }

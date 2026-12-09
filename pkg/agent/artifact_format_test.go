@@ -16,6 +16,7 @@ import (
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/stream"
+	"github.com/lush/blowball/pkg/tool/webfetch"
 )
 
 type artifactValidatorResult struct {
@@ -335,6 +336,37 @@ func TestConfucius_ArtifactIntentTrueCorrectsWithoutReclassification(t *testing.
 	}
 	assert.Equal(t, 1, intentCalls)
 	assert.Contains(t, client.lastRequest().Messages[len(client.lastRequest().Messages)-1].Content, ".docx")
+}
+
+// TestConfucius_ArtifactIntentIgnoresCiteSourcesWithdrawal: the instruction
+// that withdraws cite_sources is appended to the turn's live messages, but it
+// is not the user's request. The intent classifier must still see the
+// question, or a selected output format would go unenforced.
+func TestConfucius_ArtifactIntentIgnoresCiteSourcesWithdrawal(t *testing.T) {
+	t.Parallel()
+
+	registry := newCiteSourcesRegistry(t)
+	client := newFake(
+		webfetchRound("web_1", "https://example.com/start"),
+		citeSourcesRound("c1", citeArgsMissing), citeSourcesRound("c2", citeArgsMissing), citeSourcesRound("c3", citeArgsMissing),
+		fakeResponse{tokens: []string{"plain answer"}, content: "plain answer", finishReason: "stop"},
+		fakeResponse{content: `{"needs_artifact":false}`, finishReason: "stop"},
+	)
+	cfg := testConfuciusConfig()
+	cfg.Tools = []string{webfetch.Name}
+	confucius, err := NewConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+	require.NoError(t, err)
+	validator := &fakeArtifactValidator{results: []artifactValidatorResult{{inspection: ArtifactInspection{ExpectedExtension: ".docx"}}}}
+
+	_, content, _, _, err := runConfuciusAndCollectContext(t, confucius,
+		[]Message{{Role: "user", Content: "write a quarterly report"}}, artifactTurnContext("docx", validator))
+	require.NoError(t, err)
+	assert.Equal(t, "plain answer", content)
+
+	intent := client.lastRequest()
+	assert.Equal(t, artifactIntentCompletionTokens, intent.MaxCompletionTokens)
+	assert.Contains(t, intent.Messages[1].Content, "Current user/live request:\nwrite a quarterly report")
+	assert.NotContains(t, intent.Messages[1].Content, citeSourcesWithdrawnInstruction)
 }
 
 func TestConfucius_ArtifactIntentAndCorrectionUseModelConnection(t *testing.T) {

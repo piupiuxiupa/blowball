@@ -217,6 +217,9 @@ agents:
       - Cite every source the answer relies on: issue one call per source, all
         in the same response when they are independent. If repeated calls make
         a source ambiguous, retry with its actual tool_call_id.
+      - If a cite_sources call fails, fix the reported problem and retry that
+        source once. If it fails again, answer without that citation; never
+        repeat a failed call unchanged.
       - Use every returned markdown value verbatim at the corresponding content
         position. Never alter its link target, use a value the tool did not
         verify, or invent sources from history or sub-agent internals.

@@ -4,7 +4,7 @@
 
 系统 SHALL 为交互式 root Confucius 合成 `cite_sources` function tool，并在 registry dispatch 前拦截。该工具 SHALL NOT 注册进 `tool.Registry`，SHALL NOT 要求 `agents.confucius.tools` 配置名称，也 SHALL NOT 出现在动态子 Agent 或 scheduled turn 的 tools[] 中。
 
-工具 SHALL 以“一次调用一个来源”的形态接收参数：顶层仅允许 `type`、`values`、`tool_call_id`、`mcp_server`、`mcp_tool`、`url` 字段，`type` 与 `values` 必填。`type` SHALL 为 `mcp` 或 `internet`；`type=mcp` 时 `mcp_server`、`mcp_tool` SHALL 非空且 `url` SHALL 缺省；`type=internet` 时 `url` SHALL 为绝对 http(s) URL 且两个 MCP 字段 SHALL 缺省；`tool_call_id` 为可选非空字符串。`values` SHALL 包含 1–20 项并保持输入顺序，每项 trim 后 SHALL 为非空单行值，普通值至多 80 runes，值本身为 http(s) URL 时至多 500 runes。工具 schema 和服务端参数校验 SHALL 拒绝未知字段，SHALL NOT 接受逐项携带来源字段的引用数组。
+工具 SHALL 以“一次调用一个来源”的形态接收参数：顶层仅允许 `type`、`values`、`tool_call_id`、`mcp_server`、`mcp_tool`、`url` 字段，`type` 与 `values` 必填。`type` SHALL 为 `mcp` 或 `internet`；`type=mcp` 时 `mcp_server`、`mcp_tool` SHALL 非空且 `url` SHALL 缺省；`type=internet` 时 `url` SHALL 为绝对 http(s) URL 且两个 MCP 字段 SHALL 缺省；`tool_call_id` 为可选非空字符串。`values` SHALL 包含 1–20 项并保持输入顺序，每项 trim 后 SHALL 为非空单行值，普通值至多 80 runes，值本身为 http(s) URL 时至多 500 runes。工具 schema 和服务端参数校验 SHALL 拒绝未知字段，SHALL NOT 接受逐项携带来源字段的引用数组。类型专属字段的校验错误 SHALL 点名必须省略的字段，并列出该类型应提交的字段。
 
 #### Scenario: 交互式 root 获得合成工具
 
@@ -19,7 +19,12 @@
 #### Scenario: 类型专属字段不匹配
 
 - **WHEN** MCP 调用携带 url、internet 调用携带 mcp_server，或任一携带未知字段
-- **THEN** 服务端拒绝该次调用并返回错误 tool result，不生成任何引用 Markdown
+- **THEN** 服务端拒绝该次调用并返回错误 tool result，不生成任何引用 Markdown；类型专属字段的错误点名要省略的字段，并列出该类型应提交的字段
+
+#### Scenario: 不适用字段被占位符填满
+
+- **WHEN** internet 调用在合法的 `type`、`url`、`values` 之外还带有 `"."` 之类的 `mcp_server`、`mcp_tool`
+- **THEN** 服务端因这两个字段被禁止而拒绝，错误要求省略它们并只提交 `type`、`url`、`values`
 
 #### Scenario: 整句或整段不能作为引用值
 
@@ -60,7 +65,9 @@
 
 引用工具 SHALL 先按当前 Run 的来源身份筛选，再以内容包含结果确定唯一记录。未提供 `tool_call_id` 时，MCP 候选 SHALL 同时匹配 `mcp_server` 和 `mcp_tool`；internet 候选的输入 `url` SHALL 匹配实际请求 URL 或最终 URL。只有恰好一条成功记录包含该 `value` 时才可接受。
 
-存在多条满足条件的记录时，系统 SHALL 返回歧义错误并要求模型补充对应 `tool_call_id`，SHALL NOT 按时间、参数相似度或最近一次调用静默选择。提供 `tool_call_id` 时，系统 SHALL 只检查该记录，并要求其类型和全部来源字段与输入一致。
+存在多条满足条件的记录时，系统 SHALL 返回歧义错误并要求模型补充对应 `tool_call_id`，且 SHALL 在错误中列出候选 `tool_call_id`，SHALL NOT 按时间、参数相似度或最近一次调用静默选择。提供 `tool_call_id` 时，系统 SHALL 只检查该记录，并要求其类型和全部来源字段与输入一致。
+
+定位失败时，错误 SHALL 区分原因并说明修正方式，SHALL NOT 把所有失败都报告为同一种“不匹配”：`tool_call_id` 不对应本轮任何来源调用（应省略它，或改用此前成功的 webfetch/MCP 调用的真实 ID）；来源身份在本轮没有成功调用（internet 应原样复制 webfetch 请求或返回的 URL，MCP 应原样复制此前成功调用的 server/tool 名称）；来源存在但未逐字包含该 value（应从来源结果原样复制）。错误 SHALL NOT 回显模型提交的 URL、server 或 tool。
 
 #### Scenario: 内容使同类调用唯一
 
@@ -70,12 +77,22 @@
 #### Scenario: 同类调用内容重复
 
 - **WHEN** 同一 MCP server/tool 的两次成功结果都包含所提交的 value，且输入未提供 tool_call_id
-- **THEN** 工具返回歧义错误，不生成 Markdown，并在错误中要求补充 tool_call_id
+- **THEN** 工具返回歧义错误，不生成 Markdown，并在错误中列出这两个 tool_call_id 供模型选择
 
 #### Scenario: 显式调用 ID 仍校验身份和内容
 
 - **WHEN** 模型提供的 tool_call_id 不存在、属于其他来源、对应失败调用，或其结果不包含该 value
 - **THEN** 工具拒绝该引用，不因显式 ID 绕过来源或内容校验
+
+#### Scenario: 占位 tool_call_id 被指向自身
+
+- **WHEN** 模型提供的 tool_call_id（例如 `"."`）不对应本轮任何来源调用，而来源身份与 value 本可匹配
+- **THEN** 错误说明 tool_call_id 不对应本轮的来源调用并要求省略它，不把失败归因于 value
+
+#### Scenario: 来源存在但未逐字包含
+
+- **WHEN** 本轮存在身份匹配的成功来源，但没有一条逐字包含所提交的 value
+- **THEN** 错误说明来源已返回但拼写不一致，要求从来源结果原样复制 value
 
 #### Scenario: 网页重定向可按原 URL 或最终 URL 匹配
 
@@ -148,7 +165,9 @@
 
 root 提示词 SHALL 要求模型：最终回答涉及本轮 MCP 或网页内容时，在来源结果返回后先调用 `cite_sources`，每个来源一次调用，只提交结论引用到的原子值（数字、日期、名称、术语或网址），不提交句子或段落；并在最终回答的对应引用位置原样使用成功结果中的 `markdown`；模型不得修改链接目标、使用校验失败项或编造未验证来源。
 
-`cite_sources` SHALL 是非终态工具。成功或失败调用后，模型均在后续 round 继续生成回答；工具 SHALL NOT 修改 finalContent、clarification、follow-ups、round cap 或 artifact gate。系统 SHALL NOT 在最终 token 后检查、追加或改写回答，模型未调用或未采用 Markdown 时仍按既有终局路径完成。
+工具描述与 root 提示词 SHALL 给出退出规则：`cite_sources` 调用失败时，修正错误所报的问题后对该来源最多重试一次；再次失败则放弃该引用继续回答，不得原样重复失败的调用。
+
+`cite_sources` SHALL 是非终态工具。成功或失败调用后，模型均在后续 round 继续生成回答（连续失败触及预算时的撤回见下一项要求）；工具 SHALL NOT 修改 finalContent、clarification、follow-ups、round cap 或 artifact gate。系统 SHALL NOT 在最终 token 后检查、追加或改写回答，模型未调用或未采用 Markdown 时仍按既有终局路径完成。
 
 同一 assistant round 中的 `cite_sources` SHALL 只能引用此前已完成的工具轮次；与同轮并行执行的 MCP/webfetch 调用之间不得建立引用。该限制只使引用调用失败，SHALL NOT 阻止同轮其他独立工具按现有规则执行。
 
@@ -166,6 +185,39 @@ root 提示词 SHALL 要求模型：最终回答涉及本轮 MCP 或网页内容
 
 - **WHEN** 本轮存在 MCP/webfetch 调用，但模型直接生成未包含规范 Markdown 的最终回答
 - **THEN** 系统按现有正常完成路径处理，不自动追加事实依据、不重写正文，也不把提示词约束宣称为后端硬保证
+
+### Requirement: 引用失败预算与工具撤回
+
+交互式 root Run SHALL 以 assistant round 为单位统计 `cite_sources` 失败：某 round 只要存在失败的 `cite_sources` 调用，即计为一个失败 round；某 round 存在该工具调用且全部成功时，连续失败计数清零；不含该工具调用的 round 不改变计数。
+
+连续 3 个失败 round 后，系统 SHALL 在当前 Run 撤回 `cite_sources`：后续请求的 tools[] 不再包含该工具，其余工具保持不变；并在该 round 的状态消息之后追加一条隐藏 user 指令，要求模型不再调用该工具、继续完成当前任务，并在不新增引用链接的情况下给出最终回答，此前已验证的 Markdown 仍可原样使用。该指令只存在于当前 turn 的模型上下文（经 live overlay 在 mid-turn compaction 后保留），SHALL NOT 产生消息行、`tool_calls` 行或 SSE 事件。
+
+撤回后模型若仍调用 `cite_sources`，系统 SHALL 直接返回说明本回合已撤回的错误 tool result，不执行参数校验或来源匹配，也 SHALL NOT 继续累计预算。失败计数与撤回状态 SHALL 仅限当前 Run，新 Run 重新提供该工具。撤回 SHALL 记录一条 WARN 日志，SHALL NOT 产生 agent_error，也 SHALL NOT 改变 round cap。scheduled turn 与动态子 Agent 从不提供该工具，其伪造调用沿用现有 unknown-tool 路径，不适用本预算。
+
+#### Scenario: 连续失败后撤回
+
+- **WHEN** 模型连续 3 个 round 重发同一个会失败的 `cite_sources` 调用
+- **THEN** 从第 4 个请求起 tools[] 不含 cite_sources，其余工具不变；这 3 个失败 round 之后的上下文末尾带一条隐藏指令；模型随后给出最终回答，turn 正常结束，不触及 round cap
+
+#### Scenario: 成功 round 重置计数
+
+- **WHEN** 连续两个失败 round 之后出现一轮全部成功的引用，之后再出现两个失败 round
+- **THEN** 工具未被撤回，上下文中没有隐藏指令
+
+#### Scenario: 同轮成功与失败并存仍计为失败
+
+- **WHEN** 连续 3 个 round 各包含一次成功和一次失败的 `cite_sources` 调用
+- **THEN** 工具被撤回
+
+#### Scenario: 撤回后仍调用
+
+- **WHEN** 撤回后模型再次调用 `cite_sources`，且参数本可通过校验
+- **THEN** 调用返回已撤回的错误 tool result，不返回 `verified:true`
+
+#### Scenario: 撤回不跨 Run
+
+- **WHEN** 同一 root agent 开始下一个 Run
+- **THEN** tools[] 重新包含 cite_sources，失败计数从零开始，隐藏指令不再出现
 
 ### Requirement: 持久化、重建与时间边界
 

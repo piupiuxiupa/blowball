@@ -36,3 +36,10 @@
 - [x] 6.2 实现原子值校验（单行；普通值至多 80 runes，值本身为 http(s) URL 时至多 500 runes），在参数校验与 renderer 两层执行；测试覆盖长度边界、任意换行和旧版逐项引用数组被拒绝。
 - [x] 6.3 验证一次调用的多个值按输入顺序逐个渲染并指向同一来源；更新端到端、同轮来源与跨 turn 回归测试的参数形态。
 - [x] 6.4 更新 example 配置 root 提示词（每个来源一次调用、只提交结论引用到的原子值），同步 design/spec 与 `CLAUDE.md`、`AGENTS.md`，不新增配置字段。
+
+## 7. 引用失败预算与可执行错误
+
+- [x] 7.1 以 assistant round 为单位统计 `cite_sources` 失败（任一失败即计为失败 round，全部成功清零，无调用不变），连续 3 个失败 round 后在当前 Run 撤回工具：后续请求的 tools[] 换成不含该工具的列表，Run 开始时恢复；测试覆盖连续失败、成功重置、同轮成败并存、无调用 round、不跨 Run，以及 scheduled turn 不受影响。
+- [x] 7.2 撤回的 round 末尾追加隐藏 user 指令（进入 live overlay，不落库、不产生事件），撤回后的调用直接返回固定错误；artifact 意图分类改用 Run 开始时捕获的 live messages，测试覆盖 compaction 携带该指令与意图分类不受影响。
+- [x] 7.3 定位失败按原因区分并说明修正方式，歧义错误列出候选 `tool_call_id`，类型专属字段错误点名要省略的字段；更新台账与参数解析测试。
+- [x] 7.4 工具描述与 example 配置的 root 提示词加入“失败后最多重试一次，再失败就放弃”的退出规则；同步 design/spec 与 `CLAUDE.md`、`AGENTS.md`，不新增配置字段。

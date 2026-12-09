@@ -45,6 +45,16 @@ type Confucius struct {
 	sources       *sourceLedger
 	toolsJSON     []byte // pre-rendered OpenAI tools[] including synthetic tools
 	toolsIsNotNil bool
+	// citeFailRounds counts consecutive assistant rounds with a failed
+	// cite_sources call. When it reaches maxCiteSourcesFailRounds the Run
+	// withdraws the tool: toolsJSON, the list every later request offers, is
+	// replaced by toolsJSONWithoutCite until toolsJSONFull restores it at the
+	// next Run start. The two lists differ only for interactive agents, which
+	// alone carry the tool.
+	toolsJSONFull        []byte
+	toolsJSONWithoutCite []byte
+	citeFailRounds       int
+	citeSourcesWithdrawn bool
 	// maxRounds bounds the tool-calling loop; resolved from cfg.MaxRounds
 	// (default config.DefaultAgentMaxRounds) at construction.
 	maxRounds int
@@ -97,6 +107,12 @@ func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 	if err != nil {
 		return nil, fmt.Errorf("agent: build confucius tools: %w", err)
 	}
+	var toolsJSONWithoutCite []byte
+	if interactive {
+		if toolsJSONWithoutCite, err = withoutCiteSources(toolsJSON); err != nil {
+			return nil, fmt.Errorf("agent: build confucius tools without cite_sources: %w", err)
+		}
+	}
 	var followUpsTools []byte
 	if interactive {
 		if followUpsTools, err = buildFollowUpsToolsJSON(); err != nil {
@@ -118,6 +134,8 @@ func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 		followUpsTools:          followUpsTools,
 		toolsJSON:               toolsJSON,
 		toolsIsNotNil:           len(toolsJSON) > 0 && string(toolsJSON) != "null",
+		toolsJSONFull:           toolsJSON,
+		toolsJSONWithoutCite:    toolsJSONWithoutCite,
 		maxRounds:               maxRounds,
 	}, nil
 }
@@ -177,6 +195,11 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		return "", Usage{}, nil, ctx.Err()
 	}
 
+	// A previous Run of this agent may have withdrawn cite_sources. Every Run
+	// offers the full tools[] and starts with a fresh failure streak.
+	c.toolsJSON = c.toolsJSONFull
+	c.citeFailRounds, c.citeSourcesWithdrawn = 0, false
+
 	requestBudget := NewRequestBudget(c.turn.MaxContextTokens, c.turn.MaxCompletionTokens)
 	statusTimestamp := time.Now()
 	statusSeq := runtimeStatusSequence(messages) + 1
@@ -199,6 +222,26 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	// is rewritten by compaction, so recollecting later would either miss the
 	// user after tool messages or mistake a bounded replay for the full input.
 	liveMessages := collectLiveMessages(round)
+	// Hidden instructions appended to liveMessages during the turn must not be
+	// read as the user's request, so the artifact intent classifier keeps the
+	// live messages as captured here.
+	liveRequestMessages := liveMessages
+	// appendCiteSourcesWithdrawal ends the round that exhausted the
+	// cite_sources failure budget with a hidden instruction, after the round's
+	// status so it stays the model's latest instruction. Like the artifact
+	// correction it lives only in this turn's context: no row, no event.
+	citeWithdrawalNoted := false
+	appendCiteSourcesWithdrawal := func() {
+		if !c.citeSourcesWithdrawn || citeWithdrawalNoted {
+			return
+		}
+		citeWithdrawalNoted = true
+		notice := Message{Role: "user", Content: citeSourcesWithdrawnInstruction}
+		round = append(round, notice)
+		// The live overlay carries the notice across mid-turn compaction,
+		// which rebuilds the round from durable rows alone.
+		liveMessages = append(liveMessages, notice)
+	}
 	var total Usage
 	var finalContent string
 	awaitingClarification := false
@@ -275,7 +318,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			artifactGate.required = true
 		}
 		if !artifactGate.required {
-			required, intentUsage, intentErr := c.callArtifactIntent(ctx, trackedHub.Text(), liveMessages)
+			required, intentUsage, intentErr := c.callArtifactIntent(ctx, trackedHub.Text(), liveRequestMessages)
 			total.Add(intentUsage)
 			byAgent[c.Name()] = addUsage(byAgent[c.Name()], intentUsage)
 			if intentErr != nil {
@@ -395,6 +438,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 					return
 				}
 				appendToolBudget(calls, i+1)
+				appendCiteSourcesWithdrawal()
 			},
 			func(delta string) error {
 				assistantText += delta
@@ -524,6 +568,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		}
 
 		appendToolBudget(resp.ToolCalls, i+1)
+		appendCiteSourcesWithdrawal()
 
 		// Between-rounds context-pressure seam (context-compaction, mid-turn
 		// trigger): after this round's tool results are appended and before
@@ -879,10 +924,17 @@ func (c *Confucius) emitPreDispatchResult(ctx context.Context, hub stream.EventH
 func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolCall, hub stream.EventHub, budget *retryBudget, tmeta *turnMeta, total *Usage, byAgent map[string]Usage, round *[]Message, responseCallCount int) bool {
 	toolResults := c.dispatchToolCalls(ctx, calls, hub, budget, responseCallCount)
 	awaitingClarification := false
+	citeCalls, citeFailures := 0, 0
 	for _, tc := range calls {
 		result, ok := toolResults[tc.ID]
 		if !ok {
 			result = toolResult{content: "", isError: true}
+		}
+		if tc.Function.Name == CiteSourcesTool {
+			citeCalls++
+			if result.isError {
+				citeFailures++
+			}
 		}
 		// Fold sub-agent token usage into the turn total so the done
 		// event reports the full cost including dispatched sub-agents.
@@ -920,6 +972,7 @@ func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolC
 			Name:       tc.Function.Name,
 		})
 	}
+	c.observeCiteSourcesRound(ctx, citeCalls, citeFailures)
 	return awaitingClarification
 }
 

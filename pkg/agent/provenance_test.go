@@ -156,6 +156,8 @@ func TestParseCiteSourcesArgs_RejectsInvalidInput(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
+		// wantError, when set, is the fix the error must spell out.
+		wantError string
 	}{
 		{name: "missing values", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t"}`},
 		{name: "empty values", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":[]}`},
@@ -171,12 +173,16 @@ func TestParseCiteSourcesArgs_RejectsInvalidInput(t *testing.T) {
 		{name: "empty explicit call ID", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","tool_call_id":" ","values":["x"]}`},
 		{name: "MCP missing server", raw: `{"type":"mcp","mcp_tool":"t","values":["x"]}`},
 		{name: "MCP missing tool", raw: `{"type":"mcp","mcp_server":"s","values":["x"]}`},
-		{name: "MCP forbids URL even when empty", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","url":"","values":["x"]}`},
+		{name: "MCP forbids URL even when empty", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","url":"","values":["x"]}`,
+			wantError: "omit it and send only type, mcp_server, mcp_tool and values"},
 		{name: "internet missing URL", raw: `{"type":"internet","values":["x"]}`},
 		{name: "internet requires absolute HTTP URL", raw: `{"type":"internet","url":"ftp://example.com/file","values":["x"]}`},
 		{name: "internet requires host", raw: `{"type":"internet","url":"https:///missing","values":["x"]}`},
 		{name: "internet rejects userinfo", raw: `{"type":"internet","url":"https://alice:secret@example.com/a","values":["x"]}`},
-		{name: "internet forbids MCP fields", raw: `{"type":"internet","url":"https://example.com","mcp_server":"","values":["x"]}`},
+		{name: "internet forbids MCP fields", raw: `{"type":"internet","url":"https://example.com","mcp_server":"","values":["x"]}`,
+			wantError: "omit both and send only type, url and values"},
+		{name: "internet forbids placeholder MCP fields", raw: `{"type":"internet","url":"https://example.com","values":["x"],"mcp_server":".","mcp_tool":"."}`,
+			wantError: "omit both and send only type, url and values"},
 		{name: "trailing JSON", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":["x"]} {}`},
 	}
 
@@ -185,8 +191,18 @@ func TestParseCiteSourcesArgs_RejectsInvalidInput(t *testing.T) {
 			t.Parallel()
 			_, err := parseCiteSourcesArgs(tt.raw)
 			assert.Error(t, err)
+			if tt.wantError != "" {
+				assert.ErrorContains(t, err, tt.wantError)
+			}
 		})
 	}
+}
+
+func TestCiteSourcesDescription_LimitsRetries(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, CiteSourcesDescription, "retry that source once")
+	assert.Contains(t, CiteSourcesDescription, "never repeat a failed call unchanged")
 }
 
 func TestCiteSources_URLUserinfoNeverLeaks(t *testing.T) {
@@ -252,7 +268,7 @@ func TestSourceLedger_ResolveSource(t *testing.T) {
 			name:      "repeated content is ambiguous",
 			records:   []provenanceSourceRecord{mcpRecord("call_1", "same"), mcpRecord("call_2", "same")},
 			request:   citationRequest{content: "same", kind: provenanceTypeMCP, mcpServer: "gildata", mcpTool: "query"},
-			wantError: "tool_call_id",
+			wantError: "provide tool_call_id set to one of: call_1, call_2",
 		},
 		{
 			name:       "explicit ID resolves ambiguity",
@@ -264,19 +280,31 @@ func TestSourceLedger_ResolveSource(t *testing.T) {
 			name:      "explicit ID cannot borrow another source identity",
 			records:   []provenanceSourceRecord{mcpRecord("call_1", "same")},
 			request:   citationRequest{content: "same", kind: provenanceTypeMCP, mcpServer: "other", mcpTool: "query", toolCallID: "call_1"},
-			wantError: "no matching current-turn source",
+			wantError: "no successful MCP call this turn used this mcp_server and mcp_tool",
 		},
 		{
 			name:      "source must contain exact content",
 			records:   []provenanceSourceRecord{mcpRecord("call_1", "YoY growth reached 0.12")},
 			request:   citationRequest{content: "营收同比增长 12%", kind: provenanceTypeMCP, mcpServer: "gildata", mcpTool: "query"},
-			wantError: "no matching current-turn source",
+			wantError: "not with this exact spelling",
 		},
 		{
 			name:      "content cannot span MCP items",
 			records:   []provenanceSourceRecord{{toolCallID: "call_1", kind: provenanceTypeMCP, mcpServer: "gildata", mcpTool: "query", texts: []string{"foo", "bar"}}},
 			request:   citationRequest{content: "foobar", kind: provenanceTypeMCP, mcpServer: "gildata", mcpTool: "query"},
-			wantError: "no matching current-turn source",
+			wantError: "not with this exact spelling",
+		},
+		{
+			name:      "unfetched url is an identity miss",
+			records:   []provenanceSourceRecord{webRecord},
+			request:   citationRequest{content: "official evidence", kind: provenanceTypeInternet, url: "https://never.example.com/"},
+			wantError: "no successful webfetch this turn used this url",
+		},
+		{
+			name:      "placeholder id is reported, not blamed on the value",
+			records:   []provenanceSourceRecord{webRecord},
+			request:   citationRequest{content: "official evidence", kind: provenanceTypeInternet, url: "https://example.com/start", toolCallID: "."},
+			wantError: "tool_call_id matches no source call this turn; omit it",
 		},
 		{
 			name:       "internet accepts requested URL",
@@ -293,7 +321,7 @@ func TestSourceLedger_ResolveSource(t *testing.T) {
 		{
 			name:      "empty ledger rejects old source",
 			request:   citationRequest{content: "same", kind: provenanceTypeMCP, mcpServer: "gildata", mcpTool: "query", toolCallID: "call_old"},
-			wantError: "no matching current-turn source",
+			wantError: "tool_call_id matches no source call this turn",
 		},
 	}
 
@@ -740,4 +768,281 @@ func TestConfucius_CiteSourcesRejectsPreviousRunCallID(t *testing.T) {
 	assert.Contains(t, eventsContent(events, stream.EventToolResult), "no matching current-turn source")
 	assert.NotContains(t, eventsContent(events, stream.EventToolResult), `"verified":true`)
 	assert.Empty(t, confucius.sources.records)
+}
+
+// citeSourcesRound scripts an assistant round whose only tool call is
+// cite_sources with the given arguments.
+func citeSourcesRound(id, args string) fakeResponse {
+	return fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
+		testDispatchCall(id, CiteSourcesTool, args),
+	}}
+}
+
+// webfetchRound scripts an assistant round that fetches one page; the fake
+// source below answers every fetch with the same final URL and body.
+func webfetchRound(id, url string) fakeResponse {
+	return fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
+		testDispatchCall(id, webfetch.Name, `{"url":"`+url+`"}`),
+	}}
+}
+
+func newCiteSourcesRegistry(t *testing.T) *tool.Registry {
+	t.Helper()
+
+	registry := tool.NewRegistry()
+	require.NoError(t, registry.Register(&tool.ToolSpec{
+		Name: webfetch.Name,
+		Execute: func(context.Context, json.RawMessage) (any, error) {
+			return map[string]any{"url": "https://example.com/final", "body": "returned evidence"}, nil
+		},
+	}))
+	return registry
+}
+
+const (
+	citeArgsVerified = `{"type":"internet","url":"https://example.com/final","values":["returned evidence"]}`
+	citeArgsMissing  = `{"type":"internet","url":"https://example.com/final","values":["not returned"]}`
+	// citeArgsPlaceholders fills every schema field, with "." standing in for
+	// the ones type=internet forbids — the shape a weak model keeps re-sending.
+	citeArgsPlaceholders = `{"type":"internet","url":"https://example.com/final","values":["returned evidence"],"mcp_server":".","mcp_tool":".","tool_call_id":"."}`
+)
+
+// countMessageContent counts how many of messages carry exactly content.
+func countMessageContent(messages []Message, content string) int {
+	count := 0
+	for _, message := range messages {
+		if message.Content == content {
+			count++
+		}
+	}
+	return count
+}
+
+// TestConfucius_CiteSourcesWithdrawnAfterConsecutiveFailedRounds: a model
+// that keeps re-sending a failing cite_sources call gets at most
+// maxCiteSourcesFailRounds rounds. The tool then leaves tools[], the round
+// ends with one hidden instruction, and a later call is refused without
+// validation, so the loop can no longer run to max_rounds.
+func TestConfucius_CiteSourcesWithdrawnAfterConsecutiveFailedRounds(t *testing.T) {
+	t.Parallel()
+
+	registry := newCiteSourcesRegistry(t)
+	client := newFake(
+		webfetchRound("web_1", "https://example.com/start"),
+		citeSourcesRound("cite_1", citeArgsPlaceholders), citeSourcesRound("cite_2", citeArgsPlaceholders),
+		citeSourcesRound("cite_3", citeArgsPlaceholders),
+		// A model that ignores the withdrawal, with arguments that would verify.
+		citeSourcesRound("cite_4", citeArgsVerified),
+		fakeResponse{tokens: []string{"answer"}, content: "answer", finishReason: "stop"},
+	)
+	cfg := testConfuciusConfig()
+	cfg.Tools = []string{webfetch.Name}
+	confucius, err := NewConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+	require.NoError(t, err)
+
+	events, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, "answer", content)
+	assert.NotContains(t, eventTypes(events), stream.EventAgentError)
+	assert.Equal(t, maxCiteSourcesFailRounds+3, client.requestCount(), "fetch, failing rounds, withdrawn call, answer")
+
+	// Requests up to the round that spends the budget offered the tool; every
+	// later one drops it and nothing else.
+	for i := range client.requestCount() {
+		tools := string(client.request(i).Tools)
+		if i <= maxCiteSourcesFailRounds {
+			assert.Contains(t, tools, CiteSourcesTool, "request %d", i)
+			continue
+		}
+		assert.NotContains(t, tools, CiteSourcesTool, "request %d", i)
+		assert.Contains(t, tools, ClarificationTool, "request %d", i)
+		assert.Contains(t, tools, webfetch.Name, "request %d", i)
+	}
+
+	// The withdrawn round is explained exactly once per request, as the
+	// message right after the round's status; it never becomes an event.
+	messages := client.request(maxCiteSourcesFailRounds + 1).Messages
+	assert.Equal(t, RuntimeStatusToolBudget, messages[len(messages)-2].RuntimeStatus)
+	assert.Equal(t, citeSourcesWithdrawnInstruction, messages[len(messages)-1].Content)
+	for i := maxCiteSourcesFailRounds + 1; i < client.requestCount(); i++ {
+		assert.Equal(t, 1, countMessageContent(client.request(i).Messages, citeSourcesWithdrawnInstruction), "request %d", i)
+	}
+	for _, event := range events {
+		assert.NotContains(t, event.Content, citeSourcesWithdrawnInstruction)
+	}
+
+	results := eventsContent(events, stream.EventToolResult)
+	assert.Equal(t, maxCiteSourcesFailRounds, strings.Count(results, "forbidden for type internet"))
+	assert.Equal(t, 1, strings.Count(results, citeSourcesWithdrawnResult), "valid arguments do not verify a withdrawn tool")
+	assert.NotContains(t, results, `"verified":true`)
+}
+
+// TestConfucius_CiteSourcesFailureStreak: the budget counts consecutive
+// assistant rounds with a failed cite_sources call. A round whose calls all
+// succeeded resets the streak, success beside failure does not, and a round
+// without the tool leaves it as it was.
+func TestConfucius_CiteSourcesFailureStreak(t *testing.T) {
+	t.Parallel()
+
+	answer := fakeResponse{content: "answer", finishReason: "stop"}
+	round := func(calls ...ToolCall) fakeResponse {
+		return fakeResponse{finishReason: "tool_calls", toolCalls: calls}
+	}
+	verified := func(id string) ToolCall {
+		return testDispatchCall(id, CiteSourcesTool, citeArgsVerified)
+	}
+	missing := func(id string) ToolCall {
+		return testDispatchCall(id, CiteSourcesTool, citeArgsMissing)
+	}
+
+	tests := []struct {
+		name      string
+		rounds    []fakeResponse
+		withdrawn bool
+	}{
+		{
+			name:      "three failing rounds in a row",
+			rounds:    []fakeResponse{round(missing("c1")), round(missing("c2")), round(missing("c3"))},
+			withdrawn: true,
+		},
+		{
+			name:      "a round without failures resets the streak",
+			rounds:    []fakeResponse{round(missing("c1")), round(missing("c2")), round(verified("c3")), round(missing("c4")), round(missing("c5"))},
+			withdrawn: false,
+		},
+		{
+			name:      "success beside a failure still counts as failing",
+			rounds:    []fakeResponse{round(verified("c1"), missing("b1")), round(verified("c2"), missing("b2")), round(verified("c3"), missing("b3"))},
+			withdrawn: true,
+		},
+		{
+			name:      "a round without the tool leaves the streak",
+			rounds:    []fakeResponse{round(missing("c1")), round(missing("c2")), webfetchRound("web_2", "https://example.com/start"), round(missing("c3"))},
+			withdrawn: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			script := append([]fakeResponse{webfetchRound("web_1", "https://example.com/start")}, tt.rounds...)
+			client := newFake(append(script, answer)...)
+			registry := newCiteSourcesRegistry(t)
+			cfg := testConfuciusConfig()
+			cfg.Tools = []string{webfetch.Name}
+			confucius, err := NewConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+			require.NoError(t, err)
+
+			_, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+			require.NoError(t, err)
+			assert.Equal(t, "answer", content)
+			assert.Equal(t, tt.withdrawn, confucius.citeSourcesWithdrawn)
+			assert.Equal(t, !tt.withdrawn,
+				strings.Contains(string(client.lastRequest().Tools), CiteSourcesTool),
+				"the last request offers the tool exactly when it was not withdrawn")
+			wantNotices := 0
+			if tt.withdrawn {
+				wantNotices = 1
+			}
+			assert.Equal(t, wantNotices, countMessageContent(client.lastRequest().Messages, citeSourcesWithdrawnInstruction))
+		})
+	}
+}
+
+// TestConfucius_CiteSourcesWithdrawalIsPerRun: a withdrawal lasts one Run.
+// The next Run offers the tool again with a fresh streak and a fresh ledger,
+// and neither the withdrawn state nor the hidden instruction leaks into it.
+func TestConfucius_CiteSourcesWithdrawalIsPerRun(t *testing.T) {
+	t.Parallel()
+
+	client := newFake(
+		// First Run: the budget is spent.
+		webfetchRound("web_1", "https://example.com/start"),
+		citeSourcesRound("c1", citeArgsMissing), citeSourcesRound("c2", citeArgsMissing), citeSourcesRound("c3", citeArgsMissing),
+		fakeResponse{content: "first", finishReason: "stop"},
+		// Second Run: one call, verified on the first attempt.
+		webfetchRound("web_2", "https://example.com/start"),
+		citeSourcesRound("c4", citeArgsVerified),
+		fakeResponse{content: "second", finishReason: "stop"},
+	)
+	registry := newCiteSourcesRegistry(t)
+	cfg := testConfuciusConfig()
+	cfg.Tools = []string{webfetch.Name}
+	confucius, err := NewConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+	require.NoError(t, err)
+
+	_, first, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "first question"}})
+	require.NoError(t, err)
+	assert.Equal(t, "first", first)
+	assert.True(t, confucius.citeSourcesWithdrawn)
+	firstRunRequests := client.requestCount()
+
+	events, second, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "second question"}})
+	require.NoError(t, err)
+	assert.Equal(t, "second", second)
+	assert.False(t, confucius.citeSourcesWithdrawn)
+	assert.Contains(t, eventsContent(events, stream.EventToolResult), `"verified":true`)
+	for i := firstRunRequests; i < client.requestCount(); i++ {
+		assert.Contains(t, string(client.request(i).Tools), CiteSourcesTool, "request %d", i)
+		assert.Zero(t, countMessageContent(client.request(i).Messages, citeSourcesWithdrawnInstruction), "request %d", i)
+	}
+}
+
+// TestConfucius_CiteSourcesWithdrawalSurvivesOverflowCompaction: compaction
+// rebuilds the round from durable rows, and the hidden instruction has no
+// row, so it travels in the live overlay handed to the compaction hook. The
+// withdrawal itself outlives the rewrite: later requests still omit the tool.
+func TestConfucius_CiteSourcesWithdrawalSurvivesOverflowCompaction(t *testing.T) {
+	t.Parallel()
+
+	registry := newCiteSourcesRegistry(t)
+	client := newFake(
+		webfetchRound("web_1", "https://example.com/start"),
+		citeSourcesRound("c1", citeArgsMissing), citeSourcesRound("c2", citeArgsMissing), citeSourcesRound("c3", citeArgsMissing),
+		fakeResponse{err: ErrContextOverflow},
+		fakeResponse{content: "answer", finishReason: "stop"},
+	)
+	cfg := testConfuciusConfig()
+	cfg.Tools = []string{webfetch.Name}
+	confucius, err := NewConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+	require.NoError(t, err)
+	confucius.turn.MaxContextTokens = 20000
+	confucius.turn.MaxCompletionTokens = 100
+	var compactionLive []Message
+	confucius.roundHook = func(hookCtx context.Context, _ Usage) []Message {
+		compactionLive = LiveMessagesFromContext(hookCtx)
+		return []Message{{Role: "user", Content: "question"}}
+	}
+
+	_, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, "answer", content)
+	assert.Equal(t, maxCiteSourcesFailRounds+3, client.requestCount())
+	assert.Equal(t, 1, countMessageContent(compactionLive, citeSourcesWithdrawnInstruction),
+		"compaction must receive the hidden instruction in its live overlay")
+	assert.NotContains(t, string(client.lastRequest().Tools), CiteSourcesTool, "the withdrawal outlives the rewritten round")
+}
+
+// TestConfucius_ForgedCiteSourcesNeverWithdrawsInScheduledTurns: a turn that
+// never offered the tool has no budget to spend. Forged calls keep failing
+// as unknown tools and never bring the hidden instruction into the context.
+func TestConfucius_ForgedCiteSourcesNeverWithdrawsInScheduledTurns(t *testing.T) {
+	t.Parallel()
+
+	client := newFake(
+		citeSourcesRound("c1", citeArgsMissing), citeSourcesRound("c2", citeArgsMissing), citeSourcesRound("c3", citeArgsMissing),
+		fakeResponse{content: "answer", finishReason: "stop"},
+	)
+	confucius, err := newConfucius(testConfuciusConfig(), client, tool.NewRegistry(),
+		testSpawnCoordinator(tool.NewRegistry(), nil), testTurn(), false)
+	require.NoError(t, err)
+
+	_, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, "answer", content)
+	assert.False(t, confucius.citeSourcesWithdrawn)
+	for i := range client.requestCount() {
+		assert.Zero(t, countMessageContent(client.request(i).Messages, citeSourcesWithdrawnInstruction), "request %d", i)
+	}
 }
