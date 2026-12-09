@@ -162,7 +162,7 @@ func TestOrchestrator_ModelConnectionReachesAllAgents(t *testing.T) {
 	runTurn(t, o, ModelOverride{Model: "sel-x", Thinking: true, ReasoningEffort: "xhigh", MaxCompletionTokens: 1024})
 
 	configs, _ := factory.resolved()
-	require.Len(t, configs, 4, "want Confucius×2 + two sub-agents")
+	require.Len(t, configs, 5, "want Confucius×3 (two rounds + the follow-up pass) + two sub-agents")
 	for i, cfg := range configs {
 		assert.Equal(t, "https://turn.models.test/v1", cfg.BaseURL, "call %d base URL", i)
 		assert.Equal(t, "sk-turn-model", cfg.APIKey, "call %d key", i)

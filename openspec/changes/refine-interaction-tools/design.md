@@ -1,23 +1,24 @@
 ## Context
 
-交互式 root Confucius 的 `clarification`、`suggest_follow_ups`、`cite_sources` 是 registry 之外的合成工具，在 `dispatchToolCalls` 的确定性预分发阶段拦截。它们的调用与结果目前和普通工具走同一条链路：hub → drainer → `run:{rid}:events` → SSE 写出，同时被增量/终轮持久化从事件流渲染为 assistant 占位行和 `tool_calls` 行。事件流是持久化与断线恢复的唯一来源，SSE 只是它的读者之一。
+交互式 root Confucius 的 `clarification`、`suggest_follow_ups`、`cite_sources` 是 registry 之外的合成工具，在 `dispatchToolCalls` 的确定性预分发阶段拦截。它们的调用与结果原本和普通工具走同一条链路：hub → drainer → `run:{rid}:events` → SSE 写出，同时被增量/终轮持久化从事件流渲染为 assistant 占位行和 `tool_calls` 行。事件流是持久化与断线恢复的唯一来源，SSE 只是它的读者之一。
 
-`Confucius.Run` 的主循环在任何工具轮次之后都会再发起一次模型请求。`suggest_follow_ups` 的结果返回后同样如此，模型随后输出的任何内容都会接在最终回答之后流给用户。
+`Confucius.Run` 的主循环在任何工具轮次之后都会再发起一次模型请求。模型主动调用 `suggest_follow_ups` 时，结果返回后同样如此，模型随后输出的内容会接在最终回答之后流给用户；而“在回答末尾调用工具”本身只靠系统提示词约束，模型并不总是照做。
 
-前端在实时流上用 `clarification` / `follow_ups` 事件渲染澄清卡和建议卡，并抑制对应的工具卡；刷新后则从历史中的 `clarification` / `suggest_follow_ups` 工具对还原同样的卡片。`cite_sources` 没有专用事件，其实时工具卡与历史工具卡都是纯内部过程。
+前端在实时流上用 `clarification` / `follow_ups` 事件渲染澄清卡和建议卡；刷新后从历史中的工具对还原同样的卡片。回合结束时前端用落库历史替换实时分段（`reconcileTurnHistory` → `clearStreamingSegments`）。
 
 ## Goals / Non-Goals
 
 **Goals:**
 
-- 三个内部工具的调用对用户不可见，但仍完整记录（run 事件流、`tool_calls`），下一 turn 的 transcript 重建不变。
-- 最终回答之后的 `suggest_follow_ups` 调用成为本轮收尾：调用之后不再有模型输出。
-- 在 example 配置的 root 系统提示词中给出 `clarification` 与 `suggest_follow_ups` 的使用指引。
-- 不修改前端。
+- 三个内部工具的调用对用户不可见，但仍按需记录（`clarification`、`cite_sources` 的工具对照常落库），下一 turn 的 transcript 重建符合各自语义。
+- 后续建议不再依赖系统提示词或模型主动性：每个成功的交互回答之后，由程序固定追加一条临时 user 消息触发一次 `suggest_follow_ups` 调用。
+- 这次调用是临时的：不落库、不产生工具事件、不进入之后的任何模型请求。
+- 在 example 配置的 root 系统提示词中给出 `clarification` 的使用指引。
 
 **Non-Goals:**
 
-- 模型未调用 `suggest_follow_ups` 时，不由程序补调。
+- 不持久化后续建议：刷新页面后不再显示往期建议（已由用户确认）。
+- 不在 LLM 客户端新增 `tool_choice`：触发依靠追加的指令和“只提供这一个工具”。
 - 不改变 `clarification` 的终态语义与独占规则。
 - 不新增 SSE 事件类型、MySQL 表、Redis key 或配置字段。
 - 不隐藏 `update_plan`、`spawn_subagent` 或任何 registry 工具的事件。
@@ -36,36 +37,45 @@
 
 `writeRunEventStream`（首发响应与 resume 端点共用的唯一订阅循环）对带 `internal` 标记的条目不写帧，但 `cursor` 仍推进到该条目 id。可见帧携带的仍是各自的条目 id，Last-Event-ID 恢复保持精确；run 事件日志完整保留每一个条目，持久化与恢复簿记不受影响。
 
-### D3：历史接口只去掉 `cite_sources` 占位行
+### D3：历史接口隐藏内部工具的未接受调用
 
-`GET /api/v1/sessions/:id/messages` 在组装响应时跳过 `event_type=tool_call` 且名称为 `cite_sources` 的占位行。`clarification` 与 `suggest_follow_ups` 的占位行只有在调用被接受时才保留（规范化 result 的 status 为 `awaiting_user` / `recorded`）：前端刷新后依靠它们及其 `tool_calls` result 还原澄清卡与建议卡，且不会把它们渲染成工具卡。被拒绝（参数无效、非独占的 clarification）或尚无结果的调用实时从未下发，刷新后也不应变成一张报错工具卡，因此同样省略；找不到对应 `tool_calls` 记录的行保持原样。过滤发生在分页之后的 handler 层，模型侧的历史恢复（`RecoverMessages` → `MessagesToAgentMessages`）不受影响，transcript 中仍重放引用工具对。
+`GET /api/v1/sessions/:id/messages` 在组装响应时跳过 `event_type=tool_call` 且名称为 `cite_sources` 的占位行。`clarification` 与 `suggest_follow_ups` 的占位行只有在调用被接受时才保留（规范化 result 的 status 为 `awaiting_user` / `recorded`）：前端刷新后依靠它们及其 `tool_calls` result 还原澄清卡与建议卡，且不会把它们渲染成工具卡。被拒绝（参数无效、非独占的 clarification）或尚无结果的调用实时从未下发，刷新后也不应变成一张报错工具卡，因此同样省略；找不到对应 `tool_calls` 记录的行保持原样。过滤发生在分页之后的 handler 层；模型侧的历史恢复不受这个过滤器影响。
 
-### D4：收尾型建议调用直接结束本轮
+### D4：后续建议改为回合末的程序化步骤
 
-一次 `suggest_follow_ups` 调用同时满足以下条件时是“收尾调用”：它是该 assistant 响应中唯一的工具调用；参数有效并被接受；响应带有真实正文（至少含一个字母或数字）。OpenAI 风格的流式响应中正文先于 tool_calls，因此调用到达时最终回答已经写完。主循环在该调用结果落地后直接结束，不再发起模型请求——调用之后不可能再出现任何模型输出。
+`suggest_follow_ups` 不再出现在主循环的 tools[] 中，系统提示词也不再要求模型调用它。`Confucius.Run` 在一个交互式 turn 以自然的最终回答结束之后，运行一次 `collectFollowUps`：
 
-判定发生在主循环的分发路径上，此时响应的 finish_reason 只会是 `tool_calls` 或 `stop`（其余 finish_reason 的工具调用按既有规则不分发）；length-continuation 在中间响应里分发的建议调用不参与判定，续写响应按普通路径结束。
+1. 以主循环相同的 system 提示和上下文（`round`，已含最终回答）为基础，末尾追加一条固定的 user 指令 `FollowUpsInstruction`；
+2. 用本轮的模型、思考族与输出配额发出一次请求，tools[] 只有 `suggest_follow_ups`；
+3. 取响应中对该工具的调用，参数校验通过后把规范化问题作为该 turn 的建议。
 
-“真实正文”的判定排除了只含标点或省略号的内容：部分模型会在工具调用轮次附带一个孤立的 “...”，它不能充当最终回答。
+复用同一份对话前缀让这次请求命中 provider 的前缀缓存。主循环把“Content 为空”的响应当作空回复而不追加 assistant 消息，所以步骤在 transcript 不以 assistant 消息结尾时自行补上最终回答，保证模型看得到它要建议的那段回答。
 
-其他形态保持既有行为（只记录、循环继续）：与其他工具并行的调用、无正文的工具独占调用、参数无效的调用。最新有效调用仍然覆盖先前列表，`follow_ups` 事件仍在成功终局的最终 token 之后、agent_end 之前发出一次。
+步骤是临时的：它的 token 不流式输出（回调是空操作），它不向 hub 发任何 tool_call/tool_result 事件，因此不会被事件驱动的持久化路径写成行，也不会留在 `round` 里进入后续请求。它的用量计入 turn 用量，但不计为一个 round（不更新 `context_tokens`）。
 
-与被接受的 clarification 一样，收尾轮次不再被后续请求消费，因此不追加 tool budget 状态。收尾调用仍经过 selected-format gate：若格式校验要求纠正，循环带着已记录的建议继续（此时照常追加 tool budget），纠正后的回答可以再次以收尾调用结束。收尾调用不再触发 round-cap wrap-up。
+步骤是有界的旁路：超时（30s）、请求失败、模型以文本回答、调用其他工具或参数无效时，只打 WARN 并让 turn 正常完成且没有建议；turn 自身被取消时按取消结束。clarification 终态、错误、取消、round-cap wrap-up 以及没有真实正文的回合不运行该步骤（`hasAnswerText` 同时排除了只含标点或省略号的填充内容）。步骤在 selected-format 纠正循环结束之后运行，之后才发 `follow_ups` 事件，所以该事件仍在最终 token 之后、agent_end 之前。
 
-### D5：提示词写在 example 配置的 root 系统提示词
+### D5：已存的 suggest_follow_ups 工具对不再重放给模型
 
-`services/agent/config.example.yaml` 的 `agents.confucius.system_prompt` 是现成的提示词位置：新增 Clarification 与 Follow-up Suggestions 两段。不新增配置键；代码中的工具描述只保留与调用时机和参数形态相关的说明，并与提示词保持一致。
+`MessagesToAgentMessagesIndexed` 在占位行分支跳过 `suggest_follow_ups`：早期版本落库的工具对仍留在 MySQL 和历史接口里（D3 保留被接受的那一对），但不再进入模型上下文。主循环已经不提供这个工具，继续重放只会让模型模仿一种已被移除的行为并触发 unknown-tool 失败。同一历史中的 `clarification` 工具对照常重放。部署后的第一个 turn 因此有一次性的前缀变化。
+
+### D6：提示词只保留 clarification 段
+
+`services/agent/config.example.yaml` 的 `agents.confucius.system_prompt` 是现成的提示词位置：新增 Clarification 一段，说明何时调用。Follow-up Suggestions 段随 D4 一并移除；代码里的 `SuggestFollowUpsDescription` 只在步骤请求的 tools[] 中出现，描述该工具的用途。不新增配置键。
 
 ## Risks / Trade-offs
 
-- [旧配置的 root 提示词不含新指引，模型可能不在回答末尾调用 suggest_follow_ups] → 与既有的提示词依赖一致：该 turn 没有建议，不影响正文；发布时同步更新 Nacos 中的 `blowball-agent.yaml`。
+- [每个成功回答多一次模型请求，`follow_ups`/`done` 与会话释放都要等它返回] → 复用对话前缀命中缓存；步骤有 30s 上限且任何失败都只表现为“这一轮没有建议”，不影响正文。这是用户在“收尾调用”与“程序化步骤”之间明确选择的后者。
+- [建议不再落库，刷新页面后消失] → 已确认接受。前端需在回合结束用历史替换实时分段时把最后一条建议卡留在内存里，否则卡片会在回复结束的瞬间消失；这属于前端仓库的改动。
+- [模型在步骤中以文本回答而不调用工具] → 该 turn 没有建议。未使用 `tool_choice` 强制：客户端尚不支持，且网关兼容性未知。
+- [旧配置的 root 提示词不含 Clarification 段] → 与既有提示词依赖一致；发布时同步更新 Nacos 中的 `blowball-agent.yaml`。
 - [历史接口按页过滤后单页条数可能少于 page_size] → `next_page_token` 不受影响，客户端以 token 判断是否还有下一页。
 - [内部工具调用失败时用户看不到错误卡] → 失败结果只回给模型，由其在后续 round 修正；记录仍可在 `tool_calls` 中审计，历史接口同样省略这类调用。
 
 ## Migration Plan
 
-发布并重启 api 与 agent 服务（历史过滤在 api 侧，事件标记在 agent 侧）。无数据库、缓存或配置字段迁移；root 提示词需随 `blowball-agent.yaml` 同步。回滚为恢复旧二进制：已写入的 `internal` 标记只是事件 meta 中的附加字段，旧版本会把它当作普通工具事件下发。
+发布并重启 api 与 agent 服务（历史过滤在 api 侧，事件标记与后续建议步骤在 agent 侧）。无数据库、缓存或配置字段迁移；root 提示词需随 `blowball-agent.yaml` 同步。回滚为恢复旧二进制：已写入的 `internal` 标记只是事件 meta 中的附加字段，旧版本会把它当作普通工具事件下发。
 
 ## Open Questions
 
-无。模型未调用时的程序补调明确不做。
+无。

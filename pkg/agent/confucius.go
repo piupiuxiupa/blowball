@@ -34,12 +34,12 @@ type Confucius struct {
 	coordinator *spawnCoordinator
 	plan        *planLedger
 	// userInteractionsEnabled is true only for an interactive root turn. The
-	// followUps slice is reset at Run start and replaced by each valid call;
-	// followUpsCallID is that latest valid call's tool_call_id ("" until one is
-	// accepted), how the loop recognises the turn's closing call.
+	// followUps slice holds the questions harvested by the turn's end-of-turn
+	// follow-up pass; followUpsTools is that pass's tools[] (nil when the pass
+	// is not available).
 	userInteractionsEnabled bool
 	followUps               []string
-	followUpsCallID         string
+	followUpsTools          []byte
 	// sources is reset for every interactive Run and records only root-dispatched
 	// successful MCP/webfetch results used by cite_sources.
 	sources       *sourceLedger
@@ -97,6 +97,12 @@ func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 	if err != nil {
 		return nil, fmt.Errorf("agent: build confucius tools: %w", err)
 	}
+	var followUpsTools []byte
+	if interactive {
+		if followUpsTools, err = buildFollowUpsToolsJSON(); err != nil {
+			return nil, fmt.Errorf("agent: build follow-up tools: %w", err)
+		}
+	}
 	maxRounds := cfg.MaxRounds
 	if maxRounds <= 0 {
 		maxRounds = config.DefaultAgentMaxRounds()
@@ -109,6 +115,7 @@ func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 		coordinator:             coordinator,
 		plan:                    &planLedger{},
 		userInteractionsEnabled: interactive,
+		followUpsTools:          followUpsTools,
 		toolsJSON:               toolsJSON,
 		toolsIsNotNil:           len(toolsJSON) > 0 && string(toolsJSON) != "null",
 		maxRounds:               maxRounds,
@@ -215,7 +222,6 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	c.coordinator.meta = tmeta
 	c.plan = &planLedger{}
 	c.followUps = nil
-	c.followUpsCallID = ""
 	c.sources = nil
 	if c.userInteractionsEnabled {
 		c.sources = &sourceLedger{catalog: provenanceSourceCatalogFromContext(ctx)}
@@ -282,7 +288,6 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		}
 
 		mismatch := newArtifactFormatMismatch(inspection)
-		c.followUps = nil
 		canCorrect := !artifactGate.correctionUsed && roundIndex+1 < c.maxRounds && c.toolsIsNotNil
 		if !canCorrect {
 			event := stream.AgentErrorEvent(c.Name(), mismatch.Error(), ArtifactFormatMismatchCode)
@@ -518,27 +523,6 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			break
 		}
 
-		// Closing follow-up call: the final answer and its suggest_follow_ups
-		// call arrived in one response. End the turn here — no further model
-		// request, so nothing can follow the answer — unless the selected-format
-		// gate still demands a correction. Like an accepted clarification, the
-		// closing round consumes no further round and appends no tool budget.
-		answer := result.Content
-		if answer == "" {
-			answer = assistantText
-		}
-		if c.followUpsCloseTurn(resp, answer) {
-			finalContent = answer
-			correct, gateErr := enforceArtifactFormat(i)
-			if gateErr != nil {
-				return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
-			}
-			if !correct {
-				break
-			}
-			appendToolBudget(resp.ToolCalls, i+1)
-			continue
-		}
 		appendToolBudget(resp.ToolCalls, i+1)
 
 		// Between-rounds context-pressure seam (context-compaction, mid-turn
@@ -713,7 +697,17 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	// continues; a second overflow reaches the ordinary error branch above and
 	// terminates the turn.
 
-	if !awaitingClarification && len(c.followUps) > 0 {
+	// Follow-up suggestions (interactive turns only): once a natural final
+	// answer exists, one temporary pass asks the model for follow-up
+	// questions. It runs here, before agent_end, so the single follow_ups
+	// event still follows the final tokens. A capped turn has no natural
+	// answer to suggest from.
+	if !capped && !awaitingClarification && c.userInteractionsEnabled && hasAnswerText(finalContent) {
+		if err := c.collectFollowUps(ctx, round, finalContent, &total, byAgent); err != nil {
+			return finalContent, total, buildBreakdown(byAgent, tmeta), err
+		}
+	}
+	if len(c.followUps) > 0 {
 		if !hub.SendCtx(ctx, stream.FollowUpsEvent(c.Name(), c.followUps)) {
 			return finalContent, total, buildBreakdown(byAgent, tmeta), ctx.Err()
 		}
@@ -778,9 +772,8 @@ func (c *Confucius) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub
 		}
 	}
 
-	// Interaction calls are deterministic pre-dispatch phases. In particular,
-	// clarification is rejected before any parallel registry/sub-agent side effect
-	// can start, and same-round follow-ups overwrite in model response order.
+	// Clarification is a deterministic pre-dispatch phase: it is rejected
+	// before any parallel registry/sub-agent side effect can start.
 	executionCalls := make([]ToolCall, 0, len(remaining))
 	for _, tc := range remaining {
 		if _, exists := eventFailed[tc.ID]; exists {
@@ -788,10 +781,6 @@ func (c *Confucius) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub
 		}
 		if c.userInteractionsEnabled && tc.Function.Name == ClarificationTool {
 			results[tc.ID] = c.dispatchClarificationCall(ctx, tc, hub, responseCallCount == 1)
-			continue
-		}
-		if c.userInteractionsEnabled && tc.Function.Name == SuggestFollowUpsTool {
-			results[tc.ID] = c.dispatchSuggestFollowUpsCall(ctx, tc, hub)
 			continue
 		}
 		if c.userInteractionsEnabled && tc.Function.Name == CiteSourcesTool {

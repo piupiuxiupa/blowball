@@ -3,6 +3,7 @@ package turn
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lush/blowball/pkg/agent"
@@ -17,7 +18,12 @@ type usageLLM struct {
 	usage agent.Usage
 }
 
-func (f usageLLM) StreamChat(_ context.Context, _ agent.LLMRequest, onToken func(string) error, _ func(string) error) (agent.LLMResponse, error) {
+func (f usageLLM) StreamChat(_ context.Context, req agent.LLMRequest, onToken func(string) error, _ func(string) error) (agent.LLMResponse, error) {
+	// The end-of-turn follow-up pass (the only request offering
+	// suggest_follow_ups) offers no suggestions in this test.
+	if strings.Contains(string(req.Tools), agent.SuggestFollowUpsTool) {
+		return agent.LLMResponse{FinishReason: "stop"}, nil
+	}
 	if err := onToken("answer"); err != nil {
 		return agent.LLMResponse{}, err
 	}

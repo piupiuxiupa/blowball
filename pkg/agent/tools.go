@@ -92,14 +92,20 @@ func combineRegularAndRootTools(regularJSON []byte, interactive bool) ([]byte, e
 				Name: ClarificationTool, Description: ClarificationDescription, Parameters: clarificationArgsSchema,
 			}},
 			openAITool{Type: "function", Function: openAIToolFunc{
-				Name: SuggestFollowUpsTool, Description: SuggestFollowUpsDescription, Parameters: suggestFollowUpsArgsSchema,
-			}},
-			openAITool{Type: "function", Function: openAIToolFunc{
 				Name: CiteSourcesTool, Description: CiteSourcesDescription, Parameters: citeSourcesArgsSchema,
 			}},
 		)
 	}
 	return json.Marshal(regular)
+}
+
+// buildFollowUpsToolsJSON renders the tools[] of the end-of-turn follow-up
+// pass. suggest_follow_ups is the only tool offered there, so the appended
+// instruction cannot be answered with any other call.
+func buildFollowUpsToolsJSON() ([]byte, error) {
+	return json.Marshal(openAIToolList{{Type: "function", Function: openAIToolFunc{
+		Name: SuggestFollowUpsTool, Description: SuggestFollowUpsDescription, Parameters: suggestFollowUpsArgsSchema,
+	}}})
 }
 
 // buildRegularToolsJSON renders the OpenAI tools[] for an agent's plain tools

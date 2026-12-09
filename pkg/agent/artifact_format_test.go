@@ -364,7 +364,7 @@ func TestConfucius_ArtifactIntentAndCorrectionUseModelConnection(t *testing.T) {
 	_, _, _, _, err = runConfuciusAndCollectContext(t, c, []Message{{Role: "user", Content: "write a report"}}, ctx)
 	require.NoError(t, err)
 	configs, _ := factory.resolved()
-	require.Len(t, configs, 3, "initial reply + needs_artifact + correction")
+	require.Len(t, configs, 4, "initial reply + needs_artifact + correction + follow-up pass")
 	for _, cfg := range configs {
 		assert.Equal(t, "https://artifact.models.test/v1", cfg.BaseURL)
 		assert.Equal(t, "sk-artifact-model", cfg.APIKey)
@@ -512,11 +512,12 @@ func TestConfucius_ArtifactIntentRawCaptureAndUsage(t *testing.T) {
 	_, _, usage, breakdown, err := runConfuciusAndCollectContext(t, c,
 		[]Message{{Role: "user", Content: "2+2?"}}, artifactTurnContext("pdf", validator))
 	require.NoError(t, err)
-	assert.Equal(t, 32, usage.TotalTokens)
-	assert.Equal(t, 32, breakdown.ByAgent["Confucius"].TotalTokens)
-	assert.Equal(t, 11, breakdown.LastRoundContextTokens)
+	// 11 (main) + 21 (intent) + 11 (follow-up pass): the pass is real spend.
+	assert.Equal(t, 43, usage.TotalTokens)
+	assert.Equal(t, 43, breakdown.ByAgent["Confucius"].TotalTokens)
+	assert.Equal(t, 11, breakdown.LastRoundContextTokens, "the pass is a side request, not a round")
 	records := sink.snapshot()
-	assert.Len(t, records, 4, "main and intent calls each produce request/response raw capture rows")
+	assert.Len(t, records, 6, "main, intent and follow-up calls each produce request/response raw capture rows")
 	for _, record := range records {
 		assert.Equal(t, "Confucius", record.Agent)
 		assert.Equal(t, "gpt-test", record.Model)

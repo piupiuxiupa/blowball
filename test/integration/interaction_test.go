@@ -209,24 +209,20 @@ func TestClarificationTurn_QueuePumpsAnswerAfterTerminalPersistence(t *testing.T
 	assert.Equal(t, "clarify-queue", calls[0].ToolCallID)
 }
 
-func TestFollowUpsTurn_ClosingCallEndsTurnWithoutExtraModelRound(t *testing.T) {
-	const recorded = `{"status":"recorded","questions":["Next?","Deeper?"]}`
+func TestFollowUpsTurn_ProgramDrivenPassIsNeverPersisted(t *testing.T) {
 	llm := newScriptedLLMClient(
-		scriptedLLMResponse{
-			tokens:       []string{"Answer"},
-			content:      "Answer",
-			finishReason: "tool_calls",
-			toolCalls: []agent.ToolCall{{
-				ID:       "follow-1",
-				Function: agent.ToolCallFunction{Name: agent.SuggestFollowUpsTool, Arguments: `{"questions":[" Next? ","Deeper?"]}`},
-			}},
-		},
+		scriptedLLMResponse{tokens: []string{"Answer"}, content: "Answer", finishReason: "stop"},
+	).withFollowUpResponses(
+		scriptedLLMResponse{finishReason: "tool_calls", toolCalls: []agent.ToolCall{{
+			ID:       "follow-1",
+			Function: agent.ToolCallFunction{Name: agent.SuggestFollowUpsTool, Arguments: `{"questions":[" Next? ","Deeper?"]}`},
+		}}},
 	)
 	env := newTestEnv(t, llm)
 	token := authToken(t, defaultUserID)
 
-	// The answer and its suggest_follow_ups call arrive in one response: the
-	// call closes the turn, so nothing can follow the answer.
+	// The answer ends naturally; the program then appends one temporary user
+	// message that triggers the suggest_follow_ups call.
 	first := env.postMessage(`{"content":"Summarize activity"}`, token)
 	require.Equal(t, http.StatusOK, first.Code, "body: %s", first.Body.String())
 	runID := first.Header().Get("X-Run-Id")
@@ -235,44 +231,47 @@ func TestFollowUpsTurn_ClosingCallEndsTurnWithoutExtraModelRound(t *testing.T) {
 	assert.Equal(t, []string{
 		stream.EventAgentStart, stream.EventToken, stream.EventFollowUps, stream.EventAgentEnd, stream.EventDone,
 	}, types)
+	assert.Equal(t, "Answer", payloads[1]["content"])
 	assert.Equal(t, `{"questions":["Next?","Deeper?"]}`, payloads[2]["content"])
-	require.Len(t, llm.turnRequests(), 1, "the closing call must not add a model round")
 
-	// The tool pair is still recorded for history and the next turn's transcript.
-	env.waitForPersistedTurn(t, defaultSessionID, 3)
+	// One main-loop round, then one pass on the finished conversation.
+	require.Len(t, llm.turnRequests(), 1)
+	passes := llm.followUpRequests()
+	require.Len(t, passes, 1)
+	instruction := passes[0].Messages[len(passes[0].Messages)-1]
+	assert.Equal(t, model.RoleUser, instruction.Role)
+	assert.Equal(t, agent.FollowUpsInstruction, instruction.Content)
+	answer := passes[0].Messages[len(passes[0].Messages)-2]
+	assert.Equal(t, model.RoleAssistant, answer.Role)
+	assert.Equal(t, "Answer", answer.Content)
+
+	// Nothing of the exchange is stored: no user row for the instruction, no
+	// placeholder, no tool_calls row — only the question and the answer.
+	env.waitForPersistedTurn(t, defaultSessionID, 2)
 	rows, err := env.mysqlFake.ListMessages(context.Background(), defaultSessionID)
 	require.NoError(t, err)
-	require.Len(t, rows, 3)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "Summarize activity", rows[0].Content)
+	assert.Equal(t, model.EventTypeMessage, rows[1].EventType)
 	assert.Equal(t, "Answer", rows[1].Content)
-	assert.Equal(t, model.EventTypeToolCall, rows[2].EventType)
 	calls, err := env.mysqlFake.ListToolCalls(context.Background(), defaultSessionID)
 	require.NoError(t, err)
-	require.Len(t, calls, 1)
-	assert.Equal(t, "follow-1", calls[0].ToolCallID)
-	assert.Equal(t, recorded, calls[0].Result)
+	assert.Empty(t, calls)
 
-	// History keeps the pair so clients can rebuild the suggestions card.
 	history := env.getSessionMessages(defaultSessionID, "", token)
 	require.Equal(t, http.StatusOK, history.Code, "body: %s", history.Body.String())
+	assert.NotContains(t, history.Body.String(), agent.SuggestFollowUpsTool)
 	var historyResp struct {
-		Messages []struct {
-			EventType string           `json:"event_type"`
-			ToolCalls []model.ToolCall `json:"tool_calls"`
-		} `json:"messages"`
+		Messages []json.RawMessage `json:"messages"`
 	}
 	require.NoError(t, json.Unmarshal(history.Body.Bytes(), &historyResp))
-	require.Len(t, historyResp.Messages, 3)
-	assert.Equal(t, model.EventTypeToolCall, historyResp.Messages[2].EventType)
-	require.Len(t, historyResp.Messages[2].ToolCalls, 1)
-	assert.Equal(t, recorded, historyResp.Messages[2].ToolCalls[0].Result)
+	require.Len(t, historyResp.Messages, 2)
 
-	// The internal pair stays in the run log and is skipped on replay.
+	// The run log holds no tool events either, so a replay shows exactly the
+	// live sequence.
 	entries, err := env.redisSvc.RunStore().ReadEvents(context.Background(), runID, "", 0)
 	require.NoError(t, err)
-	require.Len(t, entries, 7)
-	assert.True(t, stream.IsInternal(entries[2].Event))
-	assert.True(t, stream.IsInternal(entries[3].Event))
-
+	require.Len(t, entries, len(types))
 	req := httptest.NewRequest(http.MethodGet,
 		"/api/v1/sessions/"+defaultSessionID+"/turns/"+runID+"/events", nil)
 	req.Header.Set("Authorization", "Bearer "+token)

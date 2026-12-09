@@ -7,21 +7,34 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/stream"
+	"go.uber.org/zap"
 )
 
 const (
 	// ClarificationTool ends an interactive root turn with a structured question.
 	ClarificationTool = "clarification"
-	// SuggestFollowUpsTool records follow-up questions for an interactive root turn.
+	// SuggestFollowUpsTool is offered by exactly one request — the temporary
+	// end-of-turn pass (see collectFollowUps) — and never by the main loop.
 	SuggestFollowUpsTool = "suggest_follow_ups"
 
 	ClarificationDescription    = "End the current interactive turn with a structured question when material ambiguity prevents safe progress and a wrong guess would waste real work or cause an unwanted result. Provide 2-4 distinct answer options. This must be the only tool call in the assistant response; do not combine it with other work. The user answers in a new message."
-	SuggestFollowUpsDescription = "Record 1-3 concise, relevant follow-up questions the user might ask next. Call it exactly once, in the SAME response as your complete final answer: write the whole answer first, then emit suggest_follow_ups as the ONLY tool call of that response. That call ends the turn, so nothing may follow it. The latest valid call replaces earlier suggestions. Do not use it when clarification is needed or the turn is ending in an error."
+	SuggestFollowUpsDescription = "Record 1-3 concise follow-up questions the user might ask next about the assistant's answer above."
 )
+
+// FollowUpsInstruction is the temporary user message that triggers the
+// end-of-turn follow-up pass. It exists only inside that one request: it is
+// never streamed, never persisted, and never replayed to the model.
+const FollowUpsInstruction = "Suggest 1-3 concise follow-up questions the user would plausibly ask next about your answer above. Call suggest_follow_ups exactly once with them, and write nothing else."
+
+// followUpsTimeout bounds the end-of-turn follow-up pass. Suggestions are a
+// best-effort extra: a slow model must never hold the finished answer.
+var followUpsTimeout = 30 * time.Second
 
 const clarificationArgsSchemaJSON = `{
   "type": "object",
@@ -187,46 +200,72 @@ func (c *Confucius) dispatchClarificationCall(ctx context.Context, tc ToolCall, 
 	return result
 }
 
-func (c *Confucius) dispatchSuggestFollowUpsCall(ctx context.Context, tc ToolCall, hub stream.EventHub) toolResult {
-	args, err := parseSuggestFollowUpsArgs(tc.Function.Arguments)
-	if err != nil {
-		return c.emitPreDispatchResult(ctx, hub, tc, toolResult{content: err.Error(), isError: true})
+// collectFollowUps runs the turn's follow-up pass: the finished conversation
+// plus FollowUpsInstruction is sent with suggest_follow_ups as the only tool,
+// and the model's call is harvested. Nothing else survives the pass — its
+// tokens are never streamed, its exchange is never persisted, and it never
+// enters a later request. A model that answers in text, calls invalidly, or
+// fails simply yields no suggestions; only cancellation of the turn itself is
+// reported, as the turn's error.
+func (c *Confucius) collectFollowUps(ctx context.Context, transcript []Message, answer string, total *Usage, byAgent map[string]Usage) error {
+	passCtx, cancel := context.WithTimeout(ctx, followUpsTimeout)
+	defer cancel()
+
+	messages := make([]Message, 0, len(transcript)+2)
+	messages = append(messages, withSystem(c.cfg.SystemPrompt, transcript)...)
+	// The pass must see the answer it suggests for. The transcript normally
+	// ends with it; an endpoint that leaves Content empty makes the loop treat
+	// the response as empty and append nothing, so the answer is added here.
+	if last := len(messages) - 1; last >= 0 && messages[last].Role == "assistant" {
+		messages[last].Content = answer
+	} else {
+		messages = append(messages, Message{Role: "assistant", Content: answer})
 	}
-	content, err := json.Marshal(struct {
-		Status    string   `json:"status"`
-		Questions []string `json:"questions"`
-	}{Status: "recorded", Questions: args.Questions})
+	messages = append(messages, Message{Role: "user", Content: FollowUpsInstruction})
+
+	resp, err := c.client.StreamChat(passCtx, LLMRequest{
+		Model:               c.turn.Model,
+		Messages:            messages,
+		Tools:               c.followUpsTools,
+		MaxCompletionTokens: c.turn.MaxCompletionTokens,
+		Thinking:            c.turn.Thinking,
+		ReasoningEffort:     c.turn.ReasoningEffort,
+	}, discardDeltas, discardDeltas)
+	// The pass is real spend even when it yields nothing.
+	total.Add(resp.Usage)
+	byAgent[c.Name()] = addUsage(byAgent[c.Name()], resp.Usage)
+
+	log := logger.FromContext(ctx).With(zap.String("op", "agent.follow_ups"))
 	if err != nil {
-		return c.emitPreDispatchResult(ctx, hub, tc, toolResult{content: err.Error(), isError: true})
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			log.Warn("follow-up pass aborted by turn cancellation", zap.Error(ctxErr))
+			return ctxErr
+		}
+		log.Warn("follow-up pass failed; turn completes without suggestions", zap.Error(err))
+		return nil
 	}
-	result := c.emitPreDispatchResult(ctx, hub, tc, toolResult{content: string(content)})
-	if !result.isError {
+	for _, call := range resp.ToolCalls {
+		if call.Function.Name != SuggestFollowUpsTool {
+			continue
+		}
+		args, err := parseSuggestFollowUpsArgs(call.Function.Arguments)
+		if err != nil {
+			log.Warn("follow-up call rejected; turn completes without suggestions", zap.Error(err))
+			return nil
+		}
 		c.followUps = append([]string(nil), args.Questions...)
-		c.followUpsCallID = tc.ID
+		return nil
 	}
-	return result
+	return nil
 }
 
-// followUpsCloseTurn reports whether a completed assistant round is the turn's
-// closing round: its only tool call is the latest accepted suggest_follow_ups
-// call and the response carries real answer text. The closing call ends the
-// turn without another model request, so nothing can follow the answer. Every
-// other call shape — beside other tools, without answer text, or invalid — is
-// only recorded and the loop goes on.
-func (c *Confucius) followUpsCloseTurn(resp LLMResponse, answer string) bool {
-	if c.followUpsCallID == "" || len(resp.ToolCalls) != 1 {
-		return false
-	}
-	call := resp.ToolCalls[0]
-	if call.ID != c.followUpsCallID || call.Function.Name != SuggestFollowUpsTool {
-		return false
-	}
-	return hasAnswerText(answer)
-}
+// discardDeltas swallows a streamed delta: the pass must never put a token of
+// its own on the wire.
+func discardDeltas(string) error { return nil }
 
-// hasAnswerText reports whether answer holds real answer text. Some models
-// attach filler-only content (a bare "...") to a tool-call response; that must
-// not pass for a final answer.
+// hasAnswerText reports whether answer holds real answer text: there is
+// nothing to suggest follow-ups for without it, and filler-only content (a bare
+// "...") must not pass for a final answer.
 func hasAnswerText(answer string) bool {
 	for _, r := range answer {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {

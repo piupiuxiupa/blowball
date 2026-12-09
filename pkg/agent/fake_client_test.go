@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"sync"
 
 	"github.com/lush/blowball/pkg/config"
@@ -17,6 +18,10 @@ type fakeLLMClient struct {
 	mu        sync.Mutex
 	responses []fakeResponse
 	calls     []LLMRequest
+	// followUpResponses scripts the end-of-turn follow-up pass and
+	// followUpCalls records only those pass requests (see StreamChat).
+	followUpResponses []fakeResponse
+	followUpCalls     []LLMRequest
 }
 
 type fakeResponse struct {
@@ -34,7 +39,46 @@ func newFake(responses ...fakeResponse) *fakeLLMClient {
 	return &fakeLLMClient{responses: responses}
 }
 
+// withFollowUpResponses queues scripted responses consumed by the end-of-turn
+// follow-up pass only. Returns the client for chaining.
+func (f *fakeLLMClient) withFollowUpResponses(responses ...fakeResponse) *fakeLLMClient {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.followUpResponses = append(f.followUpResponses, responses...)
+	return f
+}
+
+// isFollowUpPass reports whether req is the end-of-turn follow-up pass: the
+// only request that offers suggest_follow_ups.
+func isFollowUpPass(req LLMRequest) bool {
+	return strings.Contains(string(req.Tools), SuggestFollowUpsTool)
+}
+
+// streamFollowUpPass serves the follow-up pass from its own queue. A test that
+// scripted nothing gets a model that offered no suggestions, and the pass is
+// never recorded in calls — so the call-count and last-request assertions of
+// tests that do not care about suggestions keep describing the main loop.
+func (f *fakeLLMClient) streamFollowUpPass(_ context.Context, req LLMRequest) (LLMResponse, error) {
+	f.mu.Lock()
+	f.followUpCalls = append(f.followUpCalls, req)
+	resp := fakeResponse{finishReason: "stop"}
+	if len(f.followUpResponses) > 0 {
+		resp = f.followUpResponses[0]
+		f.followUpResponses = f.followUpResponses[1:]
+	}
+	f.mu.Unlock()
+	return LLMResponse{
+		FinishReason: resp.finishReason,
+		Content:      resp.content,
+		ToolCalls:    resp.toolCalls,
+		Usage:        resp.usage,
+	}, resp.err
+}
+
 func (f *fakeLLMClient) StreamChat(ctx context.Context, req LLMRequest, onToken func(string) error, onReasoning func(string) error) (LLMResponse, error) {
+	if isFollowUpPass(req) {
+		return f.streamFollowUpPass(ctx, req)
+	}
 	f.mu.Lock()
 	if len(f.responses) == 0 {
 		f.mu.Unlock()
@@ -100,6 +144,20 @@ func (f *fakeLLMClient) requestCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.calls)
+}
+
+// request returns the i-th main-loop request (0-based).
+func (f *fakeLLMClient) request(i int) LLMRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls[i]
+}
+
+// followUpRequests returns every follow-up pass request observed so far.
+func (f *fakeLLMClient) followUpRequests() []LLMRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]LLMRequest(nil), f.followUpCalls...)
 }
 
 func (f *fakeLLMClient) lastRequest() LLMRequest {

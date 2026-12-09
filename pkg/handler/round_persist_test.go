@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/stream"
 )
@@ -451,12 +452,71 @@ func TestBuildRoundFinalBatch_UserInteractionEventsOnlyPersistToolPairs(t *testi
 			assert.NotContains(t, row.Content, `"questions":["Next?"]`)
 		}
 
+		// Stored follow-up pairs are display-only history: the model's transcript
+		// keeps the answer and drops the pair.
 		reconstructed, err := MessagesToAgentMessages(batch.msgs, batch.calls)
 		require.NoError(t, err)
-		require.Len(t, reconstructed, 4) // user + assistant tool call + tool result + answer
-		assert.Equal(t, "Answer", reconstructed[3].Content)
-		assert.NotContains(t, reconstructed[3].Content, "Next?")
+		require.Len(t, reconstructed, 2) // user + answer
+		assert.Equal(t, model.RoleUser, reconstructed[0].Role)
+		assert.Equal(t, model.RoleAssistant, reconstructed[1].Role)
+		assert.Equal(t, "Answer", reconstructed[1].Content)
+		assert.Empty(t, reconstructed[1].ToolCalls)
 	})
+}
+
+// TestMessagesToAgentMessages_FollowUpPairsStayOutOfTheModelTranscript covers
+// turns stored before follow-up suggestions became a temporary end-of-turn
+// pass: their stored suggest_follow_ups pairs still render the history cards
+// but must never reach the model, which no longer offers the tool. A
+// clarification pair in the same session replays as before.
+func TestMessagesToAgentMessages_FollowUpPairsStayOutOfTheModelTranscript(t *testing.T) {
+	info := testTurnPersistInfo()
+	recorded := `{"status":"recorded","questions":["Next?"]}`
+	storedTurn, consumed := info.buildRoundFinalBatch(MergeEvents([]stream.StreamEvent{
+		stream.AgentStartEvent(stream.AgentConfucius),
+		stream.TokenEvent(stream.AgentConfucius, "Answer"),
+		stream.ToolCallEvent(stream.AgentConfucius, "follow", "suggest_follow_ups", json.RawMessage(`{"questions":["Next?"]}`)),
+		stream.ToolResultEvent(stream.AgentConfucius, "follow", recorded),
+		stream.FollowUpsEvent(stream.AgentConfucius, []string{"Next?"}),
+		stream.AgentEndEvent(stream.AgentConfucius),
+	}), 0, false, time.Now().UTC(), roundRenderOptions{terminal: true})
+	require.Equal(t, 6, consumed)
+	require.Len(t, storedTurn.calls, 1, "the stored pair itself stays available to the history view")
+
+	clarification := `{"status":"awaiting_user","question":"Pick?","options":["A","B"]}`
+	later := testTurnPersistInfo()
+	later.traceID = "trace-3"
+	clarifyTurn, _ := later.buildRoundFinalBatch(MergeEvents([]stream.StreamEvent{
+		stream.AgentStartEvent(stream.AgentConfucius),
+		stream.ToolCallEvent(stream.AgentConfucius, "clarify", "clarification", json.RawMessage(`{"question":"Pick?","options":["A","B"]}`)),
+		stream.ClarificationEvent(stream.AgentConfucius, "clarify", "Pick?", []string{"A", "B"}),
+		stream.ToolResultEvent(stream.AgentConfucius, "clarify", clarification),
+		stream.AgentEndEvent(stream.AgentConfucius),
+	}), 0, false, time.Now().UTC(), roundRenderOptions{terminal: true})
+
+	// Three stored turns in a row: the one with stored follow-ups, an ordinary
+	// question, and one that ended with a clarification.
+	rows := append([]model.Message{}, storedTurn.msgs...)
+	rows = append(rows, UserMessage("s", "trace-2", "second question", time.Unix(2, 0).UTC()))
+	rows = append(rows, clarifyTurn.msgs...)
+	calls := append([]model.ToolCall{}, storedTurn.calls...)
+	calls = append(calls, clarifyTurn.calls...)
+
+	reconstructed, err := MessagesToAgentMessages(rows, calls)
+	require.NoError(t, err)
+	require.Len(t, reconstructed, 6)
+	assert.Equal(t, []string{model.RoleUser, model.RoleAssistant, model.RoleUser, model.RoleUser, model.RoleAssistant, model.RoleTool},
+		messageRoles(reconstructed))
+	assert.Equal(t, "Answer", reconstructed[1].Content, "the answer replays without its follow-up call")
+	assert.Empty(t, reconstructed[1].ToolCalls)
+	assert.Equal(t, "second question", reconstructed[2].Content)
+	require.Len(t, reconstructed[4].ToolCalls, 1, "clarification pairs still replay")
+	assert.Equal(t, "clarification", reconstructed[4].ToolCalls[0].Function.Name)
+	assert.Equal(t, clarification, reconstructed[5].Content)
+	for _, message := range reconstructed {
+		assert.NotEqual(t, "suggest_follow_ups", message.Name)
+		assert.NotContains(t, message.Content, `"questions":`)
+	}
 }
 
 func TestBuildRoundFinalBatch_CiteSourcesReplay(t *testing.T) {
@@ -518,4 +578,12 @@ func TestMessagesToAgentMessages_ClarificationAnswerReplaysOnlyToolPair(t *testi
 			assert.NotContains(t, message.Content, "awaiting_user")
 		}
 	}
+}
+
+func messageRoles(messages []agent.Message) []string {
+	roles := make([]string, 0, len(messages))
+	for _, message := range messages {
+		roles = append(roles, message.Role)
+	}
+	return roles
 }

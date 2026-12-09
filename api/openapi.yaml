@@ -45,10 +45,12 @@ info:
     `suggest_follow_ups` and `cite_sources` no longer send `tool_call` /
     `tool_result` events on the message or resume streams. Their calls are
     still recorded; `clarification` and `follow_ups` events are unchanged, and
-    the session message history omits `cite_sources` rows. A
-    `suggest_follow_ups` call that is the only tool call of the response
-    carrying the final answer now closes the turn: no further model output
-    follows the answer.
+    the session message history omits `cite_sources` rows. Follow-up
+    suggestions now come from a program-driven end-of-turn pass: after the
+    final answer the backend appends a temporary user instruction and sends
+    one request that offers only `suggest_follow_ups`. That exchange is never
+    streamed or persisted, so `follow_ups` is a live-only event — suggestions
+    are not part of the session history and are gone after a reload.
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -853,8 +855,9 @@ components:
         (`clarification`, `suggest_follow_ups`, `cite_sources`) never send
         `tool_call`/`tool_result` on the stream: their pairs are recorded in
         history only. In history, an accepted clarification result is canonical
-        `{"status":"awaiting_user","question":...,"options":[...]}` JSON and an
-        accepted suggest_follow_ups result is `{"status":"recorded","questions":[...]}` JSON. The status envelope is the sole channel for a registry-tool
+        `{"status":"awaiting_user","question":...,"options":[...]}` JSON; turns
+        stored before 1.8.0 may still carry an accepted suggest_follow_ups
+        result of `{"status":"recorded","questions":[...]}` JSON. The status envelope is the sole channel for a registry-tool
         failure: no `agent_error` event is emitted for tool errors (the frontend
         renders tool errors from `content`'s `status` field).
       properties:
@@ -952,13 +955,15 @@ components:
       type: object
       required: [type, agent, content]
       description: |
-        Latest accepted root follow-up suggestions, emitted once after the
-        successful final response's tokens and before agent_end/done. The model
-        issues the call in the same response as its final answer, as that
-        response's only tool call; such a closing call ends the turn. The event
-        is replayable but not persisted as an additional message row; history
-        reconstructs the suggestions from the suggest_follow_ups tool pair,
-        whose tool_call/tool_result events are internal and never sent.
+        Latest accepted root follow-up suggestions, emitted once after a
+        successful final answer's tokens and before agent_end/done. They come
+        from a program-driven end-of-turn pass: the backend appends a temporary
+        user instruction to the finished conversation and sends one request
+        that offers only `suggest_follow_ups`. The event is replayable within
+        the run's retention window, but nothing about it is persisted: it is
+        not part of the session history and is gone after a reload. (History
+        rows of turns stored before 1.8.0 may still carry a
+        `suggest_follow_ups` tool pair.)
       properties:
         type: {type: string, enum: [follow_ups]}
         agent: {type: string, description: Root orchestrator label (normally Confucius).}
@@ -2710,7 +2715,8 @@ paths:
         `clarification` and `suggest_follow_ups` tool pairs are returned only
         when accepted (result status `awaiting_user` / `recorded`) so clients
         can rebuild their interaction cards; rejected or pending calls of those
-        tools are omitted too.
+        tools are omitted too. New turns no longer store `suggest_follow_ups`
+        pairs — follow-up suggestions are live-only.
       parameters:
         - name: session_id
           in: path

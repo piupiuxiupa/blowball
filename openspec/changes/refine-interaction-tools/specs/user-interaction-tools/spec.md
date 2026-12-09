@@ -1,5 +1,36 @@
 ## MODIFIED Requirements
 
+### Requirement: 用户交互工具的可见性与参数契约
+
+系统 SHALL 为交互式 turn 的 root Confucius 合成 `clarification` 与 `suggest_follow_ups` 两个 function tools，并在 registry dispatch 前拦截。二者 SHALL NOT 注册进 `tool.Registry`，SHALL NOT 出现在动态子 Agent 或 scheduled turn 的任何请求中，也 SHALL NOT 要求 `agents.confucius.tools` 配置名称。
+
+`clarification` SHALL 出现在主循环的 tools[] 中。`suggest_follow_ups` SHALL NOT 出现在主循环的 tools[] 中，只 SHALL 出现在回合末后续建议步骤的那一次请求里，且是该请求唯一提供的工具；主循环中出现对该工具名的调用 SHALL 按不存在的工具处理。
+
+`clarification` SHALL 仅接受 `question` 和 `options`：question trim 后为 1–500 runes；options 为 2–4 个 trim 后非空且互不重复的字符串，每项最多 200 runes。`suggest_follow_ups` SHALL 仅接受 `questions` 数组，规范化为 trim、去重后的 1–3 个非空问题，每项最多 200 runes。两个 schema 均 SHALL 设置 `additionalProperties:false`。
+
+#### Scenario: 交互式 root 获得工具
+
+- **WHEN** 一个普通交互式 turn 构建 Confucius 的 tools[]
+- **THEN** tools[] 包含 clarification 而不包含 suggest_follow_ups，且不需要 registry 或 agents.tools 中存在同名条目
+
+#### Scenario: 后续建议步骤只提供一个工具
+
+- **WHEN** 回合末后续建议步骤发出模型请求
+- **THEN** 该请求的 tools[] 恰好只有 suggest_follow_ups
+
+#### Scenario: 子 Agent 与 scheduled turn 不可见
+
+- **WHEN** 系统构建动态子 Agent 或 scheduled turn 的工具列表
+- **THEN** 两类工具均不出现在 tools[] 中，模型伪造同名调用时只得到 unknown-tool 错误而不产生用户交互事件
+
+#### Scenario: 非法参数不中止 turn
+
+- **WHEN** clarification 参数未知、问题为空白、选项数量越界或重复
+- **THEN** 系统返回错误 tool result，不产生 clarification 事件，不设置 awaiting 状态，并允许模型在后续 round 修正
+
+- **WHEN** 后续建议步骤中 suggest_follow_ups 的调用规范化后为空或超过 3 条
+- **THEN** 该 turn 没有建议，不产生 follow_ups 事件，turn 照常完成
+
 ### Requirement: 澄清在当前 turn 结束后由新消息回答
 
 接受的 clarification SHALL 发出事件类型为 `clarification` 且 content 为规范化 `{question,options}` JSON 的事件。其 tool_call 与包含 `{status:"awaiting_user",question,options}` 的 tool result 照常进入 run 事件流并带 `internal` 标记，SHALL NOT 下发给客户端。随后系统 SHALL 不再发起该 turn 的后续 LLM 请求，发出 agent_end 和正常 done，并在顶层 `done.meta.awaiting_clarification` 设置 true。其他 turn SHALL 省略该键。
@@ -23,58 +54,74 @@
 - **WHEN** turn 未接受 clarification 并正常完成
 - **THEN** done.meta 不包含 awaiting_clarification
 
-### Requirement: 后续建议在成功最终回复后发射一次
+### Requirement: 后续建议由回合末的程序化步骤产生
 
-每次有效的 suggest_follow_ups 调用 SHALL 将规范化列表保存到当前 root turn，后一次有效调用 SHALL 覆盖前一次；tool result SHALL 包含 `{status:"recorded",questions:[...]}`。
+每个成功的交互式 turn 在自然最终回答结束后 SHALL 运行且仅运行一次后续建议步骤：系统在已完成的对话（与主循环相同的 system 提示与上下文）末尾追加一条固定的 user 指令，并以 `suggest_follow_ups` 作为唯一提供的工具发出一次模型请求。模型响应对 suggest_follow_ups 的调用经参数校验后，其规范化问题列表 SHALL 成为该 turn 的建议。模型在该响应中输出的任何文本 SHALL NOT 进入事件流，该调用也 SHALL NOT 生成 tool result。
 
-收尾调用：当某个 assistant 响应中唯一的工具调用是被接受的 suggest_follow_ups 调用，且该响应带有真实正文（至少含一个字母或数字）时，系统 SHALL 在该调用的结果落地后结束本轮，SHALL NOT 再发起模型请求，SHALL NOT 追加 tool budget 状态，也 SHALL NOT 触发 round-cap wrap-up。selected-format gate 仍 SHALL 在结束前执行；若其要求纠正，循环 SHALL 带着已记录的建议继续。
+该步骤是临时的：追加的 user 指令、assistant 工具调用与工具结果 SHALL NOT 写入 `messages` 或 `tool_calls`，SHALL NOT 产生 tool_call/tool_result 事件，也 SHALL NOT 进入该 turn 或后续 turn 的任何其他模型请求。步骤的 token 用量 SHALL 计入 turn 用量，但 SHALL NOT 计为一个 round。
 
-其他形态的有效调用（与其他工具并行，或不带真实正文的独占调用）SHALL 只记录并继续循环；参数无效的调用 SHALL 返回错误 tool result 且不记录。只含标点或省略号的内容 SHALL NOT 视为真实正文。
+步骤 SHALL 有界：超时、请求失败、模型未调用工具或调用参数无效时，系统 SHALL 不发 follow_ups 事件并正常完成 turn，且 SHALL NOT 产生 agent_error；turn 自身在步骤进行中被取消时 SHALL 按取消结束。clarification 终态、错误、取消、round-cap wrap-up，或最终回答没有真实正文（至少一个字母或数字）的回合 SHALL NOT 运行该步骤。selected-format 纠正循环完成之后才 SHALL 运行该步骤。
 
-系统 SHALL 在成功最终回复的全部 token 之后、agent_end 和 done 之前，为最新列表发出且仅发出一个 `follow_ups` 事件，content 为 `{questions:[...]}` JSON。
+系统 SHALL 在最终回答的全部 token 之后、agent_end 和 done 之前，为最新列表发出且仅发出一个 `follow_ups` 事件，content 为 `{questions:[...]}` JSON。没有有效建议时 SHALL NOT 发空事件。
 
-没有有效建议时 SHALL NOT 发空事件。clarification 终态、错误、取消或其他异常终止 SHALL 抑制尚未发射的建议。
+历史重建 SHALL NOT 把已存储的 `suggest_follow_ups` 工具对重放给模型。
+
+#### Scenario: 回答后由程序触发建议
+
+- **WHEN** 交互式 turn 以自然最终回答结束
+- **THEN** 系统在回答之后追加一条 user 指令并发出一次只提供 suggest_follow_ups 的模型请求；主循环从未提供该工具
+- **AND** 模型的有效调用产生一个 follow_ups 事件，位于最终 token 之后、agent_end/done 之前
+
+#### Scenario: 步骤不留任何持久化痕迹
+
+- **WHEN** 后续建议步骤完成
+- **THEN** `messages` 没有该指令的用户行或占位行，`tool_calls` 没有该调用的记录，run 事件流没有对应的 tool_call/tool_result，断线重放与实时序列一致
+- **AND** 下一 turn 的模型请求不包含这段对话
+
+#### Scenario: 步骤无结果时静默降级
+
+- **WHEN** 模型以文本回答、调用了其他工具、调用参数无效、请求失败或超时
+- **THEN** turn 正常完成，不产生 follow_ups 事件，也不产生 agent_error
+
+#### Scenario: 取消落在步骤内
+
+- **WHEN** turn 在后续建议步骤进行中被取消
+- **THEN** turn 按取消结束，不产生 follow_ups 事件
+
+#### Scenario: 非正常终态不运行步骤
+
+- **WHEN** turn 以 clarification、错误、取消或 round-cap wrap-up 结束，或最终回答没有真实正文
+- **THEN** 系统不发出后续建议请求
+
+#### Scenario: 格式纠正之后才运行步骤
+
+- **WHEN** concrete output_format 的 turn 先给出不符格式的回答，经隐藏纠正后给出合规回答
+- **THEN** 后续建议步骤在纠正循环结束后运行一次，其请求携带纠正后的回答
 
 #### Scenario: 最终回复后展示建议
 
-- **WHEN** 模型先调用 suggest_follow_ups 并随后产生成功最终回复
+- **WHEN** 后续建议步骤的模型调用有效
 - **THEN** SSE 中最终 token 之后、agent_end/done 之前出现一个 follow_ups 事件，内容为服务端接受的 1–3 条问题
 
-#### Scenario: 收尾调用结束本轮
+#### Scenario: 旧 turn 的已存工具对只供展示
 
-- **WHEN** 模型在同一响应中写出最终回答，并且只发出一个有效的 suggest_follow_ups 调用
-- **THEN** 系统不再请求模型，最终 token 之后、agent_end/done 之前出现一个 follow_ups 事件，回答之后没有任何其他模型输出
-- **AND** 该调用不触发 round-cap wrap-up，即使它出现在最后一个允许的 round
-
-#### Scenario: 非收尾形态照旧继续
-
-- **WHEN** 建议调用与其他工具并行、响应没有真实正文（为空或只有 “...” 等填充），或调用参数无效
-- **THEN** 循环继续，模型得到 tool result 后继续生成；无效调用不产生 follow_ups 事件
-
-#### Scenario: 收尾调用仍经过格式校验
-
-- **WHEN** concrete output_format 的 turn 以收尾调用结束，而 selected-format gate 判定需要纠正
-- **THEN** 系统发出可恢复的 agent_error 并继续循环，纠正后的回答可以再次以收尾调用结束
-
-#### Scenario: 多次调用只展示最新列表
-
-- **WHEN** 同一 turn 两次有效调用 suggest_follow_ups
-- **THEN** 每个 tool result 返回当次规范化列表，但终轮只发一个包含第二次列表的 follow_ups 事件
+- **WHEN** 历史中存在早期版本落库的 suggest_follow_ups 工具对
+- **THEN** 历史消息接口照常返回被接受的那一对，而重建的模型上下文跳过它，同一历史中的 clarification 工具对照常重放
 
 #### Scenario: 澄清优先于建议
 
-- **WHEN** 一个 turn 已记录建议，随后接受 clarification
-- **THEN** 该 turn 不发 follow_ups 事件，并按 clarification 终态结束
+- **WHEN** 一个 turn 以 clarification 终态结束
+- **THEN** 该 turn 不发 follow_ups 事件
 
 ## ADDED Requirements
 
 ### Requirement: 内部工具事件只记录不下发
 
-clarification、suggest_follow_ups 与 cite_sources 的 tool_call/tool_result 事件 SHALL 带 `internal` 标记进入 run 事件流：round-final batch 持久化、transcript 重建与 Last-Event-ID 游标照常依赖它们，而面向客户端的事件流（首发响应与 resume 端点共用的订阅循环）SHALL NOT 写出这些事件。标记 SHALL 随事件本身保存，使从一次调用的 tool_call 与 tool_result 之间恢复的客户端仍能识别并跳过该 tool_result。被跳过的条目 SHALL 仍推进读游标，可见帧 SHALL 携带各自的条目 id。
+clarification 与 cite_sources 的 tool_call/tool_result 事件 SHALL 带 `internal` 标记进入 run 事件流：round-final batch 持久化、transcript 重建与 Last-Event-ID 游标照常依赖它们，而面向客户端的事件流（首发响应与 resume 端点共用的订阅循环）SHALL NOT 写出这些事件。标记 SHALL 随事件本身保存，使从一次调用的 tool_call 与 tool_result 之间恢复的客户端仍能识别并跳过该 tool_result。被跳过的条目 SHALL 仍推进读游标，可见帧 SHALL 携带各自的条目 id。
 
-仅交互式 root Confucius 自身发出的这三类工具事件 SHALL 被标记；其他 Agent 伪造同名工具的调用按现有 unknown-tool 失败正常显示，update_plan、spawn_subagent 与 registry 工具的事件不受影响。
+仅交互式 root Confucius 自身发出的内部工具事件 SHALL 被标记（suggest_follow_ups 现在只在被伪造调用时出现，其 unknown-tool 失败同样被标记）；其他 Agent 伪造同名工具的调用按现有 unknown-tool 失败正常显示，update_plan、spawn_subagent 与 registry 工具的事件不受影响。
 
-历史消息接口 SHALL 省略 cite_sources 的占位行；clarification 与 suggest_follow_ups 的工具对仅在被接受（规范化 result 的 status 为 `awaiting_user` / `recorded`）时 SHALL 保留，因为客户端依靠它们还原交互卡片；被拒绝或尚无结果的调用占位行 SHALL 省略。模型侧的历史恢复与 transcript 重建 SHALL 不受该过滤影响。
+历史消息接口 SHALL 省略 cite_sources 的占位行；clarification 与 suggest_follow_ups 的工具对仅在被接受（规范化 result 的 status 为 `awaiting_user` / `recorded`）时 SHALL 保留，因为客户端依靠它们还原交互卡片；被拒绝或尚无结果的调用占位行 SHALL 省略。模型侧的历史恢复 SHALL NOT 因该过滤丢行；transcript 重建对 suggest_follow_ups 工具对的处理见“后续建议由回合末的程序化步骤产生”。
 
 #### Scenario: 实时流不出现内部工具调用
 

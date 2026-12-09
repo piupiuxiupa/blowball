@@ -46,6 +46,11 @@ func (c *compactionBudgetLLM) StreamChat(
 ) (agent.LLMResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if isFollowUpPass(req) {
+		// The end-of-turn follow-up pass offers no suggestions in these tests
+		// and stays out of the main/summary accounting.
+		return agent.LLMResponse{FinishReason: "stop"}, nil
+	}
 	c.requests = append(c.requests, req)
 	if req.Model == scriptedTitleModel {
 		return agent.LLMResponse{Content: "Budget Test Title", FinishReason: "stop"}, nil

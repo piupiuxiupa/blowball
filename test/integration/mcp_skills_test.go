@@ -44,6 +44,12 @@ type scriptedLLM struct {
 
 func (s *scriptedLLM) StreamChat(ctx context.Context, req agent.LLMRequest, onToken func(string) error, onReasoning func(string) error) (agent.LLMResponse, error) {
 	s.mu.Lock()
+	if isFollowUpPass(req) {
+		// The end-of-turn follow-up pass is not part of these positional
+		// scripts: serve it without recording it or consuming a response.
+		s.mu.Unlock()
+		return agent.LLMResponse{FinishReason: "stop"}, nil
+	}
 	s.lastReq = req
 	s.requests = append(s.requests, req)
 	// The send-time title generation (title-generation-cadence) races the

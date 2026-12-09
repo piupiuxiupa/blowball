@@ -115,6 +115,10 @@ type scriptedLLMClient struct {
 	responses      []scriptedLLMResponse
 	titleResponses []scriptedLLMResponse
 	calls          []agent.LLMRequest
+	// followUpResponses scripts the end-of-turn follow-up pass and
+	// followUpCalls records only those pass requests (see StreamChat).
+	followUpResponses []scriptedLLMResponse
+	followUpCalls     []agent.LLMRequest
 }
 
 func newScriptedLLMClient(responses ...scriptedLLMResponse) *scriptedLLMClient {
@@ -134,7 +138,20 @@ func (c *scriptedLLMClient) withTitleResponses(resps ...scriptedLLMResponse) *sc
 func (c *scriptedLLMClient) StreamChat(ctx context.Context, req agent.LLMRequest, onToken func(string) error, onReasoning func(string) error) (agent.LLMResponse, error) {
 	c.mu.Lock()
 	var resp scriptedLLMResponse
-	if req.Model == scriptedTitleModel {
+	followUpPass := false
+	if isFollowUpPass(req) {
+		// The end-of-turn follow-up pass is a separate channel, like title
+		// generation: it is served from its own queue and is never recorded in
+		// calls. A test that scripted nothing sees a model that offered no
+		// suggestions, and call-count assertions keep describing the main loop.
+		followUpPass = true
+		c.followUpCalls = append(c.followUpCalls, req)
+		resp = scriptedLLMResponse{finishReason: "stop"}
+		if len(c.followUpResponses) > 0 {
+			resp = c.followUpResponses[0]
+			c.followUpResponses = c.followUpResponses[1:]
+		}
+	} else if req.Model == scriptedTitleModel {
 		if len(c.titleResponses) > 0 {
 			resp = c.titleResponses[0]
 			c.titleResponses = c.titleResponses[1:]
@@ -149,7 +166,9 @@ func (c *scriptedLLMClient) StreamChat(ctx context.Context, req agent.LLMRequest
 		resp = c.responses[0]
 		c.responses = c.responses[1:]
 	}
-	c.calls = append(c.calls, req)
+	if !followUpPass {
+		c.calls = append(c.calls, req)
+	}
 	c.mu.Unlock()
 
 	if resp.err != nil && !resp.errAfterTokens {
@@ -195,6 +214,28 @@ func (c *scriptedLLMClient) StreamChat(ctx context.Context, req agent.LLMRequest
 		ToolCalls:        resp.toolCalls,
 		Usage:            resp.usage,
 	}, nil
+}
+
+// isFollowUpPass reports whether req is the end-of-turn follow-up pass: the
+// only request that offers suggest_follow_ups.
+func isFollowUpPass(req agent.LLMRequest) bool {
+	return strings.Contains(string(req.Tools), agent.SuggestFollowUpsTool)
+}
+
+// withFollowUpResponses queues scripted responses consumed only by the
+// end-of-turn follow-up pass. Returns the client for chaining.
+func (c *scriptedLLMClient) withFollowUpResponses(resps ...scriptedLLMResponse) *scriptedLLMClient {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.followUpResponses = append(c.followUpResponses, resps...)
+	return c
+}
+
+// followUpRequests returns every follow-up pass request observed so far.
+func (c *scriptedLLMClient) followUpRequests() []agent.LLMRequest {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]agent.LLMRequest(nil), c.followUpCalls...)
 }
 
 // callCount returns the total number of StreamChat invocations observed.

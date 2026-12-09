@@ -58,19 +58,16 @@ func TestConfucius_RunFlagsInternalToolEvents(t *testing.T) {
 	tests := []struct {
 		name        string
 		interactive bool
-		wantTypes   []string
 		wantFlags   []bool
 	}{
 		{
-			name:        "interactive root hides the internal tool pair",
+			name:        "interactive root hides a forged internal tool call",
 			interactive: true,
-			wantTypes:   []string{stream.EventAgentStart, stream.EventToolCall, stream.EventToolResult, stream.EventFollowUps, stream.EventAgentEnd},
-			wantFlags:   []bool{false, true, true, false, false},
+			wantFlags:   []bool{false, true, true, false},
 		},
 		{
 			name:        "scheduled root keeps a forged call visible",
 			interactive: false,
-			wantTypes:   []string{stream.EventAgentStart, stream.EventToolCall, stream.EventToolResult, stream.EventAgentEnd},
 			wantFlags:   []bool{false, false, false, false},
 		},
 	}
@@ -78,6 +75,8 @@ func TestConfucius_RunFlagsInternalToolEvents(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			// The main loop no longer offers suggest_follow_ups: a call to it is
+			// a forged internal-tool name that fails as an unknown tool.
 			client := newFake(
 				fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
 					testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":["Next?"]}`),
@@ -90,8 +89,12 @@ func TestConfucius_RunFlagsInternalToolEvents(t *testing.T) {
 
 			events, _, _, _, err := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
 			require.NoError(t, err)
-			assert.Equal(t, tt.wantTypes, eventTypes(events))
+			assert.Equal(t, []string{
+				stream.EventAgentStart, stream.EventToolCall, stream.EventToolResult, stream.EventAgentEnd,
+			}, eventTypes(events))
 			assert.Equal(t, tt.wantFlags, internalFlags(events))
+			assert.Contains(t, eventsContent(events, stream.EventToolResult), "unknown tool")
+			assert.Empty(t, followUpsEvent(events), "a forged call must never become suggestions")
 		})
 	}
 }

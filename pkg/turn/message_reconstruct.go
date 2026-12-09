@@ -138,6 +138,12 @@ func MessagesToAgentMessagesIndexed(prior []model.Message, calls []model.ToolCal
 				if !ok || (c.Result == "" && c.Status != model.ToolCallStatusCompleted) {
 					continue // unpaired/pending: skipped like the legacy path
 				}
+				if c.Name == agent.SuggestFollowUpsTool {
+					// Follow-up suggestions are a temporary end-of-turn pass, not
+					// conversation: pairs stored by older turns stay in history for
+					// display but never reach the model, which no longer offers the tool.
+					continue
+				}
 				if state.turnTraceID == "" {
 					state.turnTraceID = msg.TraceID
 				}

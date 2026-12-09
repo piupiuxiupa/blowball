@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/modelcatalog"
@@ -271,41 +272,19 @@ func TestConfucius_NonExclusiveClarificationDoesNotStopLengthContinuation(t *tes
 	assert.Contains(t, eventsContent(events, stream.EventToolResult), "only tool call")
 }
 
-func TestConfucius_FollowUpsLatestValidCallWins(t *testing.T) {
-	client := newFake(
-		fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
-			testDispatchCall("follow-1", SuggestFollowUpsTool, `{"questions":[" First ","Second"]}`),
-			testDispatchCall("follow-2", SuggestFollowUpsTool, `{"questions":["Latest","Next"]}`),
-		}},
-		fakeResponse{tokens: []string{"Ans", "wer"}, content: "Answer", finishReason: "stop"},
-	)
-	events := runInteractionTurn(t, client)
-
-	assert.Equal(t, []string{
-		stream.EventAgentStart,
-		stream.EventToolCall,
-		stream.EventToolCall,
-		stream.EventToolResult,
-		stream.EventToolResult,
-		stream.EventToken,
-		stream.EventToken,
-		stream.EventFollowUps,
-		stream.EventAgentEnd,
-		stream.EventDone,
-	}, eventTypes(events))
-	assert.Equal(t, `{"status":"recorded","questions":["First","Second"]}`, events[3].Content)
-	assert.Equal(t, `{"status":"recorded","questions":["Latest","Next"]}`, events[4].Content)
-	assert.Equal(t, `{"questions":["Latest","Next"]}`, events[7].Content)
-	assert.Equal(t, "Answer", events[5].Content+events[6].Content)
+// answeredTurn is a scripted response that ends a turn with the streamed
+// final answer "Answer" and no tool calls.
+func answeredTurn() fakeResponse {
+	return fakeResponse{tokens: []string{"Ans", "wer"}, content: "Answer", finishReason: "stop"}
 }
 
 // followUpCall builds one valid suggest_follow_ups call.
 func followUpCall(id string) ToolCall {
-	return testDispatchCall(id, SuggestFollowUpsTool, `{"questions":["Next?"]}`)
+	return testDispatchCall(id, SuggestFollowUpsTool, `{"questions":[" Next? ","Deeper?"]}`)
 }
 
-// followUpsEvent returns the content of the turn's single follow_ups event, or
-// "" when none was emitted.
+// followUpsEvent returns the content of the turn's follow_ups event, or "" when
+// none was emitted.
 func followUpsEvent(events []stream.StreamEvent) string {
 	for _, event := range events {
 		if event.Type == stream.EventFollowUps {
@@ -315,104 +294,198 @@ func followUpsEvent(events []stream.StreamEvent) string {
 	return ""
 }
 
-func TestConfucius_FinalFollowUpCallEndsTurnWithoutAnotherModelCall(t *testing.T) {
-	client := newFake(
-		fakeResponse{
-			tokens:       []string{"Ans", "wer"},
-			content:      "Answer",
-			finishReason: "tool_calls",
-			toolCalls:    []ToolCall{testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":[" Next? ","Deeper?"]}`)},
-		},
-	)
-	c := newTestConfucius(t, client, nil)
+// followUpPassRequest returns the request of the turn's single follow-up pass.
+func followUpPassRequest(t *testing.T, client *fakeLLMClient) LLMRequest {
+	t.Helper()
+	calls := client.followUpRequests()
+	require.Len(t, calls, 1)
+	return calls[0]
+}
 
-	events, content, _, breakdown, err := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
+func TestConfucius_FollowUpPassRunsAfterFinalAnswer(t *testing.T) {
+	client := newFake(answeredTurn()).withFollowUpResponses(fakeResponse{
+		finishReason: "tool_calls",
+		toolCalls:    []ToolCall{followUpCall("follow")},
+		usage:        Usage{PromptTokens: 7, CompletionTokens: 3, TotalTokens: 10},
+	})
+	o := newTestOrchestrator(t, client)
+	hub := stream.NewHub(0)
+	defer hub.Close()
+
+	err := o.Handle(context.Background(), t.TempDir(), "user-1", []Message{{Role: "user", Content: "work"}}, hub, nil, ModelOverride{})
 
 	require.NoError(t, err)
-	assert.Equal(t, "Answer", content)
-	assert.Equal(t, 1, client.requestCount(), "the closing call must not be followed by another model request")
-	assert.False(t, breakdown.AwaitingClarification)
+	// The pass leaves no trace on the stream except the suggestions: no
+	// tool_call/tool_result pair and no token of its own.
+	events := drainInteractionEvents(hub)
 	assert.Equal(t, []string{
 		stream.EventAgentStart,
 		stream.EventToken,
 		stream.EventToken,
-		stream.EventToolCall,
-		stream.EventToolResult,
 		stream.EventFollowUps,
 		stream.EventAgentEnd,
+		stream.EventDone,
 	}, eventTypes(events))
-	assert.Contains(t, eventsContent(events, stream.EventToolResult), `"status":"recorded"`)
+	assert.Equal(t, `{"questions":["Next?","Deeper?"]}`, followUpsEvent(events))
+	assert.Equal(t, "Answer", strings.ReplaceAll(eventsContent(events, stream.EventToken), "\n", ""),
+		"the pass must not stream a token of its own")
+	// The pass is a side request: its real spend is folded into the turn usage.
+	done := events[len(events)-1]
+	usage, ok := done.Meta[stream.MetaUsage].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}, usage["total"])
+}
+
+func TestConfucius_FollowUpPassSendsTemporaryInstructionWithOnlyTheTool(t *testing.T) {
+	client := newFake(answeredTurn()).withFollowUpResponses(fakeResponse{
+		finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")},
+	})
+
+	runInteractionTurn(t, client)
+
+	main := client.request(0)
+	pass := followUpPassRequest(t, client)
+	assert.NotContains(t, string(main.Tools), SuggestFollowUpsTool, "the main loop must not offer the tool")
+	var tools openAIToolList
+	require.NoError(t, json.Unmarshal(pass.Tools, &tools))
+	assert.Equal(t, []string{SuggestFollowUpsTool}, openAIToolNames(tools))
+	assert.Equal(t, SuggestFollowUpsDescription, tools[0].Function.Description)
+
+	require.Len(t, pass.Messages, len(main.Messages)+2, "the finished conversation plus two messages")
+	assert.Equal(t, main.Messages, pass.Messages[:len(main.Messages)], "the pass reuses the conversation as it stood")
+	answer := pass.Messages[len(pass.Messages)-2]
+	assert.Equal(t, "assistant", answer.Role)
+	assert.Equal(t, "Answer", answer.Content)
+	instruction := pass.Messages[len(pass.Messages)-1]
+	assert.Equal(t, "user", instruction.Role)
+	assert.Equal(t, FollowUpsInstruction, instruction.Content)
+	assert.Equal(t, main.Model, pass.Model)
+	assert.Equal(t, main.MaxCompletionTokens, pass.MaxCompletionTokens)
+	assert.Equal(t, main.Thinking, pass.Thinking)
+	assert.Equal(t, main.ReasoningEffort, pass.ReasoningEffort)
+}
+
+func TestConfucius_FollowUpPassSeesAnswerWhenClientLeavesContentEmpty(t *testing.T) {
+	// Tokens stream, but the endpoint leaves the response Content empty: the
+	// turn's answer then lives only in the streamed accumulation.
+	client := newFake(fakeResponse{tokens: []string{"Answer"}, finishReason: "stop"}).
+		withFollowUpResponses(fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")}})
+
+	events := runInteractionTurn(t, client)
+
+	pass := followUpPassRequest(t, client)
+	assert.Equal(t, "Answer", pass.Messages[len(pass.Messages)-2].Content)
 	assert.Equal(t, `{"questions":["Next?","Deeper?"]}`, followUpsEvent(events))
 }
 
-func TestConfucius_FollowUpCallsThatDoNotEndTurn(t *testing.T) {
+func TestConfucius_FollowUpPassWithoutValidCallEmitsNothing(t *testing.T) {
 	tests := []struct {
-		name  string
-		first fakeResponse
+		name     string
+		response fakeResponse
 	}{
 		{
-			name:  "beside another tool",
-			first: fakeResponse{content: "partial", finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow"), testDispatchCall("read", "ping", `{}`)}},
+			name:     "model answers in text",
+			response: fakeResponse{tokens: []string{"must not stream"}, content: "must not stream", finishReason: "stop"},
 		},
 		{
-			name:  "without answer text",
-			first: fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")}},
+			name:     "call has invalid arguments",
+			response: fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":[]}`)}},
 		},
 		{
-			name:  "with filler-only content",
-			first: fakeResponse{content: "...", finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")}},
+			name:     "model calls another tool",
+			response: fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{testDispatchCall("read", "xizhi_read_file", `{}`)}},
 		},
 		{
-			name:  "with invalid arguments",
-			first: fakeResponse{content: "Answer", finishReason: "tool_calls", toolCalls: []ToolCall{testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":[]}`)}},
+			name:     "request fails",
+			response: fakeResponse{err: errors.New("boom")},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := newFake(tt.first, fakeResponse{content: "done", finishReason: "stop"})
+			client := newFake(answeredTurn()).withFollowUpResponses(tt.response)
 
 			events, content, _, _, err := runConfuciusAndCollect(t, newTestConfucius(t, client, nil), []Message{{Role: "user", Content: "work"}})
 
-			require.NoError(t, err)
-			assert.Equal(t, 2, client.requestCount(), "only the closing call shape may end the turn")
-			assert.Equal(t, "done", content)
-			if tt.name == "with invalid arguments" {
-				assert.Empty(t, followUpsEvent(events))
-				return
-			}
-			assert.Equal(t, `{"questions":["Next?"]}`, followUpsEvent(events))
+			require.NoError(t, err, "a fruitless pass must never fail the turn")
+			assert.Equal(t, "Answer", content)
+			assert.Empty(t, followUpsEvent(events))
+			assert.Equal(t, []string{
+				stream.EventAgentStart, stream.EventToken, stream.EventToken, stream.EventAgentEnd,
+			}, eventTypes(events))
 		})
 	}
 }
 
-func TestConfucius_FinalFollowUpCallSkipsRoundCapWrapUp(t *testing.T) {
-	client := newFake(fakeResponse{
-		content: "Answer", finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")},
-	})
-	reg := tool.NewRegistry()
-	c, err := NewConfucius(config.AgentConfig{
-		Name: "Confucius", SystemPrompt: "test", Tools: []string{}, MaxRounds: 1,
-	}, client, reg, testSpawnCoordinator(reg, nil), testTurn())
-	require.NoError(t, err)
+func TestConfucius_FollowUpPassSkippedWithoutNaturalFinalAnswer(t *testing.T) {
+	tests := []struct {
+		name        string
+		interactive bool
+		maxRounds   int
+		responses   []fakeResponse
+		wantCalls   int
+	}{
+		{
+			name:        "clarification",
+			interactive: true,
+			maxRounds:   5,
+			responses: []fakeResponse{{finishReason: "tool_calls", toolCalls: []ToolCall{
+				testDispatchCall("clarify", ClarificationTool, `{"question":"Pick","options":["A","B"]}`),
+			}}},
+			wantCalls: 1,
+		},
+		{
+			name:        "turn fails",
+			interactive: true,
+			maxRounds:   5,
+			responses:   []fakeResponse{{err: errors.New("boom")}},
+			wantCalls:   1,
+		},
+		{
+			name:        "model returns nothing",
+			interactive: true,
+			maxRounds:   5,
+			responses:   []fakeResponse{{finishReason: "stop"}},
+			wantCalls:   1,
+		},
+		{
+			name:        "round cap wrap-up",
+			interactive: true,
+			maxRounds:   1,
+			responses: []fakeResponse{
+				{finishReason: "tool_calls", toolCalls: []ToolCall{testDispatchCall("read", "xizhi_read_file", `{}`)}},
+				{content: "wrapped", finishReason: "stop"},
+			},
+			wantCalls: 2,
+		},
+		{name: "scheduled root", interactive: false, maxRounds: 5, responses: []fakeResponse{answeredTurn()}, wantCalls: 1},
+	}
 
-	events, content, _, breakdown, err := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newFake(tt.responses...)
+			reg := tool.NewRegistry()
+			c, err := newConfucius(config.AgentConfig{
+				Name: "Confucius", SystemPrompt: "test", Tools: []string{}, MaxRounds: tt.maxRounds,
+			}, client, reg, testSpawnCoordinator(reg, nil), testTurn(), tt.interactive)
+			require.NoError(t, err)
 
-	require.NoError(t, err)
-	assert.Equal(t, "Answer", content)
-	assert.Equal(t, 1, client.requestCount(), "no wrap-up round may follow the closing call")
-	assert.False(t, breakdown.RoundCapped)
-	assert.Equal(t, `{"questions":["Next?"]}`, followUpsEvent(events))
-	assert.Equal(t, 1, countEventType(events, stream.EventAgentEnd))
+			events, _, _, _, _ := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
+
+			assert.Equal(t, tt.wantCalls, client.requestCount())
+			assert.Empty(t, client.followUpRequests())
+			assert.Empty(t, followUpsEvent(events))
+		})
+	}
 }
 
-func TestConfucius_FinalFollowUpCallStillRunsFormatGate(t *testing.T) {
+func TestConfucius_FollowUpPassRunsAfterFormatCorrection(t *testing.T) {
 	const wrong = "[draft](blowball://workspace/reports/report.html)"
 	const corrected = "[report](blowball://workspace/reports/report.docx)"
 	client := newFake(
-		fakeResponse{tokens: []string{wrong}, content: wrong, finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow-1")}},
-		fakeResponse{tokens: []string{corrected}, content: corrected, finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow-2")}},
-	)
+		fakeResponse{tokens: []string{wrong}, content: wrong, finishReason: "stop"},
+		fakeResponse{tokens: []string{corrected}, content: corrected, finishReason: "stop"},
+	).withFollowUpResponses(fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")}})
 	validator := &fakeArtifactValidator{results: []artifactValidatorResult{
 		{inspection: mismatchArtifactInspection("docx")},
 		{inspection: validArtifactInspection("docx")},
@@ -424,82 +497,55 @@ func TestConfucius_FinalFollowUpCallStillRunsFormatGate(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, corrected, content)
-	assert.Equal(t, 2, client.requestCount(), "a required format correction must still reach the model")
+	assert.Equal(t, 2, client.requestCount(), "the pass must not interrupt the correction loop")
+	assert.Equal(t, `{"questions":["Next?","Deeper?"]}`, followUpsEvent(events))
 	assert.False(t, breakdown.AwaitingClarification)
-	assert.Equal(t, `{"questions":["Next?"]}`, followUpsEvent(events))
+	pass := followUpPassRequest(t, client)
+	assert.Equal(t, corrected, pass.Messages[len(pass.Messages)-2].Content)
 	assert.Equal(t, stream.EventAgentEnd, events[len(events)-1].Type)
 }
 
-func TestConfucius_InvalidFollowUpsDoNotEmitEvent(t *testing.T) {
-	client := newFake(
-		fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
-			testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":[]}`),
-		}},
-		fakeResponse{content: "Answer", finishReason: "stop"},
-	)
-	events := runInteractionTurn(t, client)
+func TestConfucius_FollowUpPassTimeoutDoesNotFailTurn(t *testing.T) {
+	oldTimeout := followUpsTimeout
+	followUpsTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { followUpsTimeout = oldTimeout })
 
-	assert.NotContains(t, eventTypes(events), stream.EventFollowUps)
-	var results []stream.StreamEvent
-	for _, event := range events {
-		if event.Type == stream.EventToolResult {
-			results = append(results, event)
-		}
-	}
-	require.Len(t, results, 1)
-	assert.Contains(t, results[0].Content, "at least one question")
+	client := &hangingFollowUpClient{fake: newFake(answeredTurn())}
+
+	events, content, _, _, err := runConfuciusAndCollect(t, newTestConfucius(t, client, nil), []Message{{Role: "user", Content: "work"}})
+
+	require.NoError(t, err, "a slow pass must not fail or hold the finished turn")
+	assert.Equal(t, "Answer", content)
+	assert.Empty(t, followUpsEvent(events))
+	assert.Equal(t, stream.EventAgentEnd, events[len(events)-1].Type)
 }
 
-func TestConfucius_FollowUpsSuppressedOnClarification(t *testing.T) {
-	client := newFake(
-		fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
-			testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":["Next"]}`),
-		}},
-		fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
-			testDispatchCall("clarify", ClarificationTool, `{"question":"Pick","options":["A","B"]}`),
-		}},
-		fakeResponse{content: "must not be requested", finishReason: "stop"},
-	)
-	events := runInteractionTurn(t, client)
-
-	assert.NotContains(t, eventTypes(events), stream.EventFollowUps)
-	assert.Contains(t, eventsContent(events, stream.EventToolResult), `"status":"recorded"`)
-	done := events[len(events)-1]
-	usage, ok := done.Meta[stream.MetaUsage].(map[string]any)
-	require.True(t, ok)
-	meta, ok := usage["meta"].(map[string]any)
-	require.True(t, ok)
-	assert.NotContains(t, meta, "awaiting_clarification")
-	assert.Equal(t, true, done.Meta["awaiting_clarification"])
-}
-
-func TestConfucius_FollowUpsSuppressedOnError(t *testing.T) {
-	client := newFake(
-		fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
-			testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":["Next"]}`),
-		}},
-		fakeResponse{err: errors.New("boom")},
-	)
-	c := newTestConfucius(t, client, nil)
-	events, _, _, _, err := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
-	require.Error(t, err)
-	assert.NotContains(t, eventTypes(events), stream.EventFollowUps)
-	assert.Contains(t, eventsContent(events, stream.EventToolResult), `"status":"recorded"`)
-}
-
-func TestConfucius_FollowUpsSuppressedOnCancel(t *testing.T) {
+func TestConfucius_FollowUpPassCancellationFailsTurn(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	client := &cancelOnSecondCallClient{
-		fake: newFake(fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
-			testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":["Next"]}`),
-		}}),
-		cancel: cancel,
-	}
+	// The pass is the turn's second model request: cancelling during it must
+	// still surface as a cancelled turn, not as a completed one.
+	client := &cancelOnSecondCallClient{fake: newFake(answeredTurn()), cancel: cancel}
 	c := newTestConfucius(t, client, nil)
+
 	events, _, _, _, err := runConfuciusAndCollectContext(t, c, []Message{{Role: "user", Content: "work"}}, ctx)
+
 	require.ErrorIs(t, err, context.Canceled)
-	assert.NotContains(t, eventTypes(events), stream.EventFollowUps)
-	assert.Contains(t, eventsContent(events, stream.EventToolResult), `"status":"recorded"`)
+	assert.Empty(t, followUpsEvent(events))
+	assert.NotContains(t, eventTypes(events), stream.EventAgentEnd)
+}
+
+// hangingFollowUpClient answers the main loop from the scripted responses and
+// parks the follow-up pass until its context expires.
+type hangingFollowUpClient struct {
+	fake *fakeLLMClient
+}
+
+func (c *hangingFollowUpClient) StreamChat(ctx context.Context, req LLMRequest, onToken func(string) error, onReasoning func(string) error) (LLMResponse, error) {
+	if isFollowUpPass(req) {
+		<-ctx.Done()
+		return LLMResponse{}, ctx.Err()
+	}
+	return c.fake.StreamChat(ctx, req, onToken, onReasoning)
 }
 
 func TestOrchestratorFactory_UserInteractionVisibility(t *testing.T) {
@@ -518,13 +564,16 @@ func TestOrchestratorFactory_UserInteractionVisibility(t *testing.T) {
 			require.NoError(t, err)
 			defer closeTurn(closer)
 			tools := string(root.(*Confucius).toolsJSON)
+			// suggest_follow_ups is never offered to the main loop; only the
+			// end-of-turn pass carries it.
+			assert.NotContains(t, tools, SuggestFollowUpsTool)
 			if scheduled {
 				assert.NotContains(t, tools, ClarificationTool)
-				assert.NotContains(t, tools, SuggestFollowUpsTool)
+				assert.Nil(t, root.(*Confucius).followUpsTools)
 				return
 			}
 			assert.Contains(t, tools, ClarificationTool)
-			assert.Contains(t, tools, SuggestFollowUpsTool)
+			assert.Contains(t, string(root.(*Confucius).followUpsTools), SuggestFollowUpsTool)
 		})
 	}
 }
@@ -568,6 +617,8 @@ func TestUserInteractionTools_ForgedCallsOutsideInteractiveRoot(t *testing.T) {
 	})
 }
 
+// cancelOnSecondCallClient cancels the turn context on its second model
+// request and fails that request, modelling a cancel that lands mid-request.
 type cancelOnSecondCallClient struct {
 	fake   *fakeLLMClient
 	cancel context.CancelFunc

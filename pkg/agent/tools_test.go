@@ -19,17 +19,30 @@ func TestBuildConfuciusToolsJSON_RootSyntheticTools(t *testing.T) {
 		} `json:"function"`
 	}
 	require.NoError(t, json.Unmarshal(data, &tools))
-	require.Len(t, tools, 5)
+	require.Len(t, tools, 4)
 	assert.Equal(t, SpawnSubagentTool, tools[0].Function.Name)
 	assert.Equal(t, SpawnSubagentDescription, tools[0].Function.Description)
 	assert.Equal(t, UpdatePlanTool, tools[1].Function.Name)
 	assert.Equal(t, UpdatePlanDescription, tools[1].Function.Description)
 	assert.Equal(t, ClarificationTool, tools[2].Function.Name)
 	assert.Equal(t, ClarificationDescription, tools[2].Function.Description)
-	assert.Equal(t, SuggestFollowUpsTool, tools[3].Function.Name)
-	assert.Equal(t, SuggestFollowUpsDescription, tools[3].Function.Description)
-	assert.Equal(t, CiteSourcesTool, tools[4].Function.Name)
-	assert.Equal(t, CiteSourcesDescription, tools[4].Function.Description)
+	assert.Equal(t, CiteSourcesTool, tools[3].Function.Name)
+	assert.Equal(t, CiteSourcesDescription, tools[3].Function.Description)
+	assert.NotContains(t, string(data), SuggestFollowUpsTool,
+		"suggest_follow_ups is offered by the end-of-turn pass, never by the main loop")
+}
+
+func TestBuildFollowUpsToolsJSON_OffersOnlyTheFollowUpTool(t *testing.T) {
+	data, err := buildFollowUpsToolsJSON()
+	require.NoError(t, err)
+
+	var tools openAIToolList
+	require.NoError(t, json.Unmarshal(data, &tools))
+	require.Len(t, tools, 1)
+	assert.Equal(t, "function", tools[0].Type)
+	assert.Equal(t, SuggestFollowUpsTool, tools[0].Function.Name)
+	assert.Equal(t, SuggestFollowUpsDescription, tools[0].Function.Description)
+	assert.JSONEq(t, suggestFollowUpsArgsSchemaJSON, string(tools[0].Function.Parameters))
 }
 
 func TestBuildConfuciusToolsJSON_ScheduledExcludesUserInteractions(t *testing.T) {
