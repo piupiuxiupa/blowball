@@ -38,7 +38,7 @@
 
 ### D3：历史接口只去掉 `cite_sources` 占位行
 
-`GET /api/v1/sessions/:id/messages` 在组装响应时跳过 `event_type=tool_call` 且名称为 `cite_sources` 的占位行。`clarification` 与 `suggest_follow_ups` 的占位行必须保留：前端刷新后依靠它们及其 `tool_calls` result 还原澄清卡与建议卡，且不会把它们渲染成工具卡。过滤发生在分页之后的 handler 层，模型侧的历史恢复（`RecoverMessages` → `MessagesToAgentMessages`）不受影响，transcript 中仍重放引用工具对。
+`GET /api/v1/sessions/:id/messages` 在组装响应时跳过 `event_type=tool_call` 且名称为 `cite_sources` 的占位行。`clarification` 与 `suggest_follow_ups` 的占位行只有在调用被接受时才保留（规范化 result 的 status 为 `awaiting_user` / `recorded`）：前端刷新后依靠它们及其 `tool_calls` result 还原澄清卡与建议卡，且不会把它们渲染成工具卡。被拒绝（参数无效、非独占的 clarification）或尚无结果的调用实时从未下发，刷新后也不应变成一张报错工具卡，因此同样省略；找不到对应 `tool_calls` 记录的行保持原样。过滤发生在分页之后的 handler 层，模型侧的历史恢复（`RecoverMessages` → `MessagesToAgentMessages`）不受影响，transcript 中仍重放引用工具对。
 
 ### D4：收尾型建议调用直接结束本轮
 
@@ -60,7 +60,7 @@
 
 - [旧配置的 root 提示词不含新指引，模型可能不在回答末尾调用 suggest_follow_ups] → 与既有的提示词依赖一致：该 turn 没有建议，不影响正文；发布时同步更新 Nacos 中的 `blowball-agent.yaml`。
 - [历史接口按页过滤后单页条数可能少于 page_size] → `next_page_token` 不受影响，客户端以 token 判断是否还有下一页。
-- [内部工具调用失败时用户看不到错误卡] → 失败结果只回给模型，由其在后续 round 修正；记录仍可在 `tool_calls` 中审计。
+- [内部工具调用失败时用户看不到错误卡] → 失败结果只回给模型，由其在后续 round 修正；记录仍可在 `tool_calls` 中审计，历史接口同样省略这类调用。
 
 ## Migration Plan
 

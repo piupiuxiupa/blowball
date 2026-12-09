@@ -5,7 +5,7 @@
 ## What Changes
 
 - 三者（仅交互式 root 自身发出）的 `tool_call`/`tool_result` 事件带 `internal` 标记进入 run 事件流；持久化、transcript 重建与断线恢复游标不变，但面向客户端的事件流（首发响应与 resume 端点共用的订阅循环）不再写出这些事件。
-- 历史消息接口省略 `cite_sources` 占位行；`clarification` / `suggest_follow_ups` 工具对保留，供客户端还原交互卡片。
+- 历史消息接口省略 `cite_sources` 占位行；只有被接受的 `clarification` / `suggest_follow_ups` 工具对保留，供客户端还原交互卡片，被拒绝或未完成的调用同样省略。
 - `suggest_follow_ups`：当某个 assistant 响应的唯一工具调用是被接受的建议调用、响应未被 `length` 截断且带有最终回答正文时，本轮在该调用后直接结束，不再发起后续模型请求；其他形态的调用照旧只记录。
 - example 配置的 root 系统提示词新增 Clarification 与 Follow-up Suggestions 两段指引；不新增配置字段。Source Citations 段的改写见 `add-result-provenance` 变更。
 - `api/openapi.yaml` 版本升至 1.8.0，说明内部工具事件不再下发。

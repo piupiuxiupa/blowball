@@ -74,7 +74,7 @@ clarification、suggest_follow_ups 与 cite_sources 的 tool_call/tool_result �
 
 仅交互式 root Confucius 自身发出的这三类工具事件 SHALL 被标记；其他 Agent 伪造同名工具的调用按现有 unknown-tool 失败正常显示，update_plan、spawn_subagent 与 registry 工具的事件不受影响。
 
-历史消息接口 SHALL 省略 cite_sources 的占位行；clarification 与 suggest_follow_ups 的工具对 SHALL 保留，因为客户端依靠它们还原交互卡片。模型侧的历史恢复与 transcript 重建 SHALL 不受该过滤影响。
+历史消息接口 SHALL 省略 cite_sources 的占位行；clarification 与 suggest_follow_ups 的工具对仅在被接受（规范化 result 的 status 为 `awaiting_user` / `recorded`）时 SHALL 保留，因为客户端依靠它们还原交互卡片；被拒绝或尚无结果的调用占位行 SHALL 省略。模型侧的历史恢复与 transcript 重建 SHALL 不受该过滤影响。
 
 #### Scenario: 实时流不出现内部工具调用
 
@@ -91,7 +91,7 @@ clarification、suggest_follow_ups 与 cite_sources 的 tool_call/tool_result �
 - **WHEN** 动态子 Agent 发出名为 clarification 的 tool_call
 - **THEN** 该事件不带 internal 标记，其 unknown-tool 失败照常下发给客户端
 
-#### Scenario: 历史隐藏引用工具行
+#### Scenario: 历史只保留被接受的交互工具对
 
-- **WHEN** 客户端读取含 cite_sources 与 suggest_follow_ups 调用的会话历史
-- **THEN** 响应不含 cite_sources 占位行，仍含携带规范化 result 的 suggest_follow_ups 占位行
+- **WHEN** 客户端读取的会话历史含 cite_sources 调用、被拒绝或尚无结果的 clarification / suggest_follow_ups 调用，以及被接受的两类交互调用
+- **THEN** 响应省略前三者的占位行，保留被接受调用及其规范化 result，供客户端还原交互卡片

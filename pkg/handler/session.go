@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -218,14 +219,7 @@ func (h *SessionHandler) GetSessionMessages(c *gin.Context) {
 				zap.String("session_id", sessionID),
 				zap.Error(err))
 		} else {
-			byID := indexToolCallsByID(calls)
-			for i := range items {
-				if id := items[i].ToolCallID; id != "" {
-					if c, ok := byID[items[i].TraceID+""+id]; ok {
-						items[i].ToolCalls = []model.ToolCall{c}
-					}
-				}
-			}
+			items = joinHistoryToolCalls(items, indexToolCallsByID(calls))
 		}
 	}
 
@@ -237,11 +231,56 @@ func (h *SessionHandler) GetSessionMessages(c *gin.Context) {
 
 // isHiddenToolRow reports whether a history row is the placeholder of a tool
 // whose calls are recorded but never shown. cite_sources is the only internal
-// tool whose rows would otherwise render as an ordinary tool card; the
-// clarification and suggest_follow_ups pairs stay in the history because
-// clients rebuild their interaction cards from them.
+// tool with no user-facing card at all, so every row is dropped; the accepted
+// clarification and suggest_follow_ups pairs stay (see joinHistoryToolCalls)
+// because clients rebuild their interaction cards from them.
 func isHiddenToolRow(m model.Message) bool {
 	return m.EventType == model.EventTypeToolCall && m.Content == agent.CiteSourcesTool
+}
+
+// joinHistoryToolCalls attaches each placeholder row's canonical tool call and
+// drops the rows of interaction calls the turn did not accept (rejected or
+// still pending). Such calls were never shown live and have no user-facing
+// card, so history must not surface them as tool cards. A row whose call
+// cannot be found is kept unchanged.
+func joinHistoryToolCalls(items []sessionMessageItem, byID map[string]model.ToolCall) []sessionMessageItem {
+	kept := make([]sessionMessageItem, 0, len(items))
+	for _, item := range items {
+		if item.ToolCallID != "" {
+			call, ok := byID[item.TraceID+""+item.ToolCallID]
+			if !ok {
+				kept = append(kept, item)
+				continue
+			}
+			if isRejectedInteractionCall(call) {
+				continue
+			}
+			item.ToolCalls = []model.ToolCall{call}
+		}
+		kept = append(kept, item)
+	}
+	return kept
+}
+
+// isRejectedInteractionCall reports whether call is a clarification or
+// suggest_follow_ups call without its accepted result. The accepted results
+// are the normalized JSON the dispatch layer writes — status "awaiting_user"
+// and "recorded" respectively — so anything else (an error text, an empty
+// pending result) marks a call the user never saw.
+func isRejectedInteractionCall(call model.ToolCall) bool {
+	var accepted string
+	switch call.Name {
+	case agent.ClarificationTool:
+		accepted = "awaiting_user"
+	case agent.SuggestFollowUpsTool:
+		accepted = "recorded"
+	default:
+		return false
+	}
+	var result struct {
+		Status string `json:"status"`
+	}
+	return json.Unmarshal([]byte(call.Result), &result) != nil || result.Status != accepted
 }
 
 // DeleteSession handles DELETE /api/v1/sessions/:session_id. Ownership is

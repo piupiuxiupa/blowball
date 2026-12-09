@@ -1482,24 +1482,33 @@ func TestGetSessionMessages_SubagentContentInvalid(t *testing.T) {
 	assert.Zero(t, env.mysql.listMessagesPagedCalls, "an invalid subagent_content must not reach the store")
 }
 
-// TestGetSessionMessages_HidesInternalToolRows verifies the history view drops
-// the rows of an internal tool that must not render as a tool card
-// (cite_sources), while the suggest_follow_ups pair clients use to rebuild
-// their interaction cards and ordinary tool rows are returned untouched.
+// TestGetSessionMessages_HidesInternalToolRows verifies the history view only
+// surfaces the internal tools' ACCEPTED interaction pairs — the ones clients
+// rebuild their clarification and follow-up cards from. cite_sources rows and
+// rejected or still-pending interaction calls were never shown live and are
+// omitted; ordinary tool rows are returned untouched.
 func TestGetSessionMessages_HidesInternalToolRows(t *testing.T) {
 	env := newSessionHandlerEnv(t, nil)
 	base := time.Unix(1_700_000_000, 0).UTC()
 	env.mysql.listMessagesRows = []model.Message{
 		{ID: 1, SessionID: "sess-1", MsgTime: base, MsgIndex: 0, Role: model.RoleUser, EventType: model.EventTypeMessage, Content: "question"},
-		{ID: 2, SessionID: "sess-1", MsgTime: base, MsgIndex: 1, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.CiteSourcesTool, ToolCallID: "cite-1", TraceID: "trace-1"},
-		{ID: 3, SessionID: "sess-1", MsgTime: base, MsgIndex: 2, Role: model.RoleAssistant, EventType: model.EventTypeMessage, Content: "answer"},
-		{ID: 4, SessionID: "sess-1", MsgTime: base, MsgIndex: 3, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.SuggestFollowUpsTool, ToolCallID: "follow-1", TraceID: "trace-1"},
-		{ID: 5, SessionID: "sess-1", MsgTime: base, MsgIndex: 4, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: "xizhi_read_file", ToolCallID: "read-1", TraceID: "trace-2"},
+		{ID: 2, SessionID: "sess-1", MsgTime: base, MsgIndex: 1, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.ClarificationTool, ToolCallID: "clarify-rejected", TraceID: "trace-1"},
+		{ID: 3, SessionID: "sess-1", MsgTime: base, MsgIndex: 2, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.CiteSourcesTool, ToolCallID: "cite-1", TraceID: "trace-1"},
+		{ID: 4, SessionID: "sess-1", MsgTime: base, MsgIndex: 3, Role: model.RoleAssistant, EventType: model.EventTypeMessage, Content: "answer"},
+		{ID: 5, SessionID: "sess-1", MsgTime: base, MsgIndex: 4, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.SuggestFollowUpsTool, ToolCallID: "follow-1", TraceID: "trace-1"},
+		{ID: 6, SessionID: "sess-1", MsgTime: base, MsgIndex: 5, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.SuggestFollowUpsTool, ToolCallID: "follow-rejected", TraceID: "trace-1"},
+		{ID: 7, SessionID: "sess-1", MsgTime: base, MsgIndex: 6, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.SuggestFollowUpsTool, ToolCallID: "follow-pending", TraceID: "trace-1"},
+		{ID: 8, SessionID: "sess-1", MsgTime: base, MsgIndex: 7, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: "xizhi_read_file", ToolCallID: "read-1", TraceID: "trace-2"},
+		{ID: 9, SessionID: "sess-1", MsgTime: base, MsgIndex: 8, Role: model.RoleAssistant, EventType: model.EventTypeToolCall, Content: agent.ClarificationTool, ToolCallID: "clarify-accepted", TraceID: "trace-3"},
 	}
 	env.mysql.listToolCallsRows = []model.ToolCall{
+		{SessionID: "sess-1", TurnID: "trace-1", ToolCallID: "clarify-rejected", Name: agent.ClarificationTool, Result: "clarification: must be the only tool call in the assistant round", Status: model.ToolCallStatusCompleted},
 		{SessionID: "sess-1", TurnID: "trace-1", ToolCallID: "cite-1", Name: agent.CiteSourcesTool, Result: `{"citations":[]}`, Status: model.ToolCallStatusCompleted},
 		{SessionID: "sess-1", TurnID: "trace-1", ToolCallID: "follow-1", Name: agent.SuggestFollowUpsTool, Result: `{"status":"recorded","questions":["Next?"]}`, Status: model.ToolCallStatusCompleted},
+		{SessionID: "sess-1", TurnID: "trace-1", ToolCallID: "follow-rejected", Name: agent.SuggestFollowUpsTool, Result: "suggest_follow_ups: at least one question is required", Status: model.ToolCallStatusCompleted},
+		{SessionID: "sess-1", TurnID: "trace-1", ToolCallID: "follow-pending", Name: agent.SuggestFollowUpsTool, Status: model.ToolCallStatusPending},
 		{SessionID: "sess-1", TurnID: "trace-2", ToolCallID: "read-1", Name: "xizhi_read_file", Result: `{"status":0}`, Status: model.ToolCallStatusCompleted},
+		{SessionID: "sess-1", TurnID: "trace-3", ToolCallID: "clarify-accepted", Name: agent.ClarificationTool, Result: `{"status":"awaiting_user","question":"Pick?","options":["A","B"]}`, Status: model.ToolCallStatusCompleted},
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1/messages", nil)
@@ -1511,13 +1520,18 @@ func TestGetSessionMessages_HidesInternalToolRows(t *testing.T) {
 		Messages []sessionMessageItem `json:"messages"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	require.Len(t, resp.Messages, 4)
+	require.Len(t, resp.Messages, 5)
 	assert.Equal(t, "question", resp.Messages[0].Content)
 	assert.Equal(t, "answer", resp.Messages[1].Content)
-	require.Len(t, resp.Messages[2].ToolCalls, 1, "the follow-up pair must stay available for the card rebuild")
-	assert.Equal(t, agent.SuggestFollowUpsTool, resp.Messages[2].ToolCalls[0].Name)
-	assert.Equal(t, "xizhi_read_file", resp.Messages[3].Content)
-	assert.NotContains(t, w.Body.String(), agent.CiteSourcesTool)
+	assert.Equal(t, "follow-1", resp.Messages[2].ToolCallID)
+	require.Len(t, resp.Messages[2].ToolCalls, 1, "the accepted follow-up pair must stay available for the card rebuild")
+	assert.Equal(t, "read-1", resp.Messages[3].ToolCallID)
+	require.Len(t, resp.Messages[3].ToolCalls, 1)
+	assert.Equal(t, "clarify-accepted", resp.Messages[4].ToolCallID)
+	require.Len(t, resp.Messages[4].ToolCalls, 1, "the accepted clarification pair must stay available for the card rebuild")
+	for _, hidden := range []string{agent.CiteSourcesTool, "clarify-rejected", "follow-rejected", "follow-pending", "must be the only tool call"} {
+		assert.NotContains(t, w.Body.String(), hidden)
+	}
 }
 
 // TestSendMessage_FirstTurnFiresTitle verifies that the first user message

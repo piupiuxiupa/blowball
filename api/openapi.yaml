@@ -2706,9 +2706,11 @@ paths:
         that combine history with live run replay should deduplicate rows by
         `trace_id` and `msg_index` (equivalently, the deterministic
         `client_msg_id` when present); the event stream remains authoritative
-        for live output. Rows of the internal `cite_sources` tool are omitted;
-        the `clarification` and `suggest_follow_ups` tool pairs are returned so
-        clients can rebuild their interaction cards.
+        for live output. Rows of the internal `cite_sources` tool are omitted.
+        `clarification` and `suggest_follow_ups` tool pairs are returned only
+        when accepted (result status `awaiting_user` / `recorded`) so clients
+        can rebuild their interaction cards; rejected or pending calls of those
+        tools are omitted too.
       parameters:
         - name: session_id
           in: path
