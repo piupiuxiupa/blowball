@@ -159,6 +159,12 @@ func (f *orchestratorFactory) Build(ctx context.Context, workspaceRoot, userID s
 		closeTurn(closer)
 		return nil, nil, fmt.Errorf("agent factory: build confucius: %w", err)
 	}
+	// The catalog rides the turn context (design D2); the Run-scoped ledger
+	// reads the same one, so the description and the lookup agree.
+	if err := confucius.nameOperatorMCPServers(provenanceSourceCatalogFromContext(ctx)); err != nil {
+		closeTurn(closer)
+		return nil, nil, fmt.Errorf("agent factory: build confucius: %w", err)
+	}
 	return confucius, closer, nil
 }
 

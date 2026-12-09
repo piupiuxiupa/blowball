@@ -140,6 +140,20 @@ func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 	}, nil
 }
 
+// nameOperatorMCPServers completes the tools[] with the turn's operator MCP
+// ownership: the cite_sources description then names the mcp_server of every
+// operator MCP tool this agent holds (withNamedOperatorMCPServers). The
+// orchestrator calls it on the freshly built agent. The withdrawn list needs
+// no update: it has no cite_sources entry and keeps every other entry as is.
+func (c *Confucius) nameOperatorMCPServers(catalog provenanceSourceCatalog) error {
+	toolsJSON, err := withNamedOperatorMCPServers(c.toolsJSONFull, catalog)
+	if err != nil {
+		return err
+	}
+	c.toolsJSON, c.toolsJSONFull = toolsJSON, toolsJSON
+	return nil
+}
+
 // Name implements Agent.
 func (c *Confucius) Name() string { return c.cfg.Name }
 

@@ -87,6 +87,21 @@ func TestCiteSourcesSchema_OneSourceWithAtomicValues(t *testing.T) {
 	assert.Equal(t, maxCitationURLValueRunes, values.Items.MaxLength)
 }
 
+// TestCiteSourcesSchema_MCPServerIsNotTheToolName: operator MCP tools reach
+// the model under one name only, so a model that is not told otherwise uses
+// that name for mcp_server as well (2026-12-09, session 01a2596c).
+func TestCiteSourcesSchema_MCPServerIsNotTheToolName(t *testing.T) {
+	t.Parallel()
+
+	var schema struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(citeSourcesArgsSchema, &schema))
+	assert.Contains(t, schema.Properties["mcp_server"].Description, "not the tool name")
+}
+
 func openAIToolNames(tools openAIToolList) []string {
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {

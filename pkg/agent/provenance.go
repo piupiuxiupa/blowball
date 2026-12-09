@@ -47,6 +47,14 @@ const (
 	// later call to the withdrawn tool.
 	citeSourcesWithdrawnInstruction = "cite_sources failed repeatedly and has been withdrawn for the rest of this turn, so it is no longer among your tools. Do not call it again. Continue your task and write the final answer without new citation links; values that earlier successful cite_sources calls verified may still be used verbatim."
 	citeSourcesWithdrawnResult      = "cite_sources is withdrawn for the rest of this turn because its calls kept failing: do not call it again, and answer without new citation links"
+
+	// citeSourcesOperatorServersFormat is appended to the cite_sources
+	// description when the agent's tools[] holds operator MCP tools. They
+	// reach the model under their registered name alone, which is not the
+	// server cite_sources matches on: with the server visible only as a
+	// system-prompt heading, a model citing FinGeneralQuery sent
+	// mcp_server "FinGeneralQuery" (2026-12-09).
+	citeSourcesOperatorServersFormat = " MCP tools registered directly in your tools, with the mcp_server to use for each: %s."
 )
 
 var citeSourcesArgsSchema = json.RawMessage(`{
@@ -65,7 +73,7 @@ var citeSourcesArgsSchema = json.RawMessage(`{
     "mcp_server": {
       "type": "string",
       "minLength": 1,
-      "description": "Required for type=mcp: actual MCP server name."
+      "description": "Required for type=mcp: the MCP server name, not the tool name."
     },
     "mcp_tool": {
       "type": "string",

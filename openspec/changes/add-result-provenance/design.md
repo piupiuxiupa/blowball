@@ -38,6 +38,8 @@ Confucius 的 registry 工具分发集中经过 `dispatchRegistryTool`，每次�
 
 orchestrator 将现有 `serverTools` 反向整理为不可变的 registered-tool→server catalog，并通过 context 注入当前 turn。Confucius 构造签名保持不变；生产路径和测试均可显式提供 catalog。catalog 只描述身份，不保存结果或凭据。
 
+同一份 catalog 还决定 `cite_sources` 描述里的 server 名。operator MCP 工具在 tools[] 中只以注册名称出现，server 名此前只存在于系统提示的 `### <server>` 标题里；2026-12-09 的会话 `01a2596c` 中，模型因此把工具名当作 `mcp_server`（填 `FinGeneralQuery` 而不是 `GilData`），5 次引用全部失败，而它提交的值其实都存在于取数结果中。`mcp_list_servers` / `mcp_list_tools` 只覆盖 per-user server，补不上这个信息。因此 orchestrator 在构造 root 之后，用 context 里的同一份 catalog 完成工具列表：agent 持有 operator MCP 工具时，`cite_sources` 描述末尾按 tools[] 顺序逐一列出“注册名称 → server 名”，只列该 agent 实际持有的工具；不持有时列表逐字节不变。撤回用的列表不含 `cite_sources`，其余条目也不变，无需同步。schema 中 `mcp_server` 的说明同时标明它是 server 名而非工具名。
+
 root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅当 envelope `status=0` 时按工具类型捕获一条来源记录。失败、未知工具和渲染失败均不可引用。中间 length-continuation 的工具分发复用同一入口，因此同样被记录。
 
 ### D3：三类来源分别适配，内容以实际返回值为准
@@ -142,10 +144,11 @@ root 以 assistant round 为单位统计失败：某 round 只要存在失败的
 - [模型反复重发失败的引用调用，直到耗尽 max_rounds] → 连续 3 个失败 round 后撤回工具并追加隐藏指令；撤回不依赖模型配合，伪造调用只得到固定错误。
 - [撤回在 turn 中途改变 tools[]，使 provider prefix cache 失效] → 只在失败预算耗尽后发生一次；此时该 turn 已经异常，估算与 compaction 信封随实际 tools[] 变化，保持准确。
 - [预算切断本可收敛的引用] → 最多损失引用链接而不影响回答；成功的 round 会清零计数，提示词的退出规则让合作的模型在触及预算前放弃。
+- [模型把 operator MCP 的工具名当作 mcp_server，引用连续失败] → `cite_sources` 描述逐一列出该 agent 持有的 operator 工具及其 server 名，schema 标明 `mcp_server` 是 server 名；只列实际持有的工具，不暴露未授权的 server。
 
 ## Migration Plan
 
-仅需发布并重启 agent 服务，API/Scheduler/officevers 无需配合。无配置、数据库或缓存迁移。回滚时恢复旧 agent 二进制即可；历史中的 `cite_sources` 工具对仍可作为普通工具记录重建，已生成的 assistant Markdown 不需要清理或改写。失败预算没有配置字段；`services/agent/config.example.yaml` 的 root 提示词新增了退出规则，使用自有提示词的部署需要自行同步这一条。
+仅需发布并重启 agent 服务，API/Scheduler/officevers 无需配合。无配置、数据库或缓存迁移。回滚时恢复旧 agent 二进制即可；历史中的 `cite_sources` 工具对仍可作为普通工具记录重建，已生成的 assistant Markdown 不需要清理或改写。失败预算没有配置字段；`services/agent/config.example.yaml` 的 root 提示词新增了退出规则，使用自有提示词的部署需要自行同步这一条。operator MCP 的 server 名列表写在 `cite_sources` 的工具描述里而不是提示词里，使用自有提示词的部署无需为它修改任何配置。
 
 ## Open Questions
 

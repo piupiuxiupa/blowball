@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -537,6 +538,78 @@ func TestOrchestrator_MCPToolFiltering(t *testing.T) {
 	prompt := req.Messages[0].Content
 	assert.Contains(t, prompt, "remote_search")
 	assert.NotContains(t, prompt, "remote_fetch")
+}
+
+// TestOrchestrator_CiteSourcesNamesOperatorMCPServers: operator MCP tools
+// reach the model under their registered name alone, and that name is not
+// the server cite_sources matches on (2026-12-09: a model cited
+// FinGeneralQuery with mcp_server "FinGeneralQuery" five times). The tool
+// description therefore names the server of every operator tool the agent
+// holds, and only those.
+func TestOrchestrator_CiteSourcesNamesOperatorMCPServers(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	baseReg := tool.NewRegistry()
+	for _, name := range []string{"remote_search", "remote_fetch"} {
+		require.NoError(t, baseReg.Register(&tool.ToolSpec{
+			Name:        name,
+			Description: "a remote tool",
+			Execute:     func(context.Context, json.RawMessage) (any, error) { return "", nil },
+		}))
+	}
+	client := newFake(fakeResponse{
+		tokens:       []string{"done"},
+		content:      "done",
+		finishReason: "stop",
+		usage:        Usage{PromptTokens: 10, CompletionTokens: 1, TotalTokens: 11},
+	})
+	cfg := &config.Config{
+		OpenAI: config.OpenAIConfig{APIKey: "test"},
+		Agents: config.AgentsConfig{
+			Confucius: config.AgentConfig{
+				Name:         "Confucius",
+				SystemPrompt: "you are confucius",
+				MCP: config.AgentMCPConfig{
+					Servers: []config.AgentMCPServerConfig{{
+						Name:  "remote",
+						Tools: []string{"remote_search"},
+					}},
+				},
+			},
+			Subagent: config.SubAgentConfig{
+				AgentConfig: config.AgentConfig{
+					Name:         "Chongzhi",
+					SystemPrompt: "you are chongzhi",
+					Tools:        []string{"xizhi_write_file"},
+				},
+				MaxDepth:         1,
+				MaxConcurrent:    4,
+				MaxTotalPerTurn:  12,
+				MaxSnapshotBytes: 1 << 20,
+			},
+		},
+	}
+	serverTools := map[string][]string{"remote": {"remote_search", "remote_fetch"}}
+	o, err := NewOrchestrator(client, cfg, baseReg, serverTools, skill.NewLoader("", nil), nil)
+	require.NoError(t, err)
+
+	hub := stream.NewHub(0)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+
+	require.NoError(t, o.Handle(ctx, t.TempDir(), "user-1", []Message{{Role: "user", Content: "hi"}}, hub, nil, ModelOverride{}))
+	hub.Close()
+
+	var tools openAIToolList
+	require.NoError(t, json.Unmarshal(client.lastRequest().Tools, &tools))
+	cite := slices.IndexFunc(tools, func(entry openAITool) bool { return entry.Function.Name == CiteSourcesTool })
+	require.GreaterOrEqual(t, cite, 0, "the interactive root is offered cite_sources")
+	assert.Equal(t, CiteSourcesDescription+
+		` MCP tools registered directly in your tools, with the mcp_server to use for each: remote_search → "remote".`,
+		tools[cite].Function.Description)
+	search := slices.IndexFunc(tools, func(entry openAITool) bool { return entry.Function.Name == "remote_search" })
+	require.GreaterOrEqual(t, search, 0)
+	assert.Equal(t, "a remote tool", tools[search].Function.Description, "the operator tool's own description stays untouched")
 }
 
 func TestOrchestrator_SystemPromptIncludesSkills(t *testing.T) {

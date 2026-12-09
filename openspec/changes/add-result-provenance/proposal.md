@@ -8,6 +8,7 @@
 - 增加当前 turn 范围内的来源台账，记录 root 直接执行成功的 `mcp_call`、operator MCP proxy 和 `webfetch` 调用及其工具身份、调用 ID 和可校验内容；台账不得跨用户或跨 turn 共享。
 - 按 `type + 来源字段 + value` 匹配真实调用，并支持用可选 `tool_call_id` 消除同一来源多次调用的歧义；未执行、执行失败、内容不包含或候选不唯一时均拒绝生成已验证引用。
 - MCP 引用输出 `[value](anchor_mcp:mcp__<server>__<tool>)`；网页引用输出 `[value](<webfetch 实际最终 URL>)`。输出由后端统一转义和格式化。
+- `cite_sources` 的工具描述逐一列出 agent 持有的 operator MCP 工具及其 `mcp_server`（这些工具在 tools[] 中只显示注册名称），schema 标明 `mcp_server` 是 server 名而非工具名，避免模型把工具名当成 server 名。
 - 更新 root 提示词，要求涉及本轮 MCP/网页数据的最终回答先调用该工具：每个来源一次调用、只提交结论引用到的原子值，并原样使用校验成功的 Markdown，不得自行改写链接目标或伪造引用。
 - 约束失败的引用调用：`cite_sources` 连续 3 个 round 失败后，当前 Run 撤回该工具并追加一条隐藏指令，要求模型继续完成任务且不再新增引用。定位失败按原因区分并说明修正方式（`tool_call_id` 不存在、来源身份没有成功调用、value 未逐字包含、歧义并列出候选 ID），类型专属字段错误点名要省略的字段；工具描述与 root 提示词加入“失败后最多重试一次，再失败就放弃”的退出规则。
 - 引用工具的调用和结果沿用现有 tool_call/tool_result、round-final persistence 和历史重建链路，不新增 SSE 事件、消息类型或数据库表。

@@ -3,6 +3,8 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/lush/blowball/pkg/tool"
 )
@@ -123,6 +125,33 @@ func withoutCiteSources(toolsJSON []byte) ([]byte, error) {
 		}
 	}
 	return json.Marshal(kept)
+}
+
+// withNamedOperatorMCPServers returns tools with the mcp_server of every
+// operator MCP tool appended to the cite_sources description
+// (citeSourcesOperatorServersFormat). Only tools present in the list are
+// named, in list order, so an agent never learns a server it cannot cite. A
+// list holding no such tool, or no cite_sources entry, is returned unchanged.
+func withNamedOperatorMCPServers(toolsJSON []byte, catalog provenanceSourceCatalog) ([]byte, error) {
+	var tools openAIToolList
+	if err := json.Unmarshal(toolsJSON, &tools); err != nil {
+		return nil, fmt.Errorf("agent: unmarshal root tools: %w", err)
+	}
+	cite := slices.IndexFunc(tools, func(entry openAITool) bool { return entry.Function.Name == CiteSourcesTool })
+	if cite < 0 {
+		return toolsJSON, nil
+	}
+	var pairs []string
+	for _, entry := range tools {
+		if server, ok := catalog.serverForTool(entry.Function.Name); ok {
+			pairs = append(pairs, fmt.Sprintf("%s → %q", entry.Function.Name, server))
+		}
+	}
+	if len(pairs) == 0 {
+		return toolsJSON, nil
+	}
+	tools[cite].Function.Description += fmt.Sprintf(citeSourcesOperatorServersFormat, strings.Join(pairs, ", "))
+	return json.Marshal(tools)
 }
 
 // buildRegularToolsJSON renders the OpenAI tools[] for an agent's plain tools

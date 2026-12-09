@@ -6,10 +6,17 @@
 
 工具 SHALL 以“一次调用一个来源”的形态接收参数：顶层仅允许 `type`、`values`、`tool_call_id`、`mcp_server`、`mcp_tool`、`url` 字段，`type` 与 `values` 必填。`type` SHALL 为 `mcp` 或 `internet`；`type=mcp` 时 `mcp_server`、`mcp_tool` SHALL 非空且 `url` SHALL 缺省；`type=internet` 时 `url` SHALL 为绝对 http(s) URL 且两个 MCP 字段 SHALL 缺省；`tool_call_id` 为可选非空字符串。`values` SHALL 包含 1–20 项并保持输入顺序，每项 trim 后 SHALL 为非空单行值，普通值至多 80 runes，值本身为 http(s) URL 时至多 500 runes。工具 schema 和服务端参数校验 SHALL 拒绝未知字段，SHALL NOT 接受逐项携带来源字段的引用数组。类型专属字段的校验错误 SHALL 点名必须省略的字段，并列出该类型应提交的字段。
 
+交互式 root 的 tools[] 含有直接注册的 operator MCP 工具时，`cite_sources` 的工具描述 SHALL 逐一列出这些工具在 tools[] 中的注册名称及其所属 server 名，作为引用它们时的 `mcp_server`；SHALL NOT 列出该 agent 未持有的 operator 工具，SHALL NOT 改写任何其他工具的描述。tools[] 中不含此类工具时，`cite_sources` 的描述 SHALL 保持不变。schema 中 `mcp_server` 的说明 SHALL 标明它是 server 名而非工具名。
+
 #### Scenario: 交互式 root 获得合成工具
 
 - **WHEN** 系统为一个交互式 turn 构建 root Confucius 的 tools[]
 - **THEN** tools[] 包含 cite_sources，即使 agents.confucius.tools 未配置该名称，registry 中也不存在同名 ToolSpec
+
+#### Scenario: operator MCP 工具的 server 名对模型可见
+
+- **WHEN** 交互式 root 的 tools[] 含 server 为 GilData 的 operator MCP 工具 FinGeneralQuery，同一 server 另有未授权给该 agent 的工具
+- **THEN** cite_sources 的描述列出 `FinGeneralQuery → "GilData"`，模型无需在系统提示中查找即可填对 `mcp_server`；未授权的工具不被列出，FinGeneralQuery 自身的描述保持不变
 
 #### Scenario: 非目标 Agent 不可见
 

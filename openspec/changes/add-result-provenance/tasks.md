@@ -43,3 +43,8 @@
 - [x] 7.2 撤回的 round 末尾追加隐藏 user 指令（进入 live overlay，不落库、不产生事件），撤回后的调用直接返回固定错误；artifact 意图分类改用 Run 开始时捕获的 live messages，测试覆盖 compaction 携带该指令与意图分类不受影响。
 - [x] 7.3 定位失败按原因区分并说明修正方式，歧义错误列出候选 `tool_call_id`，类型专属字段错误点名要省略的字段；更新台账与参数解析测试。
 - [x] 7.4 工具描述与 example 配置的 root 提示词加入“失败后最多重试一次，再失败就放弃”的退出规则；同步 design/spec 与 `CLAUDE.md`、`AGENTS.md`，不新增配置字段。
+
+## 8. operator MCP server 名的可见性
+
+- [x] 8.1 orchestrator 在构造 root 之后，用 turn context 中的 operator MCP catalog 为 `cite_sources` 描述追加“注册名称 → server 名”列表（按 tools[] 顺序，只列该 agent 持有的工具），构造签名保持不变；schema 的 `mcp_server` 说明标明其为 server 名而非工具名。测试覆盖经 `Orchestrator.Handle` 的端到端描述、未持有工具不被列出、其余条目不变，以及无 operator 工具或无 `cite_sources` 时列表逐字节不变。
+- [x] 8.2 同步 design/spec 与 `CLAUDE.md`、`AGENTS.md`，运行相关 race 测试、完整 `make test` 和 `make lint`，通过后提交独立修复 Commit。
