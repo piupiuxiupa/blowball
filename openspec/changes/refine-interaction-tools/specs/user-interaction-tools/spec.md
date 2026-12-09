@@ -56,11 +56,13 @@
 
 ### Requirement: 后续建议由回合末的程序化步骤产生
 
-每个成功的交互式 turn 在自然最终回答结束后 SHALL 运行且仅运行一次后续建议步骤：系统在已完成的对话（与主循环相同的 system 提示与上下文）末尾追加一条固定的 user 指令，并以 `suggest_follow_ups` 作为唯一提供的工具发出一次模型请求。模型响应对 suggest_follow_ups 的调用经参数校验后，其规范化问题列表 SHALL 成为该 turn 的建议。模型在该响应中输出的任何文本 SHALL NOT 进入事件流，该调用也 SHALL NOT 生成 tool result。
+每个成功的交互式 turn 在自然最终回答结束后 SHALL 运行且仅运行一次后续建议步骤：系统在已完成的对话（与主循环相同的 system 提示与上下文）末尾追加一条固定的 user 指令，并以 `suggest_follow_ups` 作为唯一提供的工具发出一次模型请求。该请求 SHALL 复用当轮已解析的模型、wire family、reasoning effort 和 `max_completion_tokens` 配额。
+
+系统 SHALL 只采纳该响应中第一个名为 `suggest_follow_ups` 的调用；其参数校验成功后的规范化问题列表 SHALL 成为该 turn 的建议，后续同名调用 SHALL NOT 合并或替换该列表。首个同名调用无效时 SHALL 不产生建议，不得继续寻找后续同名调用作为替代。模型在该响应中输出的文本和 reasoning 增量 SHALL 全部丢弃，不进入事件流，该调用也 SHALL NOT 生成 tool result。
 
 该步骤是临时的：追加的 user 指令、assistant 工具调用与工具结果 SHALL NOT 写入 `messages` 或 `tool_calls`，SHALL NOT 产生 tool_call/tool_result 事件，也 SHALL NOT 进入该 turn 或后续 turn 的任何其他模型请求。步骤的 token 用量 SHALL 计入 turn 用量，但 SHALL NOT 计为一个 round。
 
-步骤 SHALL 有界：超时、请求失败、模型未调用工具或调用参数无效时，系统 SHALL 不发 follow_ups 事件并正常完成 turn，且 SHALL NOT 产生 agent_error；turn 自身在步骤进行中被取消时 SHALL 按取消结束。clarification 终态、错误、取消、round-cap wrap-up，或最终回答没有真实正文（至少一个字母或数字）的回合 SHALL NOT 运行该步骤。selected-format 纠正循环完成之后才 SHALL 运行该步骤。
+步骤 SHALL 使用 30 秒超时边界：超时、请求失败、模型未调用工具或调用参数无效时，系统 SHALL 不发 follow_ups 事件并正常完成 turn，且 SHALL NOT 产生 agent_error。超时、请求失败和调用参数无效 SHALL 记录 WARN；turn 自身在步骤进行中被取消时 SHALL 按取消结束。clarification 终态、错误、取消、round-cap wrap-up，或最终回答没有真实正文（至少一个字母或数字）的回合 SHALL NOT 运行该步骤。selected-format 纠正循环完成之后才 SHALL 运行该步骤。
 
 系统 SHALL 在最终回答的全部 token 之后、agent_end 和 done 之前，为最新列表发出且仅发出一个 `follow_ups` 事件，content 为 `{questions:[...]}` JSON。没有有效建议时 SHALL NOT 发空事件。
 
@@ -72,16 +74,37 @@
 - **THEN** 系统在回答之后追加一条 user 指令并发出一次只提供 suggest_follow_ups 的模型请求；主循环从未提供该工具
 - **AND** 模型的有效调用产生一个 follow_ups 事件，位于最终 token 之后、agent_end/done 之前
 
+#### Scenario: 步骤复用当轮模型配置
+
+- **WHEN** 一个具有已解析模型、wire family、reasoning effort 和完成 token 配额的交互式 turn 进入后续建议步骤
+- **THEN** 步骤请求使用与该 turn 相同的四项配置，不另行选择模型或配额
+
+#### Scenario: 多个建议调用只采纳首个
+
+- **WHEN** 步骤响应包含多个 suggest_follow_ups 调用，首个调用的参数有效
+- **THEN** 该 turn 的建议只来自首个调用，后续调用不合并或替换已接受的问题列表
+
+#### Scenario: 无效首个调用不由后续调用补救
+
+- **WHEN** 步骤响应中的首个 suggest_follow_ups 调用无效，但后续同名调用有效
+- **THEN** 系统记录 WARN，该 turn 没有建议且正常完成
+
 #### Scenario: 步骤不留任何持久化痕迹
 
 - **WHEN** 后续建议步骤完成
 - **THEN** `messages` 没有该指令的用户行或占位行，`tool_calls` 没有该调用的记录，run 事件流没有对应的 tool_call/tool_result，断线重放与实时序列一致
 - **AND** 下一 turn 的模型请求不包含这段对话
+- **AND** 步骤产生的文本和 reasoning 增量均不出现在客户端事件流
 
 #### Scenario: 步骤无结果时静默降级
 
-- **WHEN** 模型以文本回答、调用了其他工具、调用参数无效、请求失败或超时
+- **WHEN** 模型没有调用 suggest_follow_ups、首个同名调用参数无效、请求失败或超时
 - **THEN** turn 正常完成，不产生 follow_ups 事件，也不产生 agent_error
+
+#### Scenario: 超时只降级建议
+
+- **WHEN** 后续建议请求达到 30 秒超时边界，且 turn 本身没有被取消
+- **THEN** 系统记录 WARN 并结束该步骤，不产生 follow_ups 或 agent_error，turn 正常完成
 
 #### Scenario: 取消落在步骤内
 

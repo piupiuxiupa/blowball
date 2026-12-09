@@ -1,76 +1,98 @@
 # Repository Guidelines
 
-## Project Structure & Module Organization
+This is the shared contributor guide for Blowball. `CLAUDE.md` only imports this file; do not maintain a second set of repository instructions there.
 
-Blowball is a Go backend for a multi-agent chat workspace, organized as a single-module monorepo: the service binaries live under `services/` (`apiserver` → blowball-api, `agent` → blowball-agent, `scheduler` → blowball-scheduler, `officevers` → the office file version service), each with its own `cmd/` entry, private `internal/`, exported assembly package, and per-service config file; there is no development monolith (split-service-configs removed `cmd/blowball` and `--role`; the binaries run bare, `blowball-api -f cfg`, and `seed` is a `blowball-api` subcommand). Shared bootstrap lives in `pkg/boot`; reusable cross-service logic lives under `pkg/`. Major backend layers include `pkg/agent` (orchestration and OpenAI integration), `pkg/turn` (transport-independent full-turn execution shared by HTTP, queue continuation, and scheduled tasks), `services/scheduler/` (the standalone Scheduler binary: task CRUD, materialization, claims, start authorization, reconciliation), `pkg/scheduledruntime/` (the agent-service execution Runtime: receipts, start grants, watchdog, terminal facts), `pkg/resource/` (the `.cron` draft/publication/guard service), `pkg/rpcx/` (shared gRPC error codes, mTLS and service-identity middleware), `pkg/schedule` (pure at/cron rules), `pkg/modelselect` (neutral model-catalog resolution), `handler` (Gin routes), `service` (business logic), `model`, `store` (MySQL, Redis, and filesystem persistence), `middleware`, `config`, `run`, `stream`, and `tool`. Internal gRPC contracts live in `api/proto/` with generated code in `api/gen/go/` (regenerate with `make proto`). Cross-cutting helpers belong in focused `pkg/` packages. HTTP contracts are documented in `api/openapi.yaml`; SQL migrations use sequential names in `migrations/`. Unit tests are colocated with packages, while end-to-end scenarios live in `test/integration/`. Deployment material is under `deploy/` and `scripts/`; scheduled-task rollout/rollback is documented in `docs/scheduled-tasks.md`.
+## Documentation Responsibilities
 
-OpenSpec change proposals live under `openspec/changes/`. Keep each change's proposal, design, delta specs, and task list synchronized with the implemented behavior; update `api/openapi.yaml` when implementation work introduces or changes a client-visible HTTP contract.
+- `AGENTS.md`: project architecture, code placement, development workflow, commands, testing, review, and general security guidance.
+- `openspec/specs/<capability>/spec.md`: authoritative feature behavior, contracts, invariants, and acceptance scenarios.
+- `openspec/changes/<change>/`: in-flight proposals, implementation decisions in `design.md`, delta specs, and task lists. Read the relevant main spec and any active change together; keep change artifacts synchronized with implementation.
+- `api/openapi.yaml`: the HTTP contract. Internal gRPC contracts live in `api/proto/`.
+- `docs/`: operational instructions, deployment, migration, and rollback runbooks.
 
-Configuration source selection lives in `pkg/configsource`: local files by default, or one Nacos startup fetch when `BLOWBALL_NACOS_ENABLED=true`. API/Agent boot and API seed share `boot.LoadConfig`; Scheduler uses the same source with its private byte parser. Preserve role validation and `${ENV_VAR}` semantics for either source. Never add listeners, snapshots, merges, automatic local fallback or SDK types to business config packages; keep errors/logs free of credentials and YAML values. `officevers` and configuration-free `seed --dry-run` are outside this path. The root `go.mod` explicitly replaces Nacos SDK v2.3.6 with `third_party/nacos-sdk-go` for synchronized shutdown/late-reconnect cleanup; preserve that patch and its regression tests when updating the SDK. Rollout/rollback and coordinated API/Agent shared-field restarts are documented in `docs/nacos-config.md`.
+Do not turn this guide into a feature changelog or duplicate detailed feature designs here. State machines, payload fields, cache keys, persistence semantics, and feature-specific retry rules belong in the corresponding spec; implementation choices belong in its design document. If a constraint is missing, add it to the appropriate spec rather than appending it to this file. Link to those documents instead of copying their contents.
 
-## Runtime Context Conventions
+## Project Architecture and Code Placement
 
-Keep durable canonical history (MySQL and `msgs:{session_id}`) separate from the active model transcript. Root `<current_status>` and root/SubAgent `<tool_budget>` messages are cache-only synthetic user messages: they never enter MySQL, SubAgent transcripts, SSE, titles, or real user ordinals. The root status log lives in `runtime_status:{session_id}` (with its id registry), is immutable and append-only, and replays only when every after-user/after-tool anchor is valid. Legacy before-user entries invalidate the whole log and start a fresh cache epoch, as do Redis misses and other invalid anchors; successful compaction clears old status and builds a fresh status on the new projection, while a stable `ContextCompacted` checkpoint does not clear or reset status. Replayed messages carry the real `RuntimeStatusSeq`; continue from the log's maximum sequence, never from its entry count. Candidate planning reserves one conservative fresh status, including any concrete artifact-preference block, in `RequestOverheadTokens` before accepting retained tail. Cache failures degrade with WARN logs and never fail a turn.
+Blowball is a Go backend for a multi-agent chat workspace, organized as a single-module monorepo. The React frontend lives in the separate `blowball-frontend` repository.
 
-`max_rounds` counts outer tool-calling rounds, not individual tool invocations. Parallel calls in one response consume one round; retries and length continuations do not increment it. Append one new countdown after each complete tool-result group without mutating older status. `current_status` follows the real current user message, whose persisted/title/memory content remains the unmodified request text. Context-remaining values are conservative estimates that include system prompt, tools, existing status, the new status itself, and any concrete artifact-preference block.
+| Directory | Responsibility |
+| --- | --- |
+| `services/apiserver/` | API service (`blowball-api`): HTTP CRUD, authentication, and API assembly; also provides the `seed` subcommand. |
+| `services/agent/` | Agent service (`blowball-agent`): streaming and agent/turn execution. |
+| `services/scheduler/` | Standalone scheduling service (`blowball-scheduler`). |
+| `services/officevers/` | Office file version service (`blowball-officevers`). |
+| `pkg/` | Reusable cross-service code; `pkg/boot` holds shared bootstrap. |
+| `api/` | HTTP and internal gRPC contracts; generated Go bindings are in `api/gen/go/`. |
+| `migrations/` | Sequential SQL migrations shared by the services. |
+| `test/integration/` | Cross-layer integration scenarios. |
+| `deploy/`, `scripts/` | Deployment material and development/operations tooling. |
 
-Interactive root Confucius synthesizes root-only `clarification` and `suggest_follow_ups` outside the registry and independently of configured tool names; sub-agents and scheduled turns never receive them. Clarification requires an exclusive assistant tool round, emits the canonical question/options `clarification` event, then terminates successfully without another LLM request. Its only additive done marker is top-level `done.meta.awaiting_clarification=true`; the session claim is released and the next option/custom answer is an ordinary user message. Both interaction events resume through the run event stream but never create extra MySQL/LLM messages; durable history uses the existing normalized `clarification` tool pairs.
+Keep service `cmd/` entries thin and service-private wiring in each service's `internal/`. Shared logic belongs in focused `pkg/` packages, not in a new monolith. Keep HTTP parsing in `pkg/handler`, business logic in `pkg/service`, and persistence in `pkg/store` with shared data types in `pkg/model`. Turn execution and orchestration belong in `pkg/turn` and `pkg/agent`; tools, events, and run management have their own packages.
 
-Follow-up suggestions are program-driven and temporary. `suggest_follow_ups` is never in the main loop's tools[]; after a natural final answer of an interactive turn, `Confucius.collectFollowUps` appends the fixed `FollowUpsInstruction` user message to the finished conversation and sends one request offering only that tool on the turn's model, wire family, and quota. The first `suggest_follow_ups` call in that response becomes the turn's suggestions and the single `follow_ups` event (after the final tokens, before agent_end/done). Nothing else survives the pass: its deltas are discarded (no-op callbacks), it emits no tool_call/tool_result events, so the event-driven persistence never writes a row for it, and it is never part of a later request. Its usage is added to the turn total but it is not a round. The pass is bounded (`followUpsTimeout`, 30s) and best-effort: a text reply, another tool, an invalid call, a failure, or a timeout only logs a WARN and leaves the turn without suggestions; cancellation of the turn itself is returned as the turn's error. It does not run after clarification, an error, cancellation, a round-cap wrap-up, or an answer without real text (`hasAnswerText`; filler-only "..." does not count), and it runs only after the selected-format correction loop is over. A `suggest_follow_ups` call in the main loop is a forged name: it fails as an unknown tool and is hidden like other internal-tool events. Stored `suggest_follow_ups` pairs from older turns stay in MySQL and the history endpoint (accepted ones render cards) but `MessagesToAgentMessagesIndexed` skips them, so the model never sees a tool it is no longer offered. When to clarify is stated in the root prompt of `services/agent/config.example.yaml`; no config keys were added for prompts.
+Services use separate configuration files. Follow the per-service examples and the relevant specs/runbooks for shared data roots and configuration compatibility; do not duplicate field-level configuration rules here.
 
-Test doubles: every successful interactive turn now makes one extra model request. `fakeLLMClient` (pkg/agent) and `scriptedLLMClient` (test/integration) serve the pass from its own queue (`withFollowUpResponses`) and do not record it in `calls`, so unscripted tests see a model that offered no suggestions and their call counts keep describing the main loop; use `followUpRequests()` to inspect it. A double with its own queue must answer the pass (the only request whose tools[] contains `suggest_follow_ups`) without consuming a scripted response.
+## Development Workflow
 
-The root-only internal tools (`clarification`, `suggest_follow_ups`, `cite_sources`) record their calls without showing them: `Confucius.Run` wraps its hub in `internalToolHub`, which flags the root agent's own `tool_call`/`tool_result` events of those tools with `meta.internal` (`tool_result` by its `tool_call_id`). The events still reach the run event log, so round persistence, transcript reconstruction, and the Last-Event-ID cursor are unchanged, but `writeRunEventStream` never writes them to a client — live or on resume — while still advancing its cursor. Events of other agents pass through untouched. The session message-history endpoint omits `cite_sources` placeholder rows and the rejected or still-pending `clarification` / `suggest_follow_ups` calls; only accepted interaction pairs stay, because clients rebuild their interaction cards from them.
+1. Read the relevant spec, active change, and affected module before editing. State assumptions, clarify material ambiguity, and define a brief plan with verifiable success criteria.
+2. Make the smallest coherent change. Add focused tests for new behavior or bug fixes, match existing patterns, and avoid unrelated refactoring or cleanup.
+3. Keep documentation and contracts aligned. Update the relevant spec/change artifacts when behavior changes. For HTTP changes, update `api/openapi.yaml`, synchronize its frontend copy, and run `npm run generate-api` in `blowball-frontend`. For gRPC changes, edit `api/proto/` and regenerate with `make proto`; do not hand-edit generated bindings.
+4. Complete each self-contained change before running its checks, unless an earlier check is necessary to diagnose a problem. Run focused checks, then the repository gates below, review the diff, and create a scoped commit.
 
-Interactive root Confucius also synthesizes non-registry `cite_sources` for result provenance. It accepts one source per call (`type`, the source identity, and 1–20 atomic `values`: single-line numbers, dates, names, terms or URLs of at most 80 runes unless the value is a URL) from root-direct MCP/webfetch results earlier in the same Run, resolves real source identity with optional `tool_call_id` disambiguation, renders each value separately, and returns canonical Markdown for the model to use verbatim in its ordinary final answer. A whole sentence or paragraph is never a valid value; argument validation and the renderer both reject it. MCP uses `anchor_mcp:mcp__<server>__<tool>` (operator registered names retain prefixes); web uses the final fetched http(s) URL. Operator MCP tools appear in tools[] under their registered name alone, so when the root holds any, the cite_sources description lists each one with its `mcp_server` (`tool → "server"`, limited to tools the agent holds) and no other tool description changes; the schema calls `mcp_server` the server name, not the tool name. Validation is decoded exact containment only: failed, ambiguous, historical, sub-agent, scheduled, same-round-pending, or never-fetched sources are rejected atomically without network retries. Only returned MCP text/spill preview and webfetch body are eligible; spill files and pre-digest originals are not read. The tool is non-terminal, never rewrites final tokens, and persists through ordinary tool pairs without new events, tables, or frontend obligations.
-
-`cite_sources` failures are bounded per Run. A round with any failed call extends a consecutive-failure streak, a round whose `cite_sources` calls all succeed resets it, and rounds without the tool leave it alone; three failing rounds in a row withdraw the tool. Later requests of that Run drop it from tools[] (every other tool unchanged), the round ends with one hidden user instruction to continue the task and answer without new citation links (kept in the live overlay across mid-turn compaction, never a row or an event), and any later call gets a fixed withdrawn error without validation. The streak and the withdrawal never outlive the Run, scheduled turns and sub-agents are unaffected, and the artifact intent classifier keeps reading the user's request rather than that instruction. Lookup failures name their cause and fix — an unknown `tool_call_id`, a source identity with no successful call this turn, a value not contained verbatim, an ambiguity that lists the candidate ids — and type-specific field errors name the fields to omit. The tool description and the example root prompt tell the model to retry a failed source once, then answer without it.
-
-Compaction Tool Activity keeps the parent `mcp_call` count and nested per-`(server, tool)` call/success/error counts. Merge nested activity deterministically without double-counting children in top-level totals. Legacy or malformed calls stay in an unattributed residual; never invent old server/tool details or drop high-cardinality pairs with a Top-N cap.
-
-The api-only session context-usage endpoint reads exactly the newest MySQL `turn_usage` row by id, never Redis or the current model catalog. Done usage and `usage_json` share the turn's positive `max_context_tokens`/`input_budget_tokens` metadata; `context_tokens` remains the last-round provider prompt+completion, not cumulative cost. Incomplete latest rows return `available:false` without older-row fallback; available snapshots always serialize `remaining_tokens`, including zero.
-
-`GET /api/v1/sessions/:session_id` embeds that same snapshot as `context_usage` (omitted, with a WARN, when the lookup itself fails) and returns the session's turn-selection mirror: `sessions.last_model`/`last_reasoning_effort`/`last_output_format` hold the raw request axes of the most recently started interactive turn, written best-effort by `handler.startTurn` right after `executor.Start` succeeds. The mirror is display state — never read back to resolve a request, returned verbatim as `model`/`reasoning_effort`/`output_format` with `null` for unspecified — and the session list stays unchanged. Migration 038 must be applied before the api and agent binaries because `GetSessionByID` selects the new columns.
-
-The message request's `output_format` is a conditional current-turn preference (`auto|html|docx|pptx|pdf|xlsx|md`; empty/omitted = auto), never a document-generation trigger or session default. Validate before queue writes/attachment claims, snapshot the semantic value in the queue, and pass it through turn-scoped context to root `Confucius`. The real model user message remains raw; the following latest `current_status` carries the controlled preference block. Only that latest block is active; no block means auto even if older replayed statuses contain concrete choices. Canonical storage, history, titles, and memory use raw `content`; compaction preserves the turn preference in the rebuilt latest status and reserves its tokens. Auto has no fixed HTML default.
-
-For concrete formats, a natural successful root turn runs the artifact service's side-effect-free `Inspect` before finalization. A valid case-insensitive target extension passes; declared but invalid/wrong links mismatch directly; completely undeclared output gets one 128-token, 30s, no-tools `needs_artifact` classification. Intent/validator failure is WARN + fail-open with top-level `done.meta.artifact_validation_skipped=true`. One mismatch emits `agent_error{error_code:artifact_format_mismatch,retry:true}` and appends one hidden synthetic correction without resetting round/context/retry/cancellation budgets; another mismatch is terminal and sets `done.meta.usage.error`. FinalizeTurn runs once after the final decision, including actual valid artifacts on terminal failure. The hidden correction creates no MySQL user row; the recoverable error row uses existing `messages.status=artifact_format_retry`, and incremental/terminal persistence keeps the draft, tool pairs, and corrected reply in distinct rounds.
-
-`GET /api/v1/sessions/search` is api-only, owner-scoped ngram FULLTEXT search over live ordinary user/root-Confucius body rows. It returns one latest representative match per session with a rune-safe plain-text snippet (maximum 240 runes), stable `(update_time, session_id)` keyset pagination, an always-present empty final `next_cursor`, and no exact count. Validate q/limit/cursor before storage, keep the fixed five-second deadline, and never use `%LIKE%`, Redis, scheduled/deleted tables or per-session N+1 reads.
+For repositories with a root `.codegraph/` index, use `codegraph_explore` (or `codegraph explore` / `codegraph node`) before grep/find or file reads to locate and understand code. Skip CodeGraph when no index exists.
 
 ## Build, Test, and Development Commands
 
+Requires Go 1.26.2+, MySQL 8.0, and Redis 7. `protoc` is needed only for `make proto`.
+
 ```bash
-docker compose -f deploy/compose/mysql-redis.yaml up -d   # Start MySQL and Redis; initializes migrations on a fresh volume
-cp services/apiserver/config.example.yaml config.yaml     # api service config (per-service files)
-cp services/agent/config.example.yaml agent-config.yaml   # agent config (share mysql/redis/jwt/any_output_schema; models live in MySQL)
-make build-all             # Build blowball-api, blowball-agent, blowball-scheduler (bare-run CLIs, no serve subcommand)
-make run-api               # Run the api service
-make run-agent             # Run the agent service
-make test                  # Run all Go tests with race detection
-make lint                  # Run go vet ./...
+docker compose -f deploy/compose/mysql-redis.yaml up -d   # Local MySQL and Redis
+cp services/apiserver/config.example.yaml services/apiserver/config.yaml
+cp services/agent/config.example.yaml services/agent/config.yaml
+cp services/scheduler/config.example.yaml services/scheduler/config.yaml
+make build-all             # Build all four service binaries into bin/
+make run-api               # Use services/apiserver/config.yaml
+make run-agent             # Use services/agent/config.yaml
+make run-scheduler         # Use services/scheduler/config.yaml
+make test                  # Race-enabled Go suite and patched dependency regressions
+make lint                  # go vet for the repository and patched dependency packages
+make proto                 # Regenerate internal gRPC bindings
 go test ./pkg/agent/ -run TestName
 go test ./test/integration/...
+./bin/blowball-api seed -f services/apiserver/config.yaml --username alice
 ```
 
-For existing databases, apply new SQL migrations manually; the Docker initdb mount only runs on first initialization. Session content search requires manual 036 application and a real-MySQL 8.0 `EXPLAIN ANALYZE` performance gate before rollout; see `docs/session-content-search.md`.
+For a full container stack instead of local binaries, use `docker compose -f deploy/compose/all-in-one.yaml up -d --build`.
 
-## Coding Style & Naming Conventions
+Apply new SQL migrations manually to existing databases; the Docker initdb mount runs only on a fresh volume. Consult the relevant runbook for migration ordering, real-database performance gates, and rollback.
 
-Use Go 1.26 idioms and standard `gofmt` formatting (tabs, lowercase package/file names). Prefer small, layer-appropriate interfaces and keep HTTP parsing out of services and stores. Name source files `lower_snake.go`, tests `*_test.go`, and migrations `NNN_description.sql`. Keep public identifiers documented when their purpose is not obvious.
+## Coding Style and Conventions
+
+- Use Go 1.26 idioms and `gofmt` formatting. Name source files `lower_snake.go`, tests `*_test.go`, and migrations `NNN_description.sql`.
+- Prefer small, layer-appropriate interfaces. Document public identifiers when their purpose is not obvious.
+- Preserve existing store contracts: MySQL and filesystem stores return `(nil, nil)` for missing records.
+- Use `logger.FromContext(ctx)` for request/turn-path logging so contextual fields are retained.
+- Check Gin static/wildcard route conflicts when extending routes.
+- When retiring configuration keys, retain explicit rejection with migration guidance rather than silently accepting them.
 
 ## Testing Guidelines
 
-Tests use Go's `testing` package, with Testify and lightweight fakes available. Add focused tests beside the package for bug fixes and new behavior; use `test/integration/` when handler, service, orchestration, and persistence behavior must be exercised together. `make test` must pass before submitting.
+Tests use Go's `testing` package, with Testify and lightweight fakes available. Keep unit tests beside the package; use `test/integration/` when handlers, services, orchestration, and persistence must be exercised together. The integration harness uses fake MySQL/Redis/LLM clients with real handlers and orchestration. Keep feature-specific fake setup and assertions with the relevant tests or change design, not in this guide.
 
-Unless absolutely necessary, do not test after writing only part of the code. Instead, write all the code first, and only then run the tests.
+`make test` and `make lint` must pass before submitting. When changing a locally patched/replaced dependency, read its patch notes and preserve its regression coverage. Linux-only executor and sandbox coverage requires Linux; follow the feature spec/runbook for any additional platform or real-service gates.
 
-## Commit & Pull Request Guidelines
+For spec/documentation changes, also run `openspec validate --all --strict --no-interactive` and `git diff --check`, and verify local references and documented commands.
 
-History follows Conventional Commits with imperative, lowercase subjects, for example `feat(agent): ...`, `fix(handler): ...`, or `test(llmraw): ...`. Keep commits scoped to one concern. Pull requests should explain the change and rationale, list tests run, call out API/schema/config migrations, and link related issues. Include logs or screenshots when runtime behavior changes.
+## Commit and Review Guidelines
 
-Commit immediately after finishing each feature (or self-contained piece of one). Do not leave completed work uncommitted in the working tree; run the relevant tests first, then create a scoped Conventional Commit for the change. Never commit build artifacts such as the `bin/` output of `make build`; commits should contain only source, tests, docs, and config examples.
+Use Conventional Commits with imperative, lowercase subjects, such as `feat(agent): ...`, `fix(handler): ...`, or `docs: ...`. Commit each completed feature or self-contained piece immediately after its checks pass; do not leave finished work uncommitted. Keep each commit scoped to one concern.
 
-## Security & Configuration
+Pull requests should explain the change and rationale, list verification performed, call out API/schema/config migrations, and link related issues. Include logs or screenshots when runtime behavior changes.
 
-Never commit `config.yaml`, credentials, runtime data, logs, or build artifacts (e.g. `bin/`). Keep secret examples in the per-service `services/*/config.example.yaml` files and use `${ENV_VAR}` expansion. Duplicated fields (mysql/redis/jwt/openai.any_output_schema) must stay identical across the two service configs; model entries/defaults/title model live only in MySQL `model_catalog_entries`/`model_catalog_settings`. Each catalog entry has a stable `name` (client selection value, provider model ID, and sole connection lookup key) and a non-empty `display` label; `display` is presentation-only and must never become a request/task/history reference, connection alias, or LLM wire value. Optional entry `base_url`/`api_key` are trimmed and must be paired: both empty preserve global connection behavior, both non-empty form a dedicated connection, and a half pair fails startup without Redis publication. Dedicated connections take precedence over and bypass user tokens; other models keep global URL + user token/global key. Route every shared-client call by actual `req.Model`, never add connection secrets to turn/task structures, and keep key/URL out of Redis and `/models` (keys also out of logs/raw capture). A directory-external `title_model` keeps ordinary connection behavior. See `docs/model-catalog.md` for 037 rollout and non-destructive rollback. The shared schema flag must match the Agent's actual root/SubAgent `output_schema`; keep schema bodies agent-only. Preserve JWT checks and per-user workspace path scoping when changing handlers or tools.
+Limit review to three rounds. Follow-up reviews cover only the new diff; do not repeat previously reported issues, and group related findings in one pass. If important issues remain after three rounds, stop iterating and require reconsideration of the implementation approach.
+
+## Security and Configuration Hygiene
+
+Never commit local `config.yaml` files, credentials, runtime data, logs, or build artifacts such as `bin/`. Keep configuration examples in `services/*/config.example.yaml` and use `${ENV_VAR}` placeholders for secrets.
+
+Preserve authentication, per-user workspace isolation, and secret redaction when changing handlers, tools, storage, or logging. Read the corresponding capability spec for feature-specific security rules instead of duplicating them here.

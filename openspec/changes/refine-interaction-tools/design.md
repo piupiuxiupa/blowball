@@ -72,6 +72,14 @@
 - [历史接口按页过滤后单页条数可能少于 page_size] → `next_page_token` 不受影响，客户端以 token 判断是否还有下一页。
 - [内部工具调用失败时用户看不到错误卡] → 失败结果只回给模型，由其在后续 round 修正；记录仍可在 `tool_calls` 中审计，历史接口同样省略这类调用。
 
+## Testing Strategy
+
+每个以自然最终回答结束的成功交互式 turn 都会多发一次真实模型请求。测试替身必须把这一步与主循环的响应编排分开：
+
+- `pkg/agent` 的 `fakeLLMClient` 和 `test/integration` 的 `scriptedLLMClient` 通过 `withFollowUpResponses` 使用独立的后续建议响应队列；未编排时返回没有建议的响应，不消耗主循环脚本。
+- 该步骤不记入替身的 `calls`，既有调用数断言继续描述主循环；使用 `followUpRequests()` 检查后续建议请求的模型配置、唯一工具和对话前缀。实际步骤用量仍须计入 turn 总用量。
+- 自定义、带独立队列的 LLM 替身同样必须识别 `tools[]` 仅含 `suggest_follow_ups` 的请求，并为它提供独立响应，避免无意消耗主循环或格式纠正的脚本。
+
 ## Migration Plan
 
 发布并重启 api 与 agent 服务（历史过滤在 api 侧，事件标记与后续建议步骤在 agent 侧）。无数据库、缓存或配置字段迁移；root 提示词需随 `blowball-agent.yaml` 同步。回滚为恢复旧二进制：已写入的 `internal` 标记只是事件 meta 中的附加字段，旧版本会把它当作普通工具事件下发。
