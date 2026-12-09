@@ -14,7 +14,7 @@ Do not turn this guide into a feature changelog or duplicate detailed feature de
 
 ## Project Architecture and Code Placement
 
-Blowball is a Go backend for a multi-agent chat workspace, organized as a single-module monorepo. The React frontend lives in the separate `blowball-frontend` repository.
+Blowball is a Go backend for a multi-agent chat workspace, organized as a single-module monorepo.
 
 | Directory | Responsibility |
 | --- | --- |
@@ -36,8 +36,8 @@ Services use separate configuration files. Follow the per-service examples and t
 
 1. Read the relevant spec, active change, and affected module before editing. State assumptions, clarify material ambiguity, and define a brief plan with verifiable success criteria.
 2. Make the smallest coherent change. Add focused tests for new behavior or bug fixes, match existing patterns, and avoid unrelated refactoring or cleanup.
-3. Keep documentation and contracts aligned. Update the relevant spec/change artifacts when behavior changes. For HTTP changes, update `api/openapi.yaml`, synchronize its frontend copy, and run `npm run generate-api` in `blowball-frontend`. For gRPC changes, edit `api/proto/` and regenerate with `make proto`; do not hand-edit generated bindings.
-4. Complete each self-contained change before running its checks, unless an earlier check is necessary to diagnose a problem. Run focused checks, then the repository gates below, review the diff, and create a scoped commit.
+3. Keep documentation and contracts aligned. Update the relevant spec/change artifacts when behavior changes. For HTTP changes, update `api/openapi.yaml`. For gRPC changes, edit `api/proto/` and regenerate with `make proto`; do not hand-edit generated bindings.
+4. Once all implementation code and test code for the task is complete, run the tests and repository gates below, review the diff, and create a scoped commit.
 
 For repositories with a root `.codegraph/` index, use `codegraph_explore` (or `codegraph explore` / `codegraph node`) before grep/find or file reads to locate and understand code. Skip CodeGraph when no index exists.
 
@@ -78,6 +78,8 @@ Apply new SQL migrations manually to existing databases; the Docker initdb mount
 ## Testing Guidelines
 
 Tests use Go's `testing` package, with Testify and lightweight fakes available. Keep unit tests beside the package; use `test/integration/` when handlers, services, orchestration, and persistence must be exercised together. The integration harness uses fake MySQL/Redis/LLM clients with real handlers and orchestration. Keep feature-specific fake setup and assertions with the relevant tests or change design, not in this guide.
+
+Finish all implementation code and test code for the current task before running the tests together. Do not alternate between writing individual code fragments and testing them.
 
 `make test` and `make lint` must pass before submitting. When changing a locally patched/replaced dependency, read its patch notes and preserve its regression coverage. Linux-only executor and sandbox coverage requires Linux; follow the feature spec/runbook for any additional platform or real-service gates.
 
