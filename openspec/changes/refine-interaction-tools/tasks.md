@@ -8,10 +8,10 @@
 
 ## 2. 后续建议收尾
 
-- [ ] 2.1 实现 `suggest_follow_ups` 收尾规则（独占、被接受、未截断、带真实正文），接入主循环并保留 selected-format gate；改写工具描述。
-- [ ] 2.2 测试：收尾后不再请求模型、其他形态照旧继续、收尾调用不触发 wrap-up、格式纠正循环仍然生效、集成路径的事件序列与持久化行。
+- [x] 2.1 实现 `suggest_follow_ups` 收尾规则（独占、被接受、未截断、带真实正文），接入主循环并保留 selected-format gate；改写工具描述。
+- [x] 2.2 测试：收尾后不再请求模型、其他形态照旧继续、收尾调用不触发 wrap-up、格式纠正循环仍然生效、集成路径的事件序列与持久化行。
 
 ## 3. 提示词与回归
 
-- [ ] 3.1 在 example 配置的 root 系统提示词新增 Clarification 与 Follow-up Suggestions 两段。
+- [x] 3.1 在 example 配置的 root 系统提示词新增 Clarification 与 Follow-up Suggestions 两段。
 - [ ] 3.2 同步 spec 增量、`CLAUDE.md`、`AGENTS.md`，运行完整 `make test` 与 `make lint`。

@@ -34,9 +34,12 @@ type Confucius struct {
 	coordinator *spawnCoordinator
 	plan        *planLedger
 	// userInteractionsEnabled is true only for an interactive root turn. The
-	// followUps slice is reset at Run start and replaced by each valid call.
+	// followUps slice is reset at Run start and replaced by each valid call;
+	// followUpsCallID is that latest valid call's tool_call_id ("" until one is
+	// accepted), how the loop recognises the turn's closing call.
 	userInteractionsEnabled bool
 	followUps               []string
+	followUpsCallID         string
 	// sources is reset for every interactive Run and records only root-dispatched
 	// successful MCP/webfetch results used by cite_sources.
 	sources       *sourceLedger
@@ -212,6 +215,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	c.coordinator.meta = tmeta
 	c.plan = &planLedger{}
 	c.followUps = nil
+	c.followUpsCallID = ""
 	c.sources = nil
 	if c.userInteractionsEnabled {
 		c.sources = &sourceLedger{catalog: provenanceSourceCatalogFromContext(ctx)}
@@ -512,6 +516,28 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		if c.executeAndRecordToolCalls(ctx, resp.ToolCalls, hub, budget, tmeta, &total, byAgent, &round, len(resp.ToolCalls)) {
 			awaitingClarification = true
 			break
+		}
+
+		// Closing follow-up call: the final answer and its suggest_follow_ups
+		// call arrived in one response. End the turn here — no further model
+		// request, so nothing can follow the answer — unless the selected-format
+		// gate still demands a correction. Like an accepted clarification, the
+		// closing round consumes no further round and appends no tool budget.
+		answer := result.Content
+		if answer == "" {
+			answer = assistantText
+		}
+		if c.followUpsCloseTurn(resp, answer) {
+			finalContent = answer
+			correct, gateErr := enforceArtifactFormat(i)
+			if gateErr != nil {
+				return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
+			}
+			if !correct {
+				break
+			}
+			appendToolBudget(resp.ToolCalls, i+1)
+			continue
 		}
 		appendToolBudget(resp.ToolCalls, i+1)
 

@@ -299,6 +299,137 @@ func TestConfucius_FollowUpsLatestValidCallWins(t *testing.T) {
 	assert.Equal(t, "Answer", events[5].Content+events[6].Content)
 }
 
+// followUpCall builds one valid suggest_follow_ups call.
+func followUpCall(id string) ToolCall {
+	return testDispatchCall(id, SuggestFollowUpsTool, `{"questions":["Next?"]}`)
+}
+
+// followUpsEvent returns the content of the turn's single follow_ups event, or
+// "" when none was emitted.
+func followUpsEvent(events []stream.StreamEvent) string {
+	for _, event := range events {
+		if event.Type == stream.EventFollowUps {
+			return event.Content
+		}
+	}
+	return ""
+}
+
+func TestConfucius_FinalFollowUpCallEndsTurnWithoutAnotherModelCall(t *testing.T) {
+	client := newFake(
+		fakeResponse{
+			tokens:       []string{"Ans", "wer"},
+			content:      "Answer",
+			finishReason: "tool_calls",
+			toolCalls:    []ToolCall{testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":[" Next? ","Deeper?"]}`)},
+		},
+	)
+	c := newTestConfucius(t, client, nil)
+
+	events, content, _, breakdown, err := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
+
+	require.NoError(t, err)
+	assert.Equal(t, "Answer", content)
+	assert.Equal(t, 1, client.requestCount(), "the closing call must not be followed by another model request")
+	assert.False(t, breakdown.AwaitingClarification)
+	assert.Equal(t, []string{
+		stream.EventAgentStart,
+		stream.EventToken,
+		stream.EventToken,
+		stream.EventToolCall,
+		stream.EventToolResult,
+		stream.EventFollowUps,
+		stream.EventAgentEnd,
+	}, eventTypes(events))
+	assert.Contains(t, eventsContent(events, stream.EventToolResult), `"status":"recorded"`)
+	assert.Equal(t, `{"questions":["Next?","Deeper?"]}`, followUpsEvent(events))
+}
+
+func TestConfucius_FollowUpCallsThatDoNotEndTurn(t *testing.T) {
+	tests := []struct {
+		name  string
+		first fakeResponse
+	}{
+		{
+			name:  "beside another tool",
+			first: fakeResponse{content: "partial", finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow"), testDispatchCall("read", "ping", `{}`)}},
+		},
+		{
+			name:  "without answer text",
+			first: fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")}},
+		},
+		{
+			name:  "with filler-only content",
+			first: fakeResponse{content: "...", finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")}},
+		},
+		{
+			name:  "with invalid arguments",
+			first: fakeResponse{content: "Answer", finishReason: "tool_calls", toolCalls: []ToolCall{testDispatchCall("follow", SuggestFollowUpsTool, `{"questions":[]}`)}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newFake(tt.first, fakeResponse{content: "done", finishReason: "stop"})
+
+			events, content, _, _, err := runConfuciusAndCollect(t, newTestConfucius(t, client, nil), []Message{{Role: "user", Content: "work"}})
+
+			require.NoError(t, err)
+			assert.Equal(t, 2, client.requestCount(), "only the closing call shape may end the turn")
+			assert.Equal(t, "done", content)
+			if tt.name == "with invalid arguments" {
+				assert.Empty(t, followUpsEvent(events))
+				return
+			}
+			assert.Equal(t, `{"questions":["Next?"]}`, followUpsEvent(events))
+		})
+	}
+}
+
+func TestConfucius_FinalFollowUpCallSkipsRoundCapWrapUp(t *testing.T) {
+	client := newFake(fakeResponse{
+		content: "Answer", finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")},
+	})
+	reg := tool.NewRegistry()
+	c, err := NewConfucius(config.AgentConfig{
+		Name: "Confucius", SystemPrompt: "test", Tools: []string{}, MaxRounds: 1,
+	}, client, reg, testSpawnCoordinator(reg, nil), testTurn())
+	require.NoError(t, err)
+
+	events, content, _, breakdown, err := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
+
+	require.NoError(t, err)
+	assert.Equal(t, "Answer", content)
+	assert.Equal(t, 1, client.requestCount(), "no wrap-up round may follow the closing call")
+	assert.False(t, breakdown.RoundCapped)
+	assert.Equal(t, `{"questions":["Next?"]}`, followUpsEvent(events))
+	assert.Equal(t, 1, countEventType(events, stream.EventAgentEnd))
+}
+
+func TestConfucius_FinalFollowUpCallStillRunsFormatGate(t *testing.T) {
+	const wrong = "[draft](blowball://workspace/reports/report.html)"
+	const corrected = "[report](blowball://workspace/reports/report.docx)"
+	client := newFake(
+		fakeResponse{tokens: []string{wrong}, content: wrong, finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow-1")}},
+		fakeResponse{tokens: []string{corrected}, content: corrected, finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow-2")}},
+	)
+	validator := &fakeArtifactValidator{results: []artifactValidatorResult{
+		{inspection: mismatchArtifactInspection("docx")},
+		{inspection: validArtifactInspection("docx")},
+	}}
+	c := newArtifactConfucius(t, client, 5)
+
+	events, content, _, breakdown, err := runConfuciusAndCollectContext(t, c,
+		[]Message{{Role: "user", Content: "make a report"}}, artifactTurnContext("docx", validator))
+
+	require.NoError(t, err)
+	assert.Equal(t, corrected, content)
+	assert.Equal(t, 2, client.requestCount(), "a required format correction must still reach the model")
+	assert.False(t, breakdown.AwaitingClarification)
+	assert.Equal(t, `{"questions":["Next?"]}`, followUpsEvent(events))
+	assert.Equal(t, stream.EventAgentEnd, events[len(events)-1].Type)
+}
+
 func TestConfucius_InvalidFollowUpsDoNotEmitEvent(t *testing.T) {
 	client := newFake(
 		fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{

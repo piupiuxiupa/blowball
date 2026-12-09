@@ -23,6 +23,49 @@
 - **WHEN** turn 未接受 clarification 并正常完成
 - **THEN** done.meta 不包含 awaiting_clarification
 
+### Requirement: 后续建议在成功最终回复后发射一次
+
+每次有效的 suggest_follow_ups 调用 SHALL 将规范化列表保存到当前 root turn，后一次有效调用 SHALL 覆盖前一次；tool result SHALL 包含 `{status:"recorded",questions:[...]}`。
+
+收尾调用：当某个 assistant 响应中唯一的工具调用是被接受的 suggest_follow_ups 调用，且该响应带有真实正文（至少含一个字母或数字）时，系统 SHALL 在该调用的结果落地后结束本轮，SHALL NOT 再发起模型请求，SHALL NOT 追加 tool budget 状态，也 SHALL NOT 触发 round-cap wrap-up。selected-format gate 仍 SHALL 在结束前执行；若其要求纠正，循环 SHALL 带着已记录的建议继续。
+
+其他形态的有效调用（与其他工具并行，或不带真实正文的独占调用）SHALL 只记录并继续循环；参数无效的调用 SHALL 返回错误 tool result 且不记录。只含标点或省略号的内容 SHALL NOT 视为真实正文。
+
+系统 SHALL 在成功最终回复的全部 token 之后、agent_end 和 done 之前，为最新列表发出且仅发出一个 `follow_ups` 事件，content 为 `{questions:[...]}` JSON。
+
+没有有效建议时 SHALL NOT 发空事件。clarification 终态、错误、取消或其他异常终止 SHALL 抑制尚未发射的建议。
+
+#### Scenario: 最终回复后展示建议
+
+- **WHEN** 模型先调用 suggest_follow_ups 并随后产生成功最终回复
+- **THEN** SSE 中最终 token 之后、agent_end/done 之前出现一个 follow_ups 事件，内容为服务端接受的 1–3 条问题
+
+#### Scenario: 收尾调用结束本轮
+
+- **WHEN** 模型在同一响应中写出最终回答，并且只发出一个有效的 suggest_follow_ups 调用
+- **THEN** 系统不再请求模型，最终 token 之后、agent_end/done 之前出现一个 follow_ups 事件，回答之后没有任何其他模型输出
+- **AND** 该调用不触发 round-cap wrap-up，即使它出现在最后一个允许的 round
+
+#### Scenario: 非收尾形态照旧继续
+
+- **WHEN** 建议调用与其他工具并行、响应没有真实正文（为空或只有 “...” 等填充），或调用参数无效
+- **THEN** 循环继续，模型得到 tool result 后继续生成；无效调用不产生 follow_ups 事件
+
+#### Scenario: 收尾调用仍经过格式校验
+
+- **WHEN** concrete output_format 的 turn 以收尾调用结束，而 selected-format gate 判定需要纠正
+- **THEN** 系统发出可恢复的 agent_error 并继续循环，纠正后的回答可以再次以收尾调用结束
+
+#### Scenario: 多次调用只展示最新列表
+
+- **WHEN** 同一 turn 两次有效调用 suggest_follow_ups
+- **THEN** 每个 tool result 返回当次规范化列表，但终轮只发一个包含第二次列表的 follow_ups 事件
+
+#### Scenario: 澄清优先于建议
+
+- **WHEN** 一个 turn 已记录建议，随后接受 clarification
+- **THEN** 该 turn 不发 follow_ups 事件，并按 clarification 终态结束
+
 ## ADDED Requirements
 
 ### Requirement: 内部工具事件只记录不下发

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -206,4 +207,78 @@ func TestClarificationTurn_QueuePumpsAnswerAfterTerminalPersistence(t *testing.T
 	require.NoError(t, err)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "clarify-queue", calls[0].ToolCallID)
+}
+
+func TestFollowUpsTurn_ClosingCallEndsTurnWithoutExtraModelRound(t *testing.T) {
+	const recorded = `{"status":"recorded","questions":["Next?","Deeper?"]}`
+	llm := newScriptedLLMClient(
+		scriptedLLMResponse{
+			tokens:       []string{"Answer"},
+			content:      "Answer",
+			finishReason: "tool_calls",
+			toolCalls: []agent.ToolCall{{
+				ID:       "follow-1",
+				Function: agent.ToolCallFunction{Name: agent.SuggestFollowUpsTool, Arguments: `{"questions":[" Next? ","Deeper?"]}`},
+			}},
+		},
+	)
+	env := newTestEnv(t, llm)
+	token := authToken(t, defaultUserID)
+
+	// The answer and its suggest_follow_ups call arrive in one response: the
+	// call closes the turn, so nothing can follow the answer.
+	first := env.postMessage(`{"content":"Summarize activity"}`, token)
+	require.Equal(t, http.StatusOK, first.Code, "body: %s", first.Body.String())
+	runID := first.Header().Get("X-Run-Id")
+	require.NotEmpty(t, runID)
+	types, payloads := parseSSEBody(t, first.Body.String())
+	assert.Equal(t, []string{
+		stream.EventAgentStart, stream.EventToken, stream.EventFollowUps, stream.EventAgentEnd, stream.EventDone,
+	}, types)
+	assert.Equal(t, `{"questions":["Next?","Deeper?"]}`, payloads[2]["content"])
+	require.Len(t, llm.turnRequests(), 1, "the closing call must not add a model round")
+
+	// The tool pair is still recorded for history and the next turn's transcript.
+	env.waitForPersistedTurn(t, defaultSessionID, 3)
+	rows, err := env.mysqlFake.ListMessages(context.Background(), defaultSessionID)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	assert.Equal(t, "Answer", rows[1].Content)
+	assert.Equal(t, model.EventTypeToolCall, rows[2].EventType)
+	calls, err := env.mysqlFake.ListToolCalls(context.Background(), defaultSessionID)
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "follow-1", calls[0].ToolCallID)
+	assert.Equal(t, recorded, calls[0].Result)
+
+	// History keeps the pair so clients can rebuild the suggestions card.
+	history := env.getSessionMessages(defaultSessionID, "", token)
+	require.Equal(t, http.StatusOK, history.Code, "body: %s", history.Body.String())
+	var historyResp struct {
+		Messages []struct {
+			EventType string           `json:"event_type"`
+			ToolCalls []model.ToolCall `json:"tool_calls"`
+		} `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal(history.Body.Bytes(), &historyResp))
+	require.Len(t, historyResp.Messages, 3)
+	assert.Equal(t, model.EventTypeToolCall, historyResp.Messages[2].EventType)
+	require.Len(t, historyResp.Messages[2].ToolCalls, 1)
+	assert.Equal(t, recorded, historyResp.Messages[2].ToolCalls[0].Result)
+
+	// The internal pair stays in the run log and is skipped on replay.
+	entries, err := env.redisSvc.RunStore().ReadEvents(context.Background(), runID, "", 0)
+	require.NoError(t, err)
+	require.Len(t, entries, 7)
+	assert.True(t, stream.IsInternal(entries[2].Event))
+	assert.True(t, stream.IsInternal(entries[3].Event))
+
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/sessions/"+defaultSessionID+"/turns/"+runID+"/events", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resumed := httptest.NewRecorder()
+	env.engine.ServeHTTP(resumed, req)
+	require.Equal(t, http.StatusOK, resumed.Code, "body: %s", resumed.Body.String())
+	resumeTypes, _ := parseSSEBody(t, resumed.Body.String())
+	assert.Equal(t, types, resumeTypes)
 }

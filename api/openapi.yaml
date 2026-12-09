@@ -45,7 +45,10 @@ info:
     `suggest_follow_ups` and `cite_sources` no longer send `tool_call` /
     `tool_result` events on the message or resume streams. Their calls are
     still recorded; `clarification` and `follow_ups` events are unchanged, and
-    the session message history omits `cite_sources` rows.
+    the session message history omits `cite_sources` rows. A
+    `suggest_follow_ups` call that is the only tool call of the response
+    carrying the final answer now closes the turn: no further model output
+    follows the answer.
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -950,7 +953,9 @@ components:
       required: [type, agent, content]
       description: |
         Latest accepted root follow-up suggestions, emitted once after the
-        successful final response's tokens and before agent_end/done. The event
+        successful final response's tokens and before agent_end/done. The model
+        issues the call in the same response as its final answer, as that
+        response's only tool call; such a closing call ends the turn. The event
         is replayable but not persisted as an additional message row; history
         reconstructs the suggestions from the suggest_follow_ups tool pair,
         whose tool_call/tool_result events are internal and never sent.

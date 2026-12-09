@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lush/blowball/pkg/stream"
@@ -18,8 +19,8 @@ const (
 	// SuggestFollowUpsTool records follow-up questions for an interactive root turn.
 	SuggestFollowUpsTool = "suggest_follow_ups"
 
-	ClarificationDescription    = "End the current interactive turn with a structured question when material ambiguity prevents safe progress. Provide 2-4 distinct answer options. This must be the only tool call in the assistant response; do not combine it with other work. The user answers in a new message."
-	SuggestFollowUpsDescription = "Record 1-3 concise, relevant follow-up questions for the user. Use only when a natural final answer will follow; the latest valid call replaces earlier suggestions. Do not use when clarification is needed or the turn is ending in an error."
+	ClarificationDescription    = "End the current interactive turn with a structured question when material ambiguity prevents safe progress and a wrong guess would waste real work or cause an unwanted result. Provide 2-4 distinct answer options. This must be the only tool call in the assistant response; do not combine it with other work. The user answers in a new message."
+	SuggestFollowUpsDescription = "Record 1-3 concise, relevant follow-up questions the user might ask next. Call it exactly once, in the SAME response as your complete final answer: write the whole answer first, then emit suggest_follow_ups as the ONLY tool call of that response. That call ends the turn, so nothing may follow it. The latest valid call replaces earlier suggestions. Do not use it when clarification is needed or the turn is ending in an error."
 )
 
 const clarificationArgsSchemaJSON = `{
@@ -201,6 +202,36 @@ func (c *Confucius) dispatchSuggestFollowUpsCall(ctx context.Context, tc ToolCal
 	result := c.emitPreDispatchResult(ctx, hub, tc, toolResult{content: string(content)})
 	if !result.isError {
 		c.followUps = append([]string(nil), args.Questions...)
+		c.followUpsCallID = tc.ID
 	}
 	return result
+}
+
+// followUpsCloseTurn reports whether a completed assistant round is the turn's
+// closing round: its only tool call is the latest accepted suggest_follow_ups
+// call and the response carries real answer text. The closing call ends the
+// turn without another model request, so nothing can follow the answer. Every
+// other call shape — beside other tools, without answer text, or invalid — is
+// only recorded and the loop goes on.
+func (c *Confucius) followUpsCloseTurn(resp LLMResponse, answer string) bool {
+	if c.followUpsCallID == "" || len(resp.ToolCalls) != 1 {
+		return false
+	}
+	call := resp.ToolCalls[0]
+	if call.ID != c.followUpsCallID || call.Function.Name != SuggestFollowUpsTool {
+		return false
+	}
+	return hasAnswerText(answer)
+}
+
+// hasAnswerText reports whether answer holds real answer text. Some models
+// attach filler-only content (a bare "...") to a tool-call response; that must
+// not pass for a final answer.
+func hasAnswerText(answer string) bool {
+	for _, r := range answer {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
 }
