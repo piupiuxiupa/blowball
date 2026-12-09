@@ -465,7 +465,7 @@ func TestBuildRoundFinalBatch_CiteSourcesReplay(t *testing.T) {
 	answer := "Answer: [99.95%](anchor_mcp:mcp__gildata__query)"
 	merged := MergeEvents([]stream.StreamEvent{
 		stream.AgentStartEvent(stream.AgentConfucius),
-		stream.ToolCallEvent(stream.AgentConfucius, "cite_1", "cite_sources", json.RawMessage(`{"citations":[{"content":"99.95%","type":"mcp","mcp_server":"gildata","mcp_tool":"query"}]}`)),
+		stream.ToolCallEvent(stream.AgentConfucius, "cite_1", "cite_sources", json.RawMessage(`{"type":"mcp","mcp_server":"gildata","mcp_tool":"query","values":["99.95%"]}`)),
 		stream.ToolResultEvent(stream.AgentConfucius, "cite_1", result),
 		stream.TokenEvent(stream.AgentConfucius, answer),
 		stream.AgentEndEvent(stream.AgentConfucius),

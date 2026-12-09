@@ -14,70 +14,80 @@ import (
 
 const (
 	CiteSourcesTool        = "cite_sources"
-	CiteSourcesDescription = "Verify and format references to content returned by MCP tools or webfetch EARLIER in the CURRENT turn. " +
-		"Before the final answer, call this whenever the answer uses MCP or fetched-web content. Submit the exact text or value to link and its real source; " +
-		"the source result must contain content verbatim. For MCP provide mcp_server and the exact mcp_tool name visible to you; for internet provide the fetched url. " +
+	CiteSourcesDescription = "Verify and format citations for content returned by MCP tools or webfetch EARLIER in the CURRENT turn. " +
+		"Before the final answer, call this whenever the answer uses MCP or fetched-web content. " +
+		"Each call covers ONE source: give its identity and list in values only the atomic values the answer cites from it " +
+		"(a number, date, name, term, or URL, at most 80 characters, spelled exactly as the source spells it). " +
+		"Never submit a sentence or paragraph; call once per source, as many times as needed. " +
+		"For MCP provide mcp_server and the exact mcp_tool name visible to you; for internet provide the fetched url. " +
 		"Use optional tool_call_id when repeated calls make a source ambiguous. Do not cite historical turns, sub-agent-internal calls, or a source produced in the same assistant round. " +
-		"In the final answer, insert each returned markdown value verbatim at the corresponding content position; never alter its link target or use a failed citation."
+		"In the final answer, insert each returned markdown value verbatim at the corresponding position; never alter its link target or use a failed citation."
+
+	// maxCitationValues bounds the atomic values one cite_sources call may
+	// submit for its single source.
+	maxCitationValues = 20
+	// maxCitationValueRunes is the label budget for one atomic citation value:
+	// it admits long formal indicator and entity names, never a sentence.
+	maxCitationValueRunes = 80
+	// maxCitationURLValueRunes is the label budget for a value that is itself a
+	// URL — atomic at any length, so it keeps the legacy content ceiling.
+	maxCitationURLValueRunes = 500
 )
 
 var citeSourcesArgsSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
-    "citations": {
+    "type": {
+      "type": "string",
+      "enum": ["mcp", "internet"],
+      "description": "Kind of the ONE source this call cites."
+    },
+    "tool_call_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional exact current-turn tool call ID used to resolve repeated matching sources."
+    },
+    "mcp_server": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Required for type=mcp: actual MCP server name."
+    },
+    "mcp_tool": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Required for type=mcp: remote tool for mcp_call, or full registered name for operator MCP including any prefix."
+    },
+    "url": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Required for type=internet: absolute http(s) URL actually fetched earlier; either requested or final redirect URL is accepted."
+    },
+    "values": {
       "type": "array",
       "minItems": 1,
       "maxItems": 20,
       "items": {
-        "type": "object",
-        "properties": {
-          "content": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500,
-            "description": "Exact non-empty text or value present in the source result and intended for the final answer."
-          },
-          "type": {
-            "type": "string",
-            "enum": ["mcp", "internet"]
-          },
-          "tool_call_id": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Optional exact current-turn tool call ID used to resolve repeated matching sources."
-          },
-          "mcp_server": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Required for type=mcp: actual MCP server name."
-          },
-          "mcp_tool": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Required for type=mcp: remote tool for mcp_call, or full registered name for operator MCP including any prefix."
-          },
-          "url": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Required for type=internet: absolute http(s) URL actually fetched earlier; either requested or final redirect URL is accepted."
-          }
-        },
-        "required": ["content", "type"],
-        "additionalProperties": false
-      }
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "description": "One atomic value the final answer cites from this source: a number, date, name, term, or URL, at most 80 characters (a URL may be longer), spelled exactly as the source result spells it. Never a sentence or paragraph."
+      },
+      "description": "The atomic values to verify and render for this one source, in answer order. Call once per source."
     }
   },
-  "required": ["citations"],
+  "required": ["type", "values"],
   "additionalProperties": false
 }`)
 
-type citationArgs struct {
-	Content    string  `json:"content"`
-	Type       string  `json:"type"`
-	ToolCallID *string `json:"tool_call_id"`
-	MCPServer  *string `json:"mcp_server"`
-	MCPTool    *string `json:"mcp_tool"`
-	URL        *string `json:"url"`
+// citeSourcesArgs is one cite_sources call: the identity of a single
+// current-turn source plus the atomic values the final answer cites from it.
+type citeSourcesArgs struct {
+	Type       string   `json:"type"`
+	Values     []string `json:"values"`
+	ToolCallID *string  `json:"tool_call_id"`
+	MCPServer  *string  `json:"mcp_server"`
+	MCPTool    *string  `json:"mcp_tool"`
+	URL        *string  `json:"url"`
 }
 
 type citationRequest struct {
@@ -89,90 +99,106 @@ type citationRequest struct {
 	url        string
 }
 
+// parseCiteSourcesArgs validates one cite_sources call and expands it into one
+// citationRequest per value. Every request carries the call's shared source
+// identity, so resolution and rendering stay per value.
 func parseCiteSourcesArgs(raw string) ([]citationRequest, error) {
-	var args struct {
-		Citations []citationArgs `json:"citations"`
-	}
+	var args citeSourcesArgs
 	if err := decodeStrictInteractionArgs(raw, &args); err != nil {
 		return nil, fmt.Errorf("cite_sources: %w", err)
 	}
-	if len(args.Citations) == 0 {
-		return nil, errors.New("cite_sources: citations must contain at least one item")
+	source, err := parseCiteSource(args)
+	if err != nil {
+		return nil, fmt.Errorf("cite_sources: %w", err)
 	}
-	if len(args.Citations) > 20 {
-		return nil, errors.New("cite_sources: citations must contain at most 20 items")
+	if len(args.Values) == 0 {
+		return nil, errors.New("cite_sources: values must contain at least one item")
+	}
+	if len(args.Values) > maxCitationValues {
+		return nil, fmt.Errorf("cite_sources: values must contain at most %d items", maxCitationValues)
 	}
 
-	requests := make([]citationRequest, 0, len(args.Citations))
-	for i, item := range args.Citations {
-		request, err := normalizeCitationRequest(item)
-		if err != nil {
-			return nil, fmt.Errorf("cite_sources: citation %d: %w", i+1, err)
+	requests := make([]citationRequest, 0, len(args.Values))
+	for i, rawValue := range args.Values {
+		value := strings.TrimSpace(rawValue)
+		if err := validateCitationValue(value); err != nil {
+			return nil, fmt.Errorf("cite_sources: value %d: %w", i+1, err)
 		}
+		request := source
+		request.content = value
 		requests = append(requests, request)
 	}
 	return requests, nil
 }
 
-func normalizeCitationRequest(item citationArgs) (citationRequest, error) {
-	request := citationRequest{
-		content: strings.TrimSpace(item.Content),
-		kind:    strings.TrimSpace(item.Type),
-	}
-	if request.content == "" {
-		return citationRequest{}, errors.New("content must not be empty")
-	}
-	if utf8.RuneCountInString(request.content) > 500 {
-		return citationRequest{}, errors.New("content exceeds 500 characters")
-	}
-	if err := validateCitationLabelContent(request.content); err != nil {
-		return citationRequest{}, err
-	}
-	if item.ToolCallID != nil {
-		request.toolCallID = strings.TrimSpace(*item.ToolCallID)
-		if request.toolCallID == "" {
+// parseCiteSource validates the source identity shared by every value of one
+// cite_sources call: the kind, its kind-specific fields, and the optional
+// exact call locator.
+func parseCiteSource(args citeSourcesArgs) (citationRequest, error) {
+	source := citationRequest{kind: strings.TrimSpace(args.Type)}
+	if args.ToolCallID != nil {
+		source.toolCallID = strings.TrimSpace(*args.ToolCallID)
+		if source.toolCallID == "" {
 			return citationRequest{}, errors.New("tool_call_id must not be empty when provided")
 		}
 	}
 
-	switch request.kind {
+	switch source.kind {
 	case provenanceTypeMCP:
-		if item.URL != nil {
+		if args.URL != nil {
 			return citationRequest{}, errors.New("url is forbidden for type mcp")
 		}
-		if item.MCPServer == nil || item.MCPTool == nil {
+		if args.MCPServer == nil || args.MCPTool == nil {
 			return citationRequest{}, errors.New("mcp_server and mcp_tool are required for type mcp")
 		}
-		request.mcpServer = strings.TrimSpace(*item.MCPServer)
-		request.mcpTool = strings.TrimSpace(*item.MCPTool)
-		if request.mcpServer == "" || request.mcpTool == "" {
+		source.mcpServer = strings.TrimSpace(*args.MCPServer)
+		source.mcpTool = strings.TrimSpace(*args.MCPTool)
+		if source.mcpServer == "" || source.mcpTool == "" {
 			return citationRequest{}, errors.New("mcp_server and mcp_tool must not be empty")
 		}
 	case provenanceTypeInternet:
-		if item.MCPServer != nil || item.MCPTool != nil {
+		if args.MCPServer != nil || args.MCPTool != nil {
 			return citationRequest{}, errors.New("mcp_server and mcp_tool are forbidden for type internet")
 		}
-		if item.URL == nil {
+		if args.URL == nil {
 			return citationRequest{}, errors.New("url is required for type internet")
 		}
-		request.url = strings.TrimSpace(*item.URL)
-		if err := validateInternetCitationURL(request.url); err != nil {
+		source.url = strings.TrimSpace(*args.URL)
+		if err := validateInternetCitationURL(source.url); err != nil {
 			return citationRequest{}, err
 		}
 	default:
-		return citationRequest{}, fmt.Errorf("unsupported type %q", request.kind)
+		return citationRequest{}, fmt.Errorf("unsupported type %q", source.kind)
 	}
-	return request, nil
+	return source, nil
 }
 
-func validateCitationLabelContent(content string) error {
-	normalized := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(content)
-	for line := range strings.SplitSeq(normalized, "\n") {
-		if strings.TrimSpace(line) == "" {
-			return errors.New("content must not contain a blank line")
-		}
+// validateCitationValue enforces the atomic-value contract on one citation
+// label: a single line holding one number, date, name, term or URL, short
+// enough that a sentence or paragraph can never pass as a value. It runs at
+// argument validation and again in the renderer.
+func validateCitationValue(content string) error {
+	if content == "" {
+		return errors.New("value must not be empty")
+	}
+	if strings.ContainsAny(content, "\r\n") {
+		return errors.New("value must be a single line")
+	}
+	limit := maxCitationValueRunes
+	if isHTTPURL(content) {
+		limit = maxCitationURLValueRunes
+	}
+	if utf8.RuneCountInString(content) > limit {
+		return fmt.Errorf("value exceeds %d characters; submit only the atomic cited value, not a sentence or paragraph", limit)
 	}
 	return nil
+}
+
+// isHTTPURL reports whether value is itself an http(s) URL — the one label
+// shape that stays atomic beyond the ordinary value budget.
+func isHTTPURL(value string) bool {
+	lower := strings.ToLower(value)
+	return strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
 }
 
 func validateInternetCitationURL(raw string) error {
@@ -296,7 +322,7 @@ func renderCitationMarkdown(
 	request citationRequest,
 	record provenanceSourceRecord,
 ) (string, error) {
-	if err := validateCitationLabelContent(request.content); err != nil {
+	if err := validateCitationValue(request.content); err != nil {
 		return "", err
 	}
 	var target string

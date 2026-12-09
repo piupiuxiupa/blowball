@@ -48,35 +48,43 @@ func TestBuildConfuciusToolsJSON_CiteSourcesVisibility(t *testing.T) {
 	assert.Equal(t, []string{webfetch.Name}, openAIToolNames(subagentTools))
 }
 
-func TestCiteSourcesSchema_StrictBatchShape(t *testing.T) {
+func TestCiteSourcesSchema_OneSourceWithAtomicValues(t *testing.T) {
 	t.Parallel()
 
 	var schema struct {
-		AdditionalProperties bool     `json:"additionalProperties"`
-		Required             []string `json:"required"`
-		Properties           struct {
-			Citations struct {
-				MinItems int `json:"minItems"`
-				MaxItems int `json:"maxItems"`
-				Items    struct {
-					AdditionalProperties bool                       `json:"additionalProperties"`
-					Required             []string                   `json:"required"`
-					Properties           map[string]json.RawMessage `json:"properties"`
-				} `json:"items"`
-			} `json:"citations"`
-		} `json:"properties"`
+		AdditionalProperties bool                       `json:"additionalProperties"`
+		Required             []string                   `json:"required"`
+		Properties           map[string]json.RawMessage `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal(citeSourcesArgsSchema, &schema))
 	assert.False(t, schema.AdditionalProperties)
-	assert.Equal(t, []string{"citations"}, schema.Required)
-	assert.Equal(t, 1, schema.Properties.Citations.MinItems)
-	assert.Equal(t, 20, schema.Properties.Citations.MaxItems)
-	assert.False(t, schema.Properties.Citations.Items.AdditionalProperties)
-	assert.Equal(t, []string{"content", "type"}, schema.Properties.Citations.Items.Required)
+	assert.ElementsMatch(t, []string{"type", "values"}, schema.Required)
 	assert.ElementsMatch(t,
-		[]string{"content", "type", "tool_call_id", "mcp_server", "mcp_tool", "url"},
-		slices.Sorted(maps.Keys(schema.Properties.Citations.Items.Properties)),
+		[]string{"type", "values", "tool_call_id", "mcp_server", "mcp_tool", "url"},
+		slices.Sorted(maps.Keys(schema.Properties)),
 	)
+
+	var sourceType struct {
+		Enum []string `json:"enum"`
+	}
+	require.NoError(t, json.Unmarshal(schema.Properties["type"], &sourceType))
+	assert.Equal(t, []string{provenanceTypeMCP, provenanceTypeInternet}, sourceType.Enum)
+
+	var values struct {
+		MinItems int `json:"minItems"`
+		MaxItems int `json:"maxItems"`
+		Items    struct {
+			Type      string `json:"type"`
+			MinLength int    `json:"minLength"`
+			MaxLength int    `json:"maxLength"`
+		} `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(schema.Properties["values"], &values))
+	assert.Equal(t, 1, values.MinItems)
+	assert.Equal(t, maxCitationValues, values.MaxItems)
+	assert.Equal(t, "string", values.Items.Type)
+	assert.Equal(t, 1, values.Items.MinLength)
+	assert.Equal(t, maxCitationURLValueRunes, values.Items.MaxLength)
 }
 
 func openAIToolNames(tools openAIToolList) []string {
@@ -90,72 +98,86 @@ func openAIToolNames(tools openAIToolList) []string {
 func TestParseCiteSourcesArgs_Normalizes(t *testing.T) {
 	t.Parallel()
 
-	args, err := parseCiteSourcesArgs(`{
-		"citations": [
-			{
-				"content":" 99.95% ",
+	tests := []struct {
+		name string
+		raw  string
+		want []citationRequest
+	}{
+		{
+			name: "user MCP",
+			raw: `{
 				"type":" mcp ",
 				"mcp_server":" gildata ",
 				"mcp_tool":" query_service ",
-				"tool_call_id":" call_2 "
+				"tool_call_id":" call_2 ",
+				"values":[" 99.95% ","2024-06-30"]
+			}`,
+			want: []citationRequest{
+				{content: "99.95%", kind: provenanceTypeMCP, toolCallID: "call_2", mcpServer: "gildata", mcpTool: "query_service"},
+				{content: "2024-06-30", kind: provenanceTypeMCP, toolCallID: "call_2", mcpServer: "gildata", mcpTool: "query_service"},
 			},
-			{
-				"content":"官方公告",
+		},
+		{
+			name: "internet",
+			raw: `{
 				"type":"internet",
-				"url":" https://example.com/notice "
-			}
-		]
-	}`)
-	require.NoError(t, err)
-	assert.Equal(t, []citationRequest{
-		{
-			content:    "99.95%",
-			kind:       provenanceTypeMCP,
-			toolCallID: "call_2",
-			mcpServer:  "gildata",
-			mcpTool:    "query_service",
+				"url":" https://example.com/notice ",
+				"values":["官方公告"]
+			}`,
+			want: []citationRequest{
+				{content: "官方公告", kind: provenanceTypeInternet, url: "https://example.com/notice"},
+			},
 		},
-		{
-			content: "官方公告",
-			kind:    provenanceTypeInternet,
-			url:     "https://example.com/notice",
-		},
-	}, args)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseCiteSourcesArgs(tt.raw)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
 }
 
 func TestParseCiteSourcesArgs_RejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 
-	items := make([]string, 21)
-	for i := range items {
-		items[i] = `{"content":"x","type":"mcp","mcp_server":"s","mcp_tool":"t"}`
+	values := func(items ...string) string {
+		encoded, err := json.Marshal(items)
+		require.NoError(t, err)
+		return string(encoded)
 	}
-	tooMany := `{"citations":[` + strings.Join(items, ",") + `]}`
-	longContent := strings.Repeat("长", 501)
+	tooMany := make([]string, maxCitationValues+1)
+	for i := range tooMany {
+		tooMany[i] = "x"
+	}
 
 	tests := []struct {
 		name string
 		raw  string
 	}{
-		{name: "missing citations", raw: `{}`},
-		{name: "empty citations", raw: `{"citations":[]}`},
-		{name: "too many citations", raw: tooMany},
-		{name: "unknown top-level field", raw: `{"citations":[],"draft":"no"}`},
-		{name: "unknown citation field", raw: `{"citations":[{"content":"x","type":"mcp","mcp_server":"s","mcp_tool":"t","source":"other"}]}`},
-		{name: "blank content", raw: `{"citations":[{"content":" ","type":"mcp","mcp_server":"s","mcp_tool":"t"}]}`},
-		{name: "content too long", raw: `{"citations":[{"content":"` + longContent + `","type":"mcp","mcp_server":"s","mcp_tool":"t"}]}`},
-		{name: "content with paragraph break", raw: `{"citations":[{"content":"First.\n\nSecond.","type":"mcp","mcp_server":"s","mcp_tool":"t"}]}`},
-		{name: "unknown type", raw: `{"citations":[{"content":"x","type":"file"}]}`},
-		{name: "empty explicit call ID", raw: `{"citations":[{"content":"x","type":"mcp","mcp_server":"s","mcp_tool":"t","tool_call_id":" "}]}`},
-		{name: "MCP missing server", raw: `{"citations":[{"content":"x","type":"mcp","mcp_tool":"t"}]}`},
-		{name: "MCP missing tool", raw: `{"citations":[{"content":"x","type":"mcp","mcp_server":"s"}]}`},
-		{name: "MCP forbids URL even when empty", raw: `{"citations":[{"content":"x","type":"mcp","mcp_server":"s","mcp_tool":"t","url":""}]}`},
-		{name: "internet missing URL", raw: `{"citations":[{"content":"x","type":"internet"}]}`},
-		{name: "internet requires absolute HTTP URL", raw: `{"citations":[{"content":"x","type":"internet","url":"ftp://example.com/file"}]}`},
-		{name: "internet requires host", raw: `{"citations":[{"content":"x","type":"internet","url":"https:///missing"}]}`},
-		{name: "internet rejects userinfo", raw: `{"citations":[{"content":"x","type":"internet","url":"https://alice:secret@example.com/a"}]}`},
-		{name: "internet forbids MCP fields", raw: `{"citations":[{"content":"x","type":"internet","url":"https://example.com","mcp_server":""}]}`},
-		{name: "trailing JSON", raw: `{"citations":[]} {}`},
+		{name: "missing values", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t"}`},
+		{name: "empty values", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":[]}`},
+		{name: "too many values", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":` + values(tooMany...) + `}`},
+		{name: "unknown top-level field", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":["x"],"draft":"no"}`},
+		{name: "legacy per-item citations array", raw: `{"citations":[{"content":"x","type":"mcp","mcp_server":"s","mcp_tool":"t"}]}`},
+		{name: "blank value", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":[" "]}`},
+		{name: "value with paragraph break", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":["First.\n\nSecond."]}`},
+		{name: "value with line break", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":["First.\nSecond."]}`},
+		{name: "value is a sentence-length block", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":["` + strings.Repeat("长", maxCitationValueRunes+1) + `"]}`},
+		{name: "URL value too long", raw: `{"type":"internet","url":"https://example.com","values":["https://example.com/` + strings.Repeat("a", maxCitationURLValueRunes) + `"]}`},
+		{name: "unknown type", raw: `{"type":"file","values":["x"]}`},
+		{name: "empty explicit call ID", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","tool_call_id":" ","values":["x"]}`},
+		{name: "MCP missing server", raw: `{"type":"mcp","mcp_tool":"t","values":["x"]}`},
+		{name: "MCP missing tool", raw: `{"type":"mcp","mcp_server":"s","values":["x"]}`},
+		{name: "MCP forbids URL even when empty", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","url":"","values":["x"]}`},
+		{name: "internet missing URL", raw: `{"type":"internet","values":["x"]}`},
+		{name: "internet requires absolute HTTP URL", raw: `{"type":"internet","url":"ftp://example.com/file","values":["x"]}`},
+		{name: "internet requires host", raw: `{"type":"internet","url":"https:///missing","values":["x"]}`},
+		{name: "internet rejects userinfo", raw: `{"type":"internet","url":"https://alice:secret@example.com/a","values":["x"]}`},
+		{name: "internet forbids MCP fields", raw: `{"type":"internet","url":"https://example.com","mcp_server":"","values":["x"]}`},
+		{name: "trailing JSON", raw: `{"type":"mcp","mcp_server":"s","mcp_tool":"t","values":["x"]} {}`},
 	}
 
 	for _, tt := range tests {
@@ -171,11 +193,9 @@ func TestCiteSources_URLUserinfoNeverLeaks(t *testing.T) {
 	t.Parallel()
 
 	_, err := parseCiteSourcesArgs(`{
-		"citations":[{
-			"content":"evidence",
-			"type":"internet",
-			"url":"https://alice:secret@example.com/a"
-		}]
+		"type":"internet",
+		"url":"https://alice:secret@example.com/a",
+		"values":["evidence"]
 	}`)
 	require.Error(t, err)
 	assert.NotContains(t, err.Error(), "alice")
@@ -368,6 +388,30 @@ func TestRenderCitationMarkdown(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:    "single line break is rejected",
+			request: citationRequest{content: "First line.\nSecond line.", kind: provenanceTypeInternet},
+			record:  provenanceSourceRecord{kind: provenanceTypeInternet, finalURL: "https://example.com/source"},
+			wantErr: true,
+		},
+		{
+			name:    "value at the atomic ceiling is accepted",
+			request: citationRequest{content: strings.Repeat("长", maxCitationValueRunes), kind: provenanceTypeInternet},
+			record:  provenanceSourceRecord{kind: provenanceTypeInternet, finalURL: "https://example.com/source"},
+			want:    "[" + strings.Repeat("长", maxCitationValueRunes) + "](https://example.com/source)",
+		},
+		{
+			name:    "value past the atomic ceiling is rejected",
+			request: citationRequest{content: strings.Repeat("长", maxCitationValueRunes+1), kind: provenanceTypeInternet},
+			record:  provenanceSourceRecord{kind: provenanceTypeInternet, finalURL: "https://example.com/source"},
+			wantErr: true,
+		},
+		{
+			name:    "URL value may run to the URL ceiling",
+			request: citationRequest{content: "https://example.com/" + strings.Repeat("a", maxCitationValueRunes), kind: provenanceTypeInternet},
+			record:  provenanceSourceRecord{kind: provenanceTypeInternet, finalURL: "https://example.com/source"},
+			want:    "[https://example.com/" + strings.Repeat("a", maxCitationValueRunes) + "](https://example.com/source)",
+		},
+		{
 			name:    "internet rejects non HTTP final URL",
 			request: citationRequest{content: "value", kind: provenanceTypeInternet},
 			record:  provenanceSourceRecord{kind: provenanceTypeInternet, finalURL: "file:///tmp/evidence"},
@@ -431,18 +475,28 @@ func TestConfucius_DispatchCiteSourcesCall(t *testing.T) {
 	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall(
 		"cite_1",
 		CiteSourcesTool,
-		`{"citations":[{"content":"99.95%","type":"mcp","mcp_server":"gildata","mcp_tool":"query"}]}`,
+		`{"type":"mcp","mcp_server":"gildata","mcp_tool":"query","values":["99.95%","availability"]}`,
 	), hub)
 
 	require.False(t, result.isError)
 	assert.True(t, result.resultEventSent)
+	// Every value of the call is rendered separately, in input order, against
+	// the one source the call names.
 	assert.JSONEq(t, `{
-		"citations":[{
-			"content":"99.95%",
-			"markdown":"[99.95%](anchor_mcp:mcp__gildata__query)",
-			"verified":true,
-			"tool_call_id":"call_mcp"
-		}]
+		"citations":[
+			{
+				"content":"99.95%",
+				"markdown":"[99.95%](anchor_mcp:mcp__gildata__query)",
+				"verified":true,
+				"tool_call_id":"call_mcp"
+			},
+			{
+				"content":"availability",
+				"markdown":"[availability](anchor_mcp:mcp__gildata__query)",
+				"verified":true,
+				"tool_call_id":"call_mcp"
+			}
+		]
 	}`, result.content)
 	events := hub.snapshot()
 	require.Len(t, events, 1)
@@ -451,7 +505,7 @@ func TestConfucius_DispatchCiteSourcesCall(t *testing.T) {
 	badResult := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall(
 		"cite_bad",
 		CiteSourcesTool,
-		`{"citations":[{"content":"not returned","type":"mcp","mcp_server":"gildata","mcp_tool":"query"}]}`,
+		`{"type":"mcp","mcp_server":"gildata","mcp_tool":"query","values":["not returned"]}`,
 	), hub)
 	assert.True(t, badResult.isError)
 	assert.Contains(t, badResult.content, "no matching current-turn source")
@@ -488,7 +542,7 @@ func TestConfucius_CiteSourcesCannotUseSameRoundSource(t *testing.T) {
 	byAgent := map[string]Usage{}
 	awaiting := confucius.executeAndRecordToolCalls(t.Context(), []ToolCall{
 		testDispatchCall("cite_early", CiteSourcesTool, `{
-			"citations":[{"content":"returned evidence","type":"internet","url":"https://example.com/final"}]
+			"type":"internet","url":"https://example.com/final","values":["returned evidence"]
 		}`),
 		testDispatchCall("web_1", webfetch.Name, `{"url":"https://example.com/start"}`),
 	}, hub, newRetryBudget(0), newTurnMeta(), &total, byAgent, &round, 2)
@@ -507,7 +561,7 @@ func TestConfucius_CiteSourcesCannotUseSameRoundSource(t *testing.T) {
 	retry := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall(
 		"cite_retry",
 		CiteSourcesTool,
-		`{"citations":[{"content":"returned evidence","type":"internet","url":"https://example.com/final"}]}`,
+		`{"type":"internet","url":"https://example.com/final","values":["returned evidence"]}`,
 	), retryHub)
 	assert.False(t, retry.isError)
 	assert.Contains(t, retry.content, `[returned evidence](https://example.com/final)`)
@@ -532,7 +586,7 @@ func TestConfucius_ResultProvenanceEndToEnd(t *testing.T) {
 			toolResult: map[string]any{
 				"content": []map[string]any{{"type": "text", "text": "availability 99.95%"}},
 			},
-			citationArgs: `{"citations":[{"content":"99.95%","type":"mcp","mcp_server":"gildata","mcp_tool":"query"}]}`,
+			citationArgs: `{"type":"mcp","mcp_server":"gildata","mcp_tool":"query","values":["99.95%"]}`,
 			wantMarkdown: "[99.95%](anchor_mcp:mcp__gildata__query)",
 		},
 		{
@@ -543,7 +597,7 @@ func TestConfucius_ResultProvenanceEndToEnd(t *testing.T) {
 			toolResult: map[string]any{
 				"content": []map[string]any{{"type": "text", "text": "sum is 42"}},
 			},
-			citationArgs: `{"citations":[{"content":"42","type":"mcp","mcp_server":"calc","mcp_tool":"remote_add"}]}`,
+			citationArgs: `{"type":"mcp","mcp_server":"calc","mcp_tool":"remote_add","values":["42"]}`,
 			wantMarkdown: "[42](anchor_mcp:mcp__calc__remote_add)",
 		},
 		{
@@ -554,7 +608,7 @@ func TestConfucius_ResultProvenanceEndToEnd(t *testing.T) {
 				"url":  "https://example.com/final",
 				"body": "official evidence",
 			},
-			citationArgs: `{"citations":[{"content":"official evidence","type":"internet","url":"https://example.com/start"}]}`,
+			citationArgs: `{"type":"internet","url":"https://example.com/start","values":["official evidence"]}`,
 			wantMarkdown: "[official evidence](https://example.com/final)",
 		},
 	}
@@ -662,12 +716,10 @@ func TestConfucius_CiteSourcesRejectsPreviousRunCallID(t *testing.T) {
 		fakeResponse{content: "first", finishReason: "stop"},
 		fakeResponse{finishReason: "tool_calls", toolCalls: []ToolCall{
 			testDispatchCall("cite_old", CiteSourcesTool, `{
-				"citations":[{
-					"content":"old evidence",
-					"type":"internet",
-					"url":"https://example.com",
-					"tool_call_id":"old_source"
-				}]
+				"type":"internet",
+				"url":"https://example.com",
+				"tool_call_id":"old_source",
+				"values":["old evidence"]
 			}`),
 		}},
 		fakeResponse{content: "second", finishReason: "stop"},

@@ -4,7 +4,7 @@
 
 系统 SHALL 为交互式 root Confucius 合成 `cite_sources` function tool，并在 registry dispatch 前拦截。该工具 SHALL NOT 注册进 `tool.Registry`，SHALL NOT 要求 `agents.confucius.tools` 配置名称，也 SHALL NOT 出现在动态子 Agent 或 scheduled turn 的 tools[] 中。
 
-工具 SHALL 仅接受一个 `citations` 数组，数组包含 1–20 项并保持输入顺序。每项仅允许 `content`、`type`、`tool_call_id`、`mcp_server`、`mcp_tool`、`url` 字段；`content` trim 后 SHALL 为 1–500 runes，`type` SHALL 为 `mcp` 或 `internet`，`tool_call_id` 为可选非空字符串。`type=mcp` 时 `mcp_server`、`mcp_tool` SHALL 非空且 `url` SHALL 缺省；`type=internet` 时 `url` SHALL 为绝对 http(s) URL 且两个 MCP 字段 SHALL 缺省。工具 schema 和服务端参数校验 SHALL 拒绝未知字段。
+工具 SHALL 以“一次调用一个来源”的形态接收参数：顶层仅允许 `type`、`values`、`tool_call_id`、`mcp_server`、`mcp_tool`、`url` 字段，`type` 与 `values` 必填。`type` SHALL 为 `mcp` 或 `internet`；`type=mcp` 时 `mcp_server`、`mcp_tool` SHALL 非空且 `url` SHALL 缺省；`type=internet` 时 `url` SHALL 为绝对 http(s) URL 且两个 MCP 字段 SHALL 缺省；`tool_call_id` 为可选非空字符串。`values` SHALL 包含 1–20 项并保持输入顺序，每项 trim 后 SHALL 为非空单行值，普通值至多 80 runes，值本身为 http(s) URL 时至多 500 runes。工具 schema 和服务端参数校验 SHALL 拒绝未知字段，SHALL NOT 接受逐项携带来源字段的引用数组。
 
 #### Scenario: 交互式 root 获得合成工具
 
@@ -18,8 +18,13 @@
 
 #### Scenario: 类型专属字段不匹配
 
-- **WHEN** MCP 项携带 url、internet 项携带 mcp_server，或任一携带未知字段
+- **WHEN** MCP 调用携带 url、internet 调用携带 mcp_server，或任一携带未知字段
 - **THEN** 服务端拒绝该次调用并返回错误 tool result，不生成任何引用 Markdown
+
+#### Scenario: 整句或整段不能作为引用值
+
+- **WHEN** `values` 中某项含换行，或普通值超过 80 runes（值本身为 URL 时超过 500 runes）
+- **THEN** 服务端拒绝该次调用并返回错误 tool result，错误信息要求只提交被引用的原子值
 
 ### Requirement: 当前 Run 来源台账
 
@@ -44,7 +49,7 @@
 #### Scenario: 失败结果不可引用
 
 - **WHEN** 工具执行失败、结果渲染失败或 envelope status 非 0
-- **THEN** 该次调用不成为可引用来源，即使错误文本中恰好包含后续提交的 content
+- **THEN** 该次调用不成为可引用来源，即使错误文本中恰好包含后续提交的 value
 
 #### Scenario: 大结果和摘要的校验边界
 
@@ -53,23 +58,23 @@
 
 ### Requirement: 来源匹配与歧义消除
 
-引用工具 SHALL 先按当前 Run 的来源身份筛选，再以内容包含结果确定唯一记录。未提供 `tool_call_id` 时，MCP 候选 SHALL 同时匹配 `mcp_server` 和 `mcp_tool`；internet 候选的输入 `url` SHALL 匹配实际请求 URL 或最终 URL。只有恰好一条成功记录包含 `content` 时才可接受。
+引用工具 SHALL 先按当前 Run 的来源身份筛选，再以内容包含结果确定唯一记录。未提供 `tool_call_id` 时，MCP 候选 SHALL 同时匹配 `mcp_server` 和 `mcp_tool`；internet 候选的输入 `url` SHALL 匹配实际请求 URL 或最终 URL。只有恰好一条成功记录包含该 `value` 时才可接受。
 
 存在多条满足条件的记录时，系统 SHALL 返回歧义错误并要求模型补充对应 `tool_call_id`，SHALL NOT 按时间、参数相似度或最近一次调用静默选择。提供 `tool_call_id` 时，系统 SHALL 只检查该记录，并要求其类型和全部来源字段与输入一致。
 
 #### Scenario: 内容使同类调用唯一
 
-- **WHEN** 同一 MCP server/tool 在本轮执行两次，第一次结果为“可用性 99.9%”，第二次为“可用性 99.95%”，模型未提供 tool_call_id 而 content 为“99.95%”
+- **WHEN** 同一 MCP server/tool 在本轮执行两次，第一次结果为“可用性 99.9%”，第二次为“可用性 99.95%”，模型未提供 tool_call_id 而 value 为“99.95%”
 - **THEN** 工具唯一选择第二次调用并返回其实际 tool_call_id
 
 #### Scenario: 同类调用内容重复
 
-- **WHEN** 同一 MCP server/tool 的两次成功结果都包含所提交的 content，且输入未提供 tool_call_id
+- **WHEN** 同一 MCP server/tool 的两次成功结果都包含所提交的 value，且输入未提供 tool_call_id
 - **THEN** 工具返回歧义错误，不生成 Markdown，并在错误中要求补充 tool_call_id
 
 #### Scenario: 显式调用 ID 仍校验身份和内容
 
-- **WHEN** 模型提供的 tool_call_id 不存在、属于其他来源、对应失败调用，或其结果不包含 content
+- **WHEN** 模型提供的 tool_call_id 不存在、属于其他来源、对应失败调用，或其结果不包含该 value
 - **THEN** 工具拒绝该引用，不因显式 ID 绕过来源或内容校验
 
 #### Scenario: 网页重定向可按原 URL 或最终 URL 匹配
@@ -77,32 +82,37 @@
 - **WHEN** 一次 webfetch 从原 URL 跳转到最终 URL，模型使用其中任一 URL 登记引用
 - **THEN** 工具可以定位该次调用，但成功结果中的 Markdown 始终使用最终 URL
 
-### Requirement: 解码后精确包含校验与批量原子性
+### Requirement: 解码后精确包含校验与单次调用原子性
 
-系统 SHALL 在工具 envelope 和来源结构解码后的实际文本中执行 `content` 精确包含校验，SHALL NOT 直接对 JSON 转义后的序列化整串匹配。系统 SHALL NOT 用模糊匹配、释义、单位换算、额外 LLM 调用或自然语言推理代替包含证明，也 SHALL NOT 为验证引用重新执行工具或发起网络请求。
+系统 SHALL 在工具 envelope 和来源结构解码后的实际文本中执行 `value` 精确包含校验，SHALL NOT 直接对 JSON 转义后的序列化整串匹配。系统 SHALL NOT 用模糊匹配、释义、单位换算、额外 LLM 调用或自然语言推理代替包含证明，也 SHALL NOT 为验证引用重新执行工具或发起网络请求。
 
-一次批量调用 SHALL 具有原子性：任一项存在参数错误、来源不存在、内容不匹配或来源歧义时，整个调用返回错误 tool result，不返回部分成功 citations，不产生 agent_error 或其他额外事件。
+一次调用 SHALL 具有原子性：其任一值存在参数错误、来源不存在、内容不匹配或来源歧义时，整个调用返回错误 tool result，不返回部分成功 citations，不产生 agent_error 或其他额外事件。
 
 #### Scenario: JSON 转义不影响文本校验
 
-- **WHEN** MCP 原始结果 JSON 中的引号和换行经过转义，而解码后的 text 包含模型提交的相同引号或换行 content
+- **WHEN** MCP 原始结果 JSON 中的引号经过转义，而解码后的 text 包含模型提交的带相同引号的 value
 - **THEN** 工具按解码后文本判断包含关系，不因 JSON 转义产生假阴性
 
 #### Scenario: 语义相近但文字不包含
 
-- **WHEN** 来源文字为“YoY growth reached 0.12”，模型提交的 content 为“营收同比增长 12%”
+- **WHEN** 来源文字为“YoY growth reached 0.12”，模型提交的 value 为“营收同比增长 12%”
 - **THEN** 工具因精确包含失败而拒绝该引用，不推断二者语义等价
 
-#### Scenario: 批量中任一项失败
+#### Scenario: 批次中任一值失败
 
-- **WHEN** 一批 citations 中第一项有效而第二项 URL 从未在本轮抓取
-- **THEN** 整个调用返回错误，不返回第一项的可用 Markdown，不请求该 URL，模型可在后续 round 修正整批参数
+- **WHEN** 一次调用的 `values` 中第一项存在于来源结果，而第二项并未出现在该来源结果中
+- **THEN** 整个调用返回错误，不返回第一项的可用 Markdown，模型可在后续 round 修正整批参数
+
+#### Scenario: 多个值逐个渲染并指向同一来源
+
+- **WHEN** 一次 MCP 调用的 `values` 含两项且均通过校验
+- **THEN** 结果按输入顺序为每个值返回一条独立的 `content`、`markdown`、`verified:true` 和相同的实际 `tool_call_id`
 
 ### Requirement: 规范 Markdown 与成功结果形状
 
-校验成功后，工具 SHALL 按输入顺序为每项返回 `content`、`markdown`、`verified:true` 和实际 `tool_call_id`。MCP 的 `markdown` SHALL 为 `[content](anchor_mcp:mcp__<server>__<tool>)`，其中 tool 为规范来源身份；internet 的 `markdown` SHALL 为 `[content](<所选 webfetch 记录的最终 URL>)`。
+校验成功后，工具 SHALL 按输入顺序为每个 `value` 返回 `content`、`markdown`、`verified:true` 和实际 `tool_call_id`。MCP 的 `markdown` SHALL 为 `[value](anchor_mcp:mcp__<server>__<tool>)`，其中 tool 为规范来源身份；internet 的 `markdown` SHALL 为 `[value](<所选 webfetch 记录的最终 URL>)`。
 
-后端 SHALL 统一转义 label 的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法，并对目标中的空格、括号等分隔字符进行安全编码。含空行分段的 content SHALL 在参数校验和 renderer 路径均被拒绝，不得返回 verified:true。internet 输出 SHALL 仅允许 http(s) 目标；请求 URL 或最终 URL 带 userinfo 时 SHALL 拒绝，且错误结果不得回显用户名或密码。模型提交的 URL、MCP server/tool 或 tool_call_id SHALL NOT 绕过实际来源记录直接成为链接目标。请求 headers、MCP auth 和其他凭据 SHALL NOT 进入引用结果。
+后端 SHALL 统一转义 label 的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法，并对目标中的空格、括号等分隔字符进行安全编码。含任何换行的 value，以及超过 80 runes 的普通 value（值本身为 http(s) URL 时上限为 500 runes），SHALL 在参数校验和 renderer 路径均被拒绝，不得返回 verified:true。internet 输出 SHALL 仅允许 http(s) 目标；请求 URL 或最终 URL 带 userinfo 时 SHALL 拒绝，且错误结果不得回显用户名或密码。模型提交的 URL、MCP server/tool 或 tool_call_id SHALL NOT 绕过实际来源记录直接成为链接目标。请求 headers、MCP auth 和其他凭据 SHALL NOT 进入引用结果。
 
 #### Scenario: MCP 与网页引用格式
 
@@ -116,7 +126,7 @@
 
 #### Scenario: 特殊字符不破坏 Markdown
 
-- **WHEN** 通过校验的 content 含方括号，或最终 URL 含空格、括号
+- **WHEN** 通过校验的 value 含方括号，或最终 URL 含空格、括号
 - **THEN** 后端返回转义或百分号编码后的合法 Markdown，而不是原样拼接出额外链接结构
 
 #### Scenario: URL userinfo 不进入引用结果
@@ -126,17 +136,17 @@
 
 #### Scenario: 自动链接与行内语法被限制在引用 label 内
 
-- **WHEN** 通过校验的 content 为 `See <https://other.example> *now* & ~~old~~`
+- **WHEN** 通过校验的 value 为 `See <https://other.example> *now* & ~~old~~`
 - **THEN** renderer 转义尖括号及其他行内标记，返回的 Markdown 只把该 label 指向实际来源，不产生额外自动链接
 
-#### Scenario: 空行分段不生成已验证引用
+#### Scenario: 换行分段不生成已验证引用
 
-- **WHEN** content 包含 `\n\n` 或带空白字符的等价段落分隔符
+- **WHEN** value 包含 `\n\n`、带空白字符的等价段落分隔符，或任意单个换行
 - **THEN** 参数校验或 renderer 明确拒绝，不返回 verified:true 或部分 Markdown
 
 ### Requirement: 最终回答使用约束与普通工具轮次语义
 
-root 提示词 SHALL 要求模型：最终回答涉及本轮 MCP 或网页内容时，在来源结果返回后先调用 `cite_sources`，并在最终回答的对应引用位置原样使用成功结果中的 `markdown`；模型不得修改链接目标、使用校验失败项或编造未验证来源。
+root 提示词 SHALL 要求模型：最终回答涉及本轮 MCP 或网页内容时，在来源结果返回后先调用 `cite_sources`，每个来源一次调用，只提交结论引用到的原子值（数字、日期、名称、术语或网址），不提交句子或段落；并在最终回答的对应引用位置原样使用成功结果中的 `markdown`；模型不得修改链接目标、使用校验失败项或编造未验证来源。
 
 `cite_sources` SHALL 是非终态工具。成功或失败调用后，模型均在后续 round 继续生成回答；工具 SHALL NOT 修改 finalContent、clarification、follow-ups、round cap 或 artifact gate。系统 SHALL NOT 在最终 token 后检查、追加或改写回答，模型未调用或未采用 Markdown 时仍按既有终局路径完成。
 

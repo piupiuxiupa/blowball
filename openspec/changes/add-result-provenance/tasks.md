@@ -29,3 +29,10 @@
 - [x] 5.2 完整转义引用 label 的自动链接和行内 Markdown 语法，明确拒绝空行分段，覆盖 LF/CRLF 与空白行。
 - [x] 5.3 将 operator MCP catalog 判断置于内置工具名分类之前，补充 operator MCP 注册同名 webfetch 的端到端来源解析测试。
 - [x] 5.4 同步 design/spec 并运行相关 race 测试、完整 `make test` 和 `make lint`，通过后提交独立修复 Commit。
+
+## 6. 原子值与按来源分组
+
+- [x] 6.1 将 `cite_sources` 参数改为“一次调用一个来源 + `values` 数组（1–20 项）”，把来源字段校验提取为共享的来源解析，每个值展开为携带同一来源身份的校验请求；更新 schema、工具描述及 schema/解析测试。
+- [x] 6.2 实现原子值校验（单行；普通值至多 80 runes，值本身为 http(s) URL 时至多 500 runes），在参数校验与 renderer 两层执行；测试覆盖长度边界、任意换行和旧版逐项引用数组被拒绝。
+- [x] 6.3 验证一次调用的多个值按输入顺序逐个渲染并指向同一来源；更新端到端、同轮来源与跨 turn 回归测试的参数形态。
+- [x] 6.4 更新 example 配置 root 提示词（每个来源一次调用、只提交结论引用到的原子值），同步 design/spec 与 `CLAUDE.md`、`AGENTS.md`，不新增配置字段。

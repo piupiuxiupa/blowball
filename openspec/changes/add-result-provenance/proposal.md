@@ -4,11 +4,11 @@
 
 ## What Changes
 
-- 为交互式 root Confucius 增加合成工具 `cite_sources`；模型在最终回答前批量提交引用，工具返回规范 Markdown，模型在最终回答的对应位置原样使用。
+- 为交互式 root Confucius 增加合成工具 `cite_sources`；模型在最终回答前按来源提交原子值（一次调用一个来源，`values` 为 1–20 项），工具逐值校验并返回规范 Markdown，模型在最终回答的对应位置原样使用。
 - 增加当前 turn 范围内的来源台账，记录 root 直接执行成功的 `mcp_call`、operator MCP proxy 和 `webfetch` 调用及其工具身份、调用 ID 和可校验内容；台账不得跨用户或跨 turn 共享。
-- 按 `type + content + 来源字段` 匹配真实调用，并支持用可选 `tool_call_id` 消除同一来源多次调用的歧义；未执行、执行失败、内容不包含或候选不唯一时均拒绝生成已验证引用。
-- MCP 引用输出 `[content](anchor_mcp:mcp__<server>__<tool>)`；网页引用输出 `[content](<webfetch 实际最终 URL>)`。输出由后端统一转义和格式化。
-- 更新 root 提示词，要求涉及本轮 MCP/网页数据的最终回答先调用该工具，并原样使用校验成功的 Markdown，不得自行改写链接目标或伪造引用。
+- 按 `type + 来源字段 + value` 匹配真实调用，并支持用可选 `tool_call_id` 消除同一来源多次调用的歧义；未执行、执行失败、内容不包含或候选不唯一时均拒绝生成已验证引用。
+- MCP 引用输出 `[value](anchor_mcp:mcp__<server>__<tool>)`；网页引用输出 `[value](<webfetch 实际最终 URL>)`。输出由后端统一转义和格式化。
+- 更新 root 提示词，要求涉及本轮 MCP/网页数据的最终回答先调用该工具：每个来源一次调用、只提交结论引用到的原子值，并原样使用校验成功的 Markdown，不得自行改写链接目标或伪造引用。
 - 引用工具的调用和结果沿用现有 tool_call/tool_result、round-final persistence 和历史重建链路，不新增 SSE 事件、消息类型或数据库表。
 - 本变更不提交完整回答草稿、不替模型执行全文替换、不增加终态提交工具，不修改前端；动态子 Agent 内部调用、scheduled turn、跨 turn 引用以及摘要前网页原文的语义校验不在首期范围内。
 

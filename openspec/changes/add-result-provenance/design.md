@@ -8,7 +8,7 @@ Confucius 的 registry 工具分发集中经过 `dispatchRegistryTool`，每次�
 
 **Goals:**
 
-- 在交互式 root Confucius 中提供无需 YAML 配置的批量 `cite_sources` 合成工具。
+- 在交互式 root Confucius 中提供不新增配置字段的 `cite_sources` 合成工具。
 - 只引用当前 Run 内 root 直接执行成功的 MCP/webfetch 调用，并精确保留 `tool_call_id`。
 - 对解码后的实际工具返回文本做精确包含校验，对多次同类调用进行唯一性检查。
 - 由后端生成统一、安全、可直接写入最终回答的 Markdown。
@@ -51,36 +51,29 @@ root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅
 
 验证发生在 JSON envelope 解码之后，避免换行、引号等 JSON 转义造成假阴性。非文本 MCP content、preview 之外内容以及 digest 前原文均不在可验证集合内。引用验证不发起网络请求，也不重新执行工具。
 
-### D4：批量参数采用严格条件校验
+### D4：一次调用一个来源，`values` 只接收原子值
 
 工具接收：
 
 ```json
 {
-  "citations": [
-    {
-      "content": "99.95%",
-      "type": "mcp",
-      "mcp_server": "gildata",
-      "mcp_tool": "query_service",
-      "tool_call_id": "call_optional"
-    },
-    {
-      "content": "官方公告",
-      "type": "internet",
-      "url": "https://example.com/announcement"
-    }
-  ]
+  "type": "mcp",
+  "mcp_server": "gildata",
+  "mcp_tool": "query_service",
+  "tool_call_id": "call_optional",
+  "values": ["99.95%", "2024-06-30"]
 }
 ```
 
-`citations` 必须包含 1–20 项，保持输入顺序。每项 `content` trim 后为 1–500 runes，`type` 只接受 `mcp` 或 `internet`，`tool_call_id` 为可选的本轮精确定位键。MCP 项要求非空 `mcp_server`、`mcp_tool` 并禁止 `url`；internet 项要求绝对 http(s) `url` 并禁止 MCP 字段。schema 和服务端解码均拒绝未知字段。
+一次调用只描述一个来源。`type` 只接受 `mcp` 或 `internet`，`tool_call_id` 为可选的本轮精确定位键；MCP 要求非空 `mcp_server`、`mcp_tool` 并禁止 `url`；internet 要求绝对 http(s) `url` 并禁止 MCP 字段。`values` 必须包含 1–20 项并保持输入顺序，每项 trim 后为非空单行值：普通值至多 80 runes，值本身是 http(s) URL 时至多 500 runes。schema 和服务端解码均拒绝未知字段。
 
-一次调用采用原子语义：任一引用参数、来源或内容校验失败，整个调用返回错误 tool result，不返回部分可用 citations，也不产生额外事件；模型可在后续 round 修正。
+原子值约束针对模型把整句或整段当作引用内容提交的问题：数字、日期、名称、术语和网址能在 80 runes 内表达，句子和段落不能。长度与单行规则在参数校验和 renderer 两层执行。按来源分组取代逐项重复来源字段：模型不在一次调用里混排多个来源，而是每个来源一次调用、按需多次调用。
+
+每个 value 展开为一个携带同一来源身份的 `citationRequest`，来源定位与内容校验仍按值进行。一次调用保持原子语义：任一值的参数、来源或内容校验失败，整个调用返回错误 tool result，不返回部分可用 citations，也不产生额外事件；模型可在后续 round 修正。
 
 ### D5：先定位来源，再验证内容；任何歧义都失败
 
-无 `tool_call_id` 时，先按类型和来源字段筛选当前 Run 的记录，再保留任一文本片段精确包含 `content` 的记录：
+无 `tool_call_id` 时，先按类型和来源字段筛选当前 Run 的记录，再保留任一文本片段精确包含 `value` 的记录：
 
 - MCP 必须匹配 server 和 registered/remote tool 身份。
 - internet 的输入 URL 可匹配请求 URL 或最终 URL，避免重定向导致无法引用。
@@ -91,7 +84,7 @@ root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅
 
 ### D6：后端统一生成 Markdown，模型不得改写目标
 
-成功结果为每个输入项返回相同位置的 `content`、`markdown`、`verified:true` 和实际 `tool_call_id`：
+成功结果为每个输入 `value` 返回相同位置的 `content`、`markdown`、`verified:true` 和实际 `tool_call_id`：
 
 ```json
 {
@@ -106,9 +99,9 @@ root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅
 }
 ```
 
-MCP 目标固定为 `anchor_mcp:mcp__<server>__<tool>`；internet 目标固定为所选 webfetch 记录的最终 URL。label 中的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法由统一 renderer 转义；含空行分段的 content 在校验和 renderer 两层均拒绝，不产生 verified 结果。目标中的空格、括号等分隔字符由统一 renderer 百分号编码；internet 仅输出 http(s)，带 userinfo 的请求或最终 URL 均拒绝，且错误不得回显用户名或密码。请求 headers、MCP auth 和其他凭据不进入引用结果。
+MCP 目标固定为 `anchor_mcp:mcp__<server>__<tool>`；internet 目标固定为所选 webfetch 记录的最终 URL。label 中的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法由统一 renderer 转义；含任何换行或超出长度上限的 value 在校验和 renderer 两层均拒绝，不产生 verified 结果。目标中的空格、括号等分隔字符由统一 renderer 百分号编码；internet 仅输出 http(s)，带 userinfo 的请求或最终 URL 均拒绝，且错误不得回显用户名或密码。请求 headers、MCP auth 和其他凭据不进入引用结果。
 
-root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用工具，在对应引用位置原样使用成功结果的 `markdown`，不得修改链接目标、使用失败项或编造未验证来源。后端不检查最终文本是否照做。
+root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用工具，每个来源一次调用，只提交结论引用到的原子值；在对应引用位置原样使用成功结果的 `markdown`，不得修改链接目标、使用失败项或编造未验证来源。后端不检查最终文本是否照做。
 
 ### D7：引用调用是普通的非终态工具轮次
 
@@ -126,6 +119,7 @@ root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用�
 
 - [模型忽略工具或改写 Markdown，导致最终回答没有规范引用] → 首期明确这是提示词约束而非硬保证；通过工具描述、root 提示词和集成测试覆盖预期路径，后续如需硬保证再单独设计终局校验。
 - [精确包含拒绝合法释义或计算结论] → 有意将证明范围限制为文字/数值来源；错误信息引导模型引用实际返回片段，不引入模糊匹配或额外 LLM 判断。
+- [模型把整句或整段当作引用值提交] → `values` 必须单行，普通值不超过 80 runes，参数校验与 renderer 两层拒绝；错误信息要求只提交被引用的原子值，工具描述和 root 提示词要求每个来源一次调用。
 - [同一工具多次调用得到相同内容] → 拒绝歧义并要求 `tool_call_id`，避免错误归因。
 - [大 MCP 结果只有 preview 可校验，或网页经过 digest] → 明确只证明实际工具返回内容，不读取可能被后续覆盖的 spill 文件，也不宣称原始网页包含该文字。
 - [并行工具写台账产生数据竞争或跨用户泄漏] → Run 局部 ledger、mutex 和 context 静态 catalog；测试覆盖并发记录和不同 Run 隔离。
