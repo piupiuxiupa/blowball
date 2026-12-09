@@ -19,4 +19,4 @@
 - [x] 3.1 在 example 配置的 root 系统提示词新增 Clarification 一段；移除 Follow-up Suggestions 段。
 - [x] 3.2 历史重建跳过已存的 `suggest_follow_ups` 工具对，`clarification` 工具对照常重放；补充重建测试。
 - [x] 3.3 同步 spec 增量、`CLAUDE.md`、`AGENTS.md`、`api/openapi.yaml`，运行完整 `make test` 与 `make lint`。
-- [ ] 3.4 前端仓库：回合结束用历史替换实时分段时保留最后一条建议卡（不落库后的配套改动）。
+- [x] 3.4 前端仓库：回合结束用历史替换实时分段时保留最后一条建议卡（`ui-store.liveFollowUps` 内存续命到下一次发送或刷新；`blowball-frontend` 工作区改动，含 2 个新测试）。
