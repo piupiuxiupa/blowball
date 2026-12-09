@@ -187,6 +187,12 @@ type handlerFakeMySQL struct {
 	latestTurnUsageErr                error
 	latestTurnUsageCalls              int
 	latestTurnUsageSessionID          string
+	// updateTurnSelection* record the session's turn-selection mirror writes
+	// (session-turn-selection) issued by startTurn.
+	updateTurnSelectionCalls int
+	updateTurnSelectionID    string
+	updateTurnSelectionArg   model.TurnSelection
+	updateTurnSelectionErr   error
 
 	// Compaction-storage recording (context-compaction capability).
 	compactions                 []model.ContextCompaction
@@ -472,6 +478,21 @@ func (m *handlerFakeMySQL) LatestTurnUsage(_ context.Context, sessionID string) 
 	}
 	row := *m.latestTurnUsageFound
 	return &row, nil
+}
+
+// UpdateSessionTurnSelection records the session's turn-selection mirror
+// write. Like database/sql, it fails an already-cancelled call outright, so a
+// test can tell whether the handler detached the write from the request.
+func (m *handlerFakeMySQL) UpdateSessionTurnSelection(ctx context.Context, sessionID string, sel model.TurnSelection) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.updateTurnSelectionCalls++
+	m.updateTurnSelectionID = sessionID
+	m.updateTurnSelectionArg = sel
+	return m.updateTurnSelectionErr
 }
 
 // Compaction-storage members (context-compaction capability). compactions is
@@ -1331,6 +1352,7 @@ func TestGetSession_WrongOwner_404(t *testing.T) {
 	env.engine.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusNotFound, w.Code, "body: %s", w.Body.String())
+	assert.Zero(t, env.mysql.latestTurnUsageCalls, "ownership is confirmed before any usage read")
 }
 
 // TestGetSession_Missing_404 verifies an unknown session_id is a 404.
@@ -1343,6 +1365,7 @@ func TestGetSession_Missing_404(t *testing.T) {
 	env.engine.ServeHTTP(w, req)
 
 	assert.Equal(t, http.StatusNotFound, w.Code, "body: %s", w.Body.String())
+	assert.Zero(t, env.mysql.latestTurnUsageCalls, "a missing session never reads usage")
 }
 
 // TestGetSession_TitleError_DegradesToEmptyTitle verifies a title lookup
@@ -1361,6 +1384,140 @@ func TestGetSession_TitleError_DegradesToEmptyTitle(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Empty(t, resp.Title)
+}
+
+// TestGetSession_ReturnsTurnSelection verifies the detail carries the session's
+// turn-selection mirror as explicit JSON: the recorded raw values verbatim
+// (a model that has left the catalog is not rewritten), and null — never an
+// absent key — wherever a parameter was not specified.
+func TestGetSession_ReturnsTurnSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		lastModel, lastEffort *string
+		wantModel, wantEffort *string
+	}{
+		{
+			name:      "recorded selection is returned verbatim",
+			lastModel: new("retired-model"), lastEffort: new("high"),
+			wantModel: new("retired-model"), wantEffort: new("high"),
+		},
+		{name: "no started turn leaves all three null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newSessionHandlerEnv(t, nil)
+			env.mysql.getSessionByIDFound = &model.Session{
+				SessionID: "sess-1", UserID: "user-1",
+				LastModel: tc.lastModel, LastReasoningEffort: tc.lastEffort,
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1", nil)
+			w := httptest.NewRecorder()
+			env.engine.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+			var resp struct {
+				Model           *string `json:"model"`
+				ReasoningEffort *string `json:"reasoning_effort"`
+				OutputFormat    *string `json:"output_format"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			assert.Equal(t, tc.wantModel, resp.Model)
+			assert.Equal(t, tc.wantEffort, resp.ReasoningEffort)
+			assert.Nil(t, resp.OutputFormat)
+			// An unspecified parameter is an explicit null, never an absent key.
+			assert.Contains(t, w.Body.String(), `"output_format":null`)
+		})
+	}
+}
+
+// TestGetSession_EmbedsContextUsage verifies the detail's context_usage block:
+// the standalone snapshot minus session_id when available, available:false
+// when there is no complete snapshot, and the whole block omitted (the detail
+// still 200) when the lookup itself fails.
+func TestGetSession_EmbedsContextUsage(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		configure func(*handlerFakeMySQL)
+		wantBlock bool
+		want      string
+	}{
+		{
+			name: "available snapshot", wantBlock: true,
+			want: `{"available":true,"run_id":"run-previous","model":"historical-model","context_tokens":90000,"max_context_tokens":200000,"input_budget_tokens":159904,"remaining_tokens":69904,"measurement_basis":"last_turn_provider_usage","measured_at":"2026-11-16T12:00:00.123Z"}`,
+		},
+		{
+			name: "no usage", wantBlock: true, want: `{"available":false}`,
+			configure: func(m *handlerFakeMySQL) { m.latestTurnUsageFound = nil },
+		},
+		{
+			name: "incomplete snapshot", wantBlock: true, want: `{"available":false}`,
+			configure: func(m *handlerFakeMySQL) { m.latestTurnUsageFound.UsageJSON = `{"meta":{"context_tokens":90000}}` },
+		},
+		{
+			name:      "usage storage error omits the block",
+			configure: func(m *handlerFakeMySQL) { m.latestTurnUsageErr = errFakeHandler },
+		},
+		{
+			name:      "malformed usage omits the block",
+			configure: func(m *handlerFakeMySQL) { m.latestTurnUsageFound.UsageJSON = `{"meta":` },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newSessionHandlerEnv(t, nil)
+			env.mysql.latestTurnUsageFound = &model.TurnUsage{
+				SessionID: "sess-1", TraceID: "run-previous", Model: "historical-model",
+				UsageJSON: `{"meta":{"context_tokens":90000,"max_context_tokens":200000,"input_budget_tokens":159904}}`,
+				CreatedAt: time.Date(2026, 11, 16, 12, 0, 0, 123000000, time.UTC),
+			}
+			if tc.configure != nil {
+				tc.configure(env.mysql)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1", nil)
+			w := httptest.NewRecorder()
+			env.engine.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+			var resp map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+			block, present := resp["context_usage"]
+			assert.Equal(t, tc.wantBlock, present, "context_usage must be %s", map[bool]string{true: "present", false: "omitted"}[tc.wantBlock])
+			if tc.wantBlock {
+				assert.JSONEq(t, tc.want, string(block))
+			}
+			assert.JSONEq(t, `"sess-1"`, string(resp["session_id"]))
+			assert.JSONEq(t, "false", string(resp["generating"]))
+			assert.Equal(t, 1, env.mysql.latestTurnUsageCalls)
+		})
+	}
+}
+
+// TestListSessions_EntryOmitsDetailOnlyFields pins the scope: the list entry
+// gains neither the turn selection nor the context snapshot, and listing never
+// reads usage.
+func TestListSessions_EntryOmitsDetailOnlyFields(t *testing.T) {
+	env := newSessionHandlerEnv(t, nil)
+	env.mysql.getSessionByIDFound = &model.Session{
+		SessionID: "sess-1", UserID: "user-1",
+		LastModel: new("glm-5.3"), LastReasoningEffort: new("high"), LastOutputFormat: new("docx"),
+	}
+	env.mysql.listSessionsRows = []mysqlstore.SessionWithTitle{{SessionID: "sess-1", UserID: "user-1", Title: "T"}}
+	env.mysql.listSessionsCount = 1
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions", nil)
+	w := httptest.NewRecorder()
+	env.engine.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	var resp struct {
+		Sessions []map[string]json.RawMessage `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Len(t, resp.Sessions, 1)
+	for _, key := range []string{"model", "reasoning_effort", "output_format", "context_usage"} {
+		assert.NotContains(t, resp.Sessions[0], key)
+	}
+	assert.Zero(t, env.mysql.latestTurnUsageCalls, "the list never reads usage")
 }
 
 // TestCreateSession_ReturnsUUIDv7SessionID verifies the new session endpoint

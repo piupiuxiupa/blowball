@@ -47,6 +47,7 @@ var conversionSchemaFiles = []string{
 	"../../../migrations/031_scheduled_subagent_run_timestamps.sql",
 	conversionMigration,
 	"../../../migrations/034_conversion_attachment_archive.sql",
+	"../../../migrations/038_session_turn_selection.sql",
 }
 
 var conversionTableNames = []string{
@@ -217,6 +218,11 @@ func TestConvertScheduledSession_CopiesAndRemapsCompleteHistory(t *testing.T) {
 	assert.Empty(t, target.TaskID)
 	assert.Empty(t, target.OccurrenceID)
 	assert.Empty(t, target.RunID)
+	// A converted copy has not started an interactive turn: nothing is
+	// recorded and nothing is inferred from the source or its task.
+	assert.Nil(t, target.LastModel)
+	assert.Nil(t, target.LastReasoningEffort)
+	assert.Nil(t, target.LastOutputFormat)
 	var databaseNow time.Time
 	require.NoError(t, store.db.GetContext(ctx, &databaseNow, "SELECT NOW()"))
 	assert.WithinDuration(t, databaseNow, target.CreateTime, time.Second)

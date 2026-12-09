@@ -82,6 +82,9 @@ func setupScheduledStore(t *testing.T) (*Store, *SessionStore, func()) {
 			trace_id CHAR(36) NOT NULL,
 			context_compacted TINYINT(1) NOT NULL DEFAULT 0,
 			converted_from_scheduled_session_id CHAR(36) NULL DEFAULT NULL,
+			last_model VARCHAR(128) NULL DEFAULT NULL,
+			last_reasoning_effort VARCHAR(16) NULL DEFAULT NULL,
+			last_output_format VARCHAR(8) NULL DEFAULT NULL,
 			update_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
 			create_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,

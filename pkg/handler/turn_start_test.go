@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/agent"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/run"
 )
@@ -214,4 +215,89 @@ func TestQueuePump_UpdatesRunMetaAfterDefaultModelChanges(t *testing.T) {
 	expected.Status = run.StatusDone
 	expected.Model = "new-model"
 	assert.Equal(t, expected, after, "only status and re-resolved model may change")
+}
+
+// TestQueueEntry_RawSelectionRestored pins the queue→turn hand-off of the raw
+// request axes. startTurn mirrors exactly these onto the session, so a
+// rebuilt request must carry what its entry asked for — an empty selection
+// here would wipe the mirror on every pumped turn. A legacy entry (written
+// before the raw axes were stored) keeps its explicit values, as the
+// revalidation above it already assumes.
+func TestQueueEntry_RawSelectionRestored(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		entry      string
+		wantModel  string
+		wantEffort string
+	}{
+		{
+			name:      "explicit axes",
+			entry:     `,"requested_model":"test-model","requested_effort":"none"`,
+			wantModel: "test-model", wantEffort: "none",
+		},
+		{
+			name:  "omitted axes stay empty",
+			entry: `,"requested_model":"","requested_effort":""`,
+		},
+		{
+			name:       "legacy entry keeps its explicit values",
+			wantModel:  "test-model",
+			wantEffort: "none",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newAttachmentSendEnv(t)
+			var entry run.QueueEntry
+			require.NoError(t, json.Unmarshal([]byte(`{"run_id":"queued","session_id":"sess-1","user_id":"user-1","content":"queued message","model":"test-model"`+tc.entry+`}`), &entry))
+			entry.Selection = selectionToQueue(modelSelection{Model: "test-model", Effort: "none", MaxContextTokens: 128000})
+
+			req, err := env.stream.turnRequestFromQueueEntry(t.Context(), entry)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantModel, req.requestedModel)
+			assert.Equal(t, tc.wantEffort, req.requestedEffort)
+			// The raw axes never change what the turn runs on.
+			assert.Equal(t, "test-model", req.sel.Model)
+			assert.Equal(t, "none", req.sel.Effort)
+		})
+	}
+}
+
+// TestQueuePump_RecordsItsRawSelection drives the real pump path end to end
+// (popped entry → turnRequestFromQueueEntry → startTurn): the queued entry's
+// own raw axes land on the session mirror.
+func TestQueuePump_RecordsItsRawSelection(t *testing.T) {
+	env := newQueueEnv(t, newQueueStub(), 8)
+	entry := run.QueueEntry{
+		RunID: "trace-2", SessionID: "sess-1", UserID: "user-1", Content: "queued B",
+		OutputFormat: "pptx", Model: "test-model",
+		// Raw axes carried by the entry, exactly as its request sent them.
+		RequestedModel:  new("test-model"),
+		RequestedEffort: new("none"),
+		Selection:       selectionToQueue(modelSelection{Model: "test-model", Effort: "none", MaxContextTokens: 128000}),
+		EnqueuedAt:      time.Now(),
+	}
+	_, claimed, err := env.store.ClaimSession(t.Context(), "sess-1", "crashed")
+	require.NoError(t, err)
+	require.True(t, claimed)
+	admitted, err := env.store.AdmitMessage(t.Context(), "sess-1", entry, 8)
+	require.NoError(t, err)
+	require.Equal(t, run.AdmitQueued, admitted.Outcome)
+	require.NoError(t, env.store.ReleaseSession(t.Context(), "sess-1", "crashed"))
+
+	env.streamH.pumpQueuedNext("sess-1")
+
+	require.Eventually(t, func() bool {
+		calls, _, _ := recordedTurnSelection(env)
+		return calls == 1
+	}, 3*time.Second, time.Millisecond, "the pumped turn never updated the mirror")
+	_, sessionID, sel := recordedTurnSelection(env)
+	assert.Equal(t, "sess-1", sessionID)
+	assert.Equal(t, model.TurnSelection{Model: "test-model", ReasoningEffort: "none", OutputFormat: "pptx"}, sel)
+
+	close(env.stub.release)
+	require.Eventually(t, func() bool {
+		meta, ok, err := env.store.GetMeta(t.Context(), entry.RunID)
+		return err == nil && ok && meta.Status == run.StatusDone
+	}, 3*time.Second, time.Millisecond)
 }

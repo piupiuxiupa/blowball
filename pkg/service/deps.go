@@ -22,6 +22,10 @@ type MySQLStore interface {
 	GetSessionByID(ctx context.Context, sessionID string) (*model.Session, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 	UpdateSessionTime(ctx context.Context, sessionID string) error
+	// UpdateSessionTurnSelection overwrites the session's read-only mirror of
+	// its most recently started turn's raw request selection (see
+	// SessionService.RecordTurnSelection); empty values are stored as NULL.
+	UpdateSessionTurnSelection(ctx context.Context, sessionID string, sel model.TurnSelection) error
 	ListSessionsWithTitle(ctx context.Context, userID string, filter model.HistoryListFilter) ([]mysql.SessionWithTitle, int64, error)
 	SearchSessionContent(ctx context.Context, userID string, params model.SessionContentSearchParams) ([]model.SessionContentSearchResult, string, error)
 	UpsertTitle(ctx context.Context, t model.Title) error

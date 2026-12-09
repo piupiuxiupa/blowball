@@ -54,6 +54,7 @@ var conversionIntegrationSchema = []string{
 	"025_context_compaction_tool_activity.sql", "026_scheduled_agent_tasks.sql", "027_scheduled_service_fields.sql",
 	"028_scheduled_session_store.sql", "031_scheduled_subagent_run_timestamps.sql", "032_scheduled_session_conversion.sql",
 	"034_conversion_attachment_archive.sql", "035_time_filtered_list_pagination.sql",
+	"038_session_turn_selection.sql",
 }
 
 var conversionIntegrationTables = []string{

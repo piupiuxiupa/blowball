@@ -76,7 +76,8 @@ func (s *SessionStore) GetSessionByID(ctx context.Context, sessionID string) (*m
 	if s.scheduled() {
 		return s.GetScheduledSessionByID(ctx, sessionID)
 	}
-	query := `SELECT session_id, user_id, trace_id, update_time, create_time, context_compacted, converted_from_scheduled_session_id
+	query := `SELECT session_id, user_id, trace_id, update_time, create_time, context_compacted, converted_from_scheduled_session_id,
+       last_model, last_reasoning_effort, last_output_format
 FROM ` + s.tables.Sessions + `
 WHERE session_id = ?
 LIMIT 1`
@@ -305,6 +306,33 @@ func (s *SessionStore) UpdateSessionTime(ctx context.Context, sessionID string) 
 	return err
 }
 
+// UpdateSessionTurnSelection overwrites the session row's read-only mirror
+// with the raw request selection of its most recently started turn (migration
+// 038). An empty value is stored as NULL. The statement pins update_time so
+// the mirror never reorders the session list on its own — that timestamp is
+// refreshed by the message persistence paths. A view bound to the scheduled
+// table group rejects the call: scheduled_sessions carries no such columns.
+func (s *SessionStore) UpdateSessionTurnSelection(ctx context.Context, sessionID string, sel model.TurnSelection) error {
+	if s.scheduled() {
+		return fmt.Errorf("mysql.UpdateSessionTurnSelection: store is bound to the scheduled source")
+	}
+	query := `UPDATE ` + s.tables.Sessions + `
+SET last_model = ?, last_reasoning_effort = ?, last_output_format = ?, update_time = update_time
+WHERE session_id = ?`
+	args := []any{nullIfEmpty(sel.Model), nullIfEmpty(sel.ReasoningEffort), nullIfEmpty(sel.OutputFormat), sessionID}
+	logQuery(ctx, "session.update_turn_selection", query, args...)
+	_, err := s.db.ExecContext(ctx, query, args...)
+	return err
+}
+
+// nullIfEmpty maps an unspecified (empty) mirror value to a SQL NULL.
+func nullIfEmpty(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
 // DeleteSession archives the session's conversation rows into the mirror
 // tables and purges the live row in one transaction. The cascade removes child
 // rows; the archive captures the conversation-bearing ones.
@@ -326,8 +354,8 @@ func (s *SessionStore) DeleteSession(ctx context.Context, sessionID string) erro
 		query string
 		args  []any
 	}{
-		{`INSERT INTO ` + s.tables.SessionsDeleted + ` (session_id, user_id, trace_id, update_time, create_time, converted_from_scheduled_session_id, deletion_id, deleted_at)
-SELECT session_id, user_id, trace_id, update_time, create_time, converted_from_scheduled_session_id, ?, ? FROM ` + s.tables.Sessions + ` WHERE session_id = ?`,
+		{`INSERT INTO ` + s.tables.SessionsDeleted + ` (session_id, user_id, trace_id, update_time, create_time, converted_from_scheduled_session_id, last_model, last_reasoning_effort, last_output_format, deletion_id, deleted_at)
+SELECT session_id, user_id, trace_id, update_time, create_time, converted_from_scheduled_session_id, last_model, last_reasoning_effort, last_output_format, ?, ? FROM ` + s.tables.Sessions + ` WHERE session_id = ?`,
 			[]any{deletionID, deletedAt, sessionID}},
 		{`INSERT INTO ` + s.tables.TitlesDeleted + ` (session_id, title, trace_id, update_time, create_time, deletion_id, deleted_at)
 SELECT session_id, title, trace_id, update_time, create_time, ?, ? FROM ` + s.tables.Titles + ` WHERE session_id = ?`,
@@ -441,6 +469,11 @@ func (s *Store) ListSessionsWithTitle(ctx context.Context, userID string, filter
 // UpdateSessionTime touches an interactive session.
 func (s *Store) UpdateSessionTime(ctx context.Context, sessionID string) error {
 	return s.ForSource(model.SessionSourceInteractive).UpdateSessionTime(ctx, sessionID)
+}
+
+// UpdateSessionTurnSelection overwrites an interactive session's turn-selection mirror.
+func (s *Store) UpdateSessionTurnSelection(ctx context.Context, sessionID string, sel model.TurnSelection) error {
+	return s.ForSource(model.SessionSourceInteractive).UpdateSessionTurnSelection(ctx, sessionID, sel)
 }
 
 // DeleteSession archives and purges an interactive session.
