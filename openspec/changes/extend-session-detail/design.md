@@ -54,13 +54,13 @@
 
 代价是详情不直接说明"实际用了哪个模型"。需要时 `context_usage.model` 给出最近持久化 turn 的解析模型，`GET /api/v1/models` 给出当前默认。
 
-### D3: 唯一写入点是 `handler.startTurn`，在 turn 启动成功之后写
+### D3: 唯一写入点是 `handler.startTurn` 注入的 `BeforeRun`，在后台 turn 启动前写
 
-`handler.startTurn`（`pkg/handler/turn_adapter.go`）是三条交互启动路径的汇合点，定时任务不经过它，因此 `scheduled_sessions` 不需要列，执行器也无需感知来源。写入紧跟在 `executor.Start` 成功返回之后同步执行，只有真正启动的 turn 才会更新镜像。
+`handler.startTurn`（`pkg/handler/turn_adapter.go`）是三条交互启动路径的汇合点，定时任务不经过它，因此 `scheduled_sessions` 不需要列，执行器也无需感知来源。它通过 `turnexec.Request.BeforeRun` 把同步写入注入 `Executor.Start`；钩子位于所有启动拒绝检查之后、turn goroutine 启动之前，只有真正启动的 turn 才会更新镜像。
 
 这样放置的原因：
 
-- 会话 claim 保证正常情况下同一时刻只有一个启动者，镜像不会与队列中尚未启动的条目错位：`generating: true` 时，返回的选择与 `run_id` 属于同一轮。
+- 会话 claim 保证正常情况下同一时刻只有一个启动者，而 `BeforeRun` 保证镜像写完后后台 turn 才能运行、结束并释放 claim：旧 turn 不会在新 turn 写入后迟到回写。镜像也不会与队列中尚未启动的条目错位：`generating: true` 时，返回的选择与 `run_id` 属于同一轮。
 - 不破坏 `Executor.Start` 在 shutdown 检查点之前"没有 durable 写入"的约定；启动被拒绝的 turn 不更新镜像。
 
 备选方案：

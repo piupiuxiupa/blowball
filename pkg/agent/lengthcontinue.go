@@ -103,19 +103,21 @@ type roundResult struct {
 // appends must persist for the rest of the turn); rebuild maps a round to the
 // full messages array (the loops use withSystem; the wrap-up path appends its
 // steering instruction on top). dispatch (optional) executes the parseable
-// tool_calls of an intermediate length response. onToken/onReasoning are the
-// caller's streaming closures, invoked for every attempt — the continuation
-// stream is seamless by design (no event between attempts).
+// tool_calls of an intermediate length response. refreshTools, when non-nil,
+// is read after intermediate dispatch so the continuation observes any tool
+// withdrawal that dispatch triggered. onToken/onReasoning are the caller's
+// streaming closures, invoked for every attempt — the continuation stream is
+// seamless by design (no event between attempts).
 func runLLMRound(ctx context.Context, client LLMClient, hub stream.EventHub, agentName string,
 	req LLMRequest, round *[]Message, lc modelcatalog.LengthContinue, retry config.AgentRetryConfig,
 	rebuild func([]Message) []Message, dispatch lengthRoundDispatch,
 	onToken, onReasoning func(string) error) (roundResult, error) {
-	return runLLMRoundControlled(ctx, client, hub, agentName, req, round, lc, retry, rebuild, dispatch, onToken, onReasoning, nil)
+	return runLLMRoundControlled(ctx, client, hub, agentName, req, round, lc, retry, rebuild, nil, dispatch, onToken, onReasoning, nil)
 }
 
 func runLLMRoundControlled(ctx context.Context, client LLMClient, hub stream.EventHub, agentName string,
 	req LLMRequest, round *[]Message, lc modelcatalog.LengthContinue, retry config.AgentRetryConfig,
-	rebuild func([]Message) []Message, dispatch lengthRoundDispatch,
+	rebuild func([]Message) []Message, refreshTools func() []byte, dispatch lengthRoundDispatch,
 	onToken, onReasoning func(string) error, stopAfterDispatch func() bool) (roundResult, error) {
 
 	step, maxRetries := lc.Resolve() // (0, 0) when disabled
@@ -152,6 +154,9 @@ func runLLMRoundControlled(ctx context.Context, client LLMClient, hub stream.Eve
 		}
 		req.MaxCompletionTokens = baseTokens + (attempt+1)*step
 		req.Messages = rebuild(*round)
+		if refreshTools != nil {
+			req.Tools = refreshTools()
+		}
 	}
 }
 

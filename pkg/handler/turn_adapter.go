@@ -54,11 +54,13 @@ func (h *MessageStreamHandler) startTurn(ctx context.Context, req *turnRequest) 
 		ContextCompacted: req.contextCompacted,
 		MetaCreatedAt:    req.metaCreatedAt,
 		FromQueue:        req.fromQueue,
+		BeforeRun: func(ctx context.Context) {
+			h.recordTurnSelection(ctx, req)
+		},
 	})
 	if err != nil {
 		return &startedTurn{aborted: err}
 	}
-	h.recordTurnSelection(ctx, req)
 	return &startedTurn{resultCh: started.ResultCh, turnDone: started.TurnDone}
 }
 

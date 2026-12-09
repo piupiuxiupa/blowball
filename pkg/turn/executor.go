@@ -638,6 +638,13 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 		return durable
 	}
 
+	// Startup-ordered bookkeeping finishes while this turn still holds the
+	// session claim; otherwise a fast turn could release it before a wrapper's
+	// post-Start write, allowing an older write to land after the next turn's.
+	if req.BeforeRun != nil {
+		req.BeforeRun(ctx)
+	}
+
 	go func() {
 		// Registry teardown: Unregister last so Finish (which unblocks
 		// WaitAll) happens while the entry still resolves.

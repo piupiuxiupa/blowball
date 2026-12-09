@@ -442,6 +442,9 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		boundary := len(round)
 		result, err := runLLMRoundControlled(ctx, c.client, hub, c.Name(), req, &round, c.turn.LengthContinue, c.cfg.Retry,
 			func(r []Message) []Message { return withSystem(c.cfg.SystemPrompt, r) },
+			// Intermediate tool dispatch can withdraw cite_sources; continuation
+			// requests must use the current list, not this round's initial copy.
+			func() []byte { return c.toolsJSON },
 			// Dispatch of the parseable tool_calls of an intermediate length
 			// response (design D5): reuses the main loop's
 			// dispatch-and-record block so sub-agent usage folding, cap

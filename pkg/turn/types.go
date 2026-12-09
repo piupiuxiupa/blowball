@@ -68,6 +68,10 @@ type Request struct {
 	// BeforeStart is the background startup fence. It runs after read-only
 	// preamble work and before title generation or the first execution write.
 	BeforeStart func(context.Context) error
+	// BeforeRun runs synchronously after startup is committed and before the
+	// turn goroutine starts. The session claim remains held throughout, so
+	// startup-ordered bookkeeping finishes before a fast turn can release it.
+	BeforeRun func(context.Context)
 	// OnTerminal runs after terminal message/usage persistence and before the
 	// session claim is released.
 	OnTerminal func(context.Context, TerminalResult)

@@ -136,7 +136,7 @@
 
 校验成功后，工具 SHALL 按输入顺序为每个 `value` 返回 `content`、`markdown`、`verified:true` 和实际 `tool_call_id`。MCP 的 `markdown` SHALL 为 `[value](anchor_mcp:mcp__<server>__<tool>)`，其中 tool 为规范来源身份；internet 的 `markdown` SHALL 为 `[value](<所选 webfetch 记录的最终 URL>)`。
 
-后端 SHALL 统一转义 label 的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法，并对目标中的空格、括号等分隔字符进行安全编码。含任何换行的 value，以及超过 80 runes 的普通 value（值本身为 http(s) URL 时上限为 500 runes），SHALL 在参数校验和 renderer 路径均被拒绝，不得返回 verified:true。internet 输出 SHALL 仅允许 http(s) 目标；请求 URL 或最终 URL 带 userinfo 时 SHALL 拒绝，且错误结果不得回显用户名或密码。模型提交的 URL、MCP server/tool 或 tool_call_id SHALL NOT 绕过实际来源记录直接成为链接目标。请求 headers、MCP auth 和其他凭据 SHALL NOT 进入引用结果。
+后端 SHALL 统一转义 label 的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法，并对目标中的空格、括号、反斜杠等字符进行安全编码；反斜杠 SHALL 编码为 `%5C`，已有百分号编码 SHALL 保持不变。含任何换行的 value，以及超过 80 runes 的普通 value（值本身为 http(s) URL 时上限为 500 runes），SHALL 在参数校验和 renderer 路径均被拒绝，不得返回 verified:true。internet 输出 SHALL 仅允许 http(s) 目标；请求 URL 或最终 URL 带 userinfo 时 SHALL 拒绝，且错误结果不得回显用户名或密码。模型提交的 URL、MCP server/tool 或 tool_call_id SHALL NOT 绕过实际来源记录直接成为链接目标。请求 headers、MCP auth 和其他凭据 SHALL NOT 进入引用结果。
 
 #### Scenario: MCP 与网页引用格式
 

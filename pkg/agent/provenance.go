@@ -416,6 +416,7 @@ func escapeMarkdownLinkLabel(value string) string {
 
 func escapeMarkdownLinkTarget(value string) string {
 	return strings.NewReplacer(
+		"\\", "%5C",
 		" ", "%20",
 		"(", "%28",
 		")", "%29",

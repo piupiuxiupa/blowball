@@ -104,7 +104,7 @@ root `dispatchRegistryTool` 在调用结束后先沿用 `renderToolResult`，仅
 }
 ```
 
-MCP 目标固定为 `anchor_mcp:mcp__<server>__<tool>`；internet 目标固定为所选 webfetch 记录的最终 URL。label 中的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法由统一 renderer 转义；含任何换行或超出长度上限的 value 在校验和 renderer 两层均拒绝，不产生 verified 结果。目标中的空格、括号等分隔字符由统一 renderer 百分号编码；internet 仅输出 http(s)，带 userinfo 的请求或最终 URL 均拒绝，且错误不得回显用户名或密码。请求 headers、MCP auth 和其他凭据不进入引用结果。
+MCP 目标固定为 `anchor_mcp:mcp__<server>__<tool>`；internet 目标固定为所选 webfetch 记录的最终 URL。label 中的链接、自动链接、图片、强调、代码、删除线等行内 Markdown 语法由统一 renderer 转义；含任何换行或超出长度上限的 value 在校验和 renderer 两层均拒绝，不产生 verified 结果。目标中的空格、括号等分隔字符由统一 renderer 百分号编码，反斜杠编码为 `%5C` 且已有百分号编码保持不变；internet 仅输出 http(s)，带 userinfo 的请求或最终 URL 均拒绝，且错误不得回显用户名或密码。请求 headers、MCP auth 和其他凭据不进入引用结果。
 
 root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用工具，每个来源一次调用，只提交结论引用到的原子值；在对应引用位置原样使用成功结果的 `markdown`，不得修改链接目标、使用失败项或编造未验证来源。后端不检查最终文本是否照做。
 
@@ -126,7 +126,7 @@ root 提示词要求：最终回答涉及本轮 MCP/网页内容时，先调用�
 
 root 以 assistant round 为单位统计失败：某 round 只要存在失败的 `cite_sources` 调用即计为失败 round，全部成功才清零，不含该工具的 round 不改变计数。按 round 而不是按调用计数，使“同一轮里一次成功、一次失败”的循环无法靠成功项不断清零。
 
-连续 3 个失败 round 后，当前 Run 撤回该工具：`toolsJSON` 换成构造时渲染好的 `toolsJSONWithoutCite`（只少 `cite_sources`，其余条目不变），后续请求的 token 估算、compaction 信封与实际请求保持一致；Run 开始时恢复完整列表并清零计数。撤回不依赖模型配合：模型若继续调用，只得到一条固定的“已撤回”结果，不再校验参数、不访问台账、不再计数。
+连续 3 个失败 round 后，当前 Run 撤回该工具：`toolsJSON` 换成构造时渲染好的 `toolsJSONWithoutCite`（只少 `cite_sources`，其余条目不变），后续请求的 token 估算、compaction 信封与实际请求保持一致；Run 开始时恢复完整列表并清零计数。若第三次失败发生在中间 length 响应的工具分发中，续写函数在分发后重新读取当前 `toolsJSON`，不能继续使用该 round 初始请求里的旧 tools 副本。撤回不依赖模型配合：模型若继续调用，只得到一条固定的“已撤回”结果，不再校验参数、不访问台账、不再计数。
 
 撤回的 round 末尾（该 round 的 `<tool_budget>` 之后）追加一条隐藏 user 指令，说明工具已不在 tools[] 中，要求模型继续完成任务并在不新增引用链接的情况下作答，已验证的 Markdown 仍可使用。它与 artifact 修正一样进入 turn 局部的 live overlay：mid-turn compaction 从持久化行重建上下文，而该指令没有行，只能由 overlay 带回。为避免它被当成用户请求，artifact 意图分类使用 Run 开始时捕获的 live messages，而不是追加过隐藏指令的列表。指令不产生消息行、`tool_calls` 行或 SSE 事件；撤回只记一条 WARN 日志。
 

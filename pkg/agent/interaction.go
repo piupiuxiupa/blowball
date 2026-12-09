@@ -236,11 +236,11 @@ func (c *Confucius) collectFollowUps(ctx context.Context, transcript []Message, 
 	byAgent[c.Name()] = addUsage(byAgent[c.Name()], resp.Usage)
 
 	log := logger.FromContext(ctx).With(zap.String("op", "agent.follow_ups"))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		log.Warn("follow-up pass aborted by turn cancellation", zap.Error(ctxErr))
+		return ctxErr
+	}
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			log.Warn("follow-up pass aborted by turn cancellation", zap.Error(ctxErr))
-			return ctxErr
-		}
 		log.Warn("follow-up pass failed; turn completes without suggestions", zap.Error(err))
 		return nil
 	}

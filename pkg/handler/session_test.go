@@ -189,10 +189,12 @@ type handlerFakeMySQL struct {
 	latestTurnUsageSessionID          string
 	// updateTurnSelection* record the session's turn-selection mirror writes
 	// (session-turn-selection) issued by startTurn.
-	updateTurnSelectionCalls int
-	updateTurnSelectionID    string
-	updateTurnSelectionArg   model.TurnSelection
-	updateTurnSelectionErr   error
+	updateTurnSelectionCalls   int
+	updateTurnSelectionID      string
+	updateTurnSelectionArg     model.TurnSelection
+	updateTurnSelectionErr     error
+	updateTurnSelectionEntered chan struct{}
+	updateTurnSelectionHold    chan struct{}
 
 	// Compaction-storage recording (context-compaction capability).
 	compactions                 []model.ContextCompaction
@@ -484,12 +486,19 @@ func (m *handlerFakeMySQL) LatestTurnUsage(_ context.Context, sessionID string) 
 // write. Like database/sql, it fails an already-cancelled call outright, so a
 // test can tell whether the handler detached the write from the request.
 func (m *handlerFakeMySQL) UpdateSessionTurnSelection(ctx context.Context, sessionID string, sel model.TurnSelection) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	m.mu.Lock()
 	m.updateTurnSelectionCalls++
+	if m.updateTurnSelectionHold != nil && m.updateTurnSelectionCalls == 1 {
+		entered, hold := m.updateTurnSelectionEntered, m.updateTurnSelectionHold
+		m.mu.Unlock()
+		close(entered)
+		<-hold
+		m.mu.Lock()
+	}
+	defer m.mu.Unlock()
 	m.updateTurnSelectionID = sessionID
 	m.updateTurnSelectionArg = sel
 	return m.updateTurnSelectionErr

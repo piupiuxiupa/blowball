@@ -31,7 +31,7 @@
 
 ### Requirement: 镜像在 turn 启动时写入且只反映已启动的 turn
 
-交互 turn 启动成功后，系统 SHALL 用该 turn 的原始请求选择整组覆盖会话的三列。HTTP 直接执行、队列 pump 启动和无互斥降级执行 SHALL 使用同一写入点。
+交互 turn 启动成功后，系统 SHALL 用该 turn 的原始请求选择整组覆盖会话的三列。HTTP 直接执行、队列 pump 启动和无互斥降级执行 SHALL 使用同一写入点。镜像写入 SHALL 在后台 turn 启动前完成，使旧 turn 不能先释放 claim、再迟于新 turn 回写旧选择。
 
 在准入前被拒绝的请求（参数校验失败、会话不存在、队列已满、会话繁忙）以及启动被拒绝的 turn SHALL NOT 改变镜像。定时任务的 turn SHALL NOT 写入普通会话或 `scheduled_sessions` 的任何选择。
 

@@ -534,6 +534,42 @@ func TestConfucius_FollowUpPassCancellationFailsTurn(t *testing.T) {
 	assert.NotContains(t, eventTypes(events), stream.EventAgentEnd)
 }
 
+// A real streaming client can finish SSE and return a nil error while its
+// cleanup observes a concurrent parent cancellation. The successful response
+// must not be accepted after that cancellation.
+func TestConfucius_FollowUpPassSuccessfulResponseHonorsParentCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	client := &cancelAfterSuccessfulFollowUpClient{
+		fake: newFake().withFollowUpResponses(fakeResponse{
+			finishReason: "tool_calls", toolCalls: []ToolCall{followUpCall("follow")},
+		}),
+		cancel: cancel,
+	}
+	c := newTestConfucius(t, client, nil)
+	var total Usage
+	byAgent := map[string]Usage{}
+
+	err := c.collectFollowUps(ctx, []Message{{Role: "user", Content: "work"}}, "Answer", &total, byAgent)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Empty(t, c.followUps, "a cancelled turn must not accept suggestions")
+}
+
+// cancelAfterSuccessfulFollowUpClient models the real client's successful
+// return racing with parent cancellation during response cleanup.
+type cancelAfterSuccessfulFollowUpClient struct {
+	fake   *fakeLLMClient
+	cancel context.CancelFunc
+}
+
+func (c *cancelAfterSuccessfulFollowUpClient) StreamChat(ctx context.Context, req LLMRequest, onToken func(string) error, onReasoning func(string) error) (LLMResponse, error) {
+	resp, err := c.fake.StreamChat(ctx, req, onToken, onReasoning)
+	if isFollowUpPass(req) {
+		c.cancel()
+	}
+	return resp, err
+}
+
 // hangingFollowUpClient answers the main loop from the scripted responses and
 // parks the follow-up pass until its context expires.
 type hangingFollowUpClient struct {

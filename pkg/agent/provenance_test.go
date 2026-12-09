@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"maps"
@@ -9,12 +10,14 @@ import (
 	"testing"
 
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool"
 	"github.com/lush/blowball/pkg/tool/mcp"
 	"github.com/lush/blowball/pkg/tool/webfetch"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yuin/goldmark"
 )
 
 func TestBuildConfuciusToolsJSON_CiteSourcesVisibility(t *testing.T) {
@@ -476,6 +479,26 @@ func TestRenderCitationMarkdown(t *testing.T) {
 	}
 }
 
+func TestRenderCitationMarkdown_BackslashSurvivesCommonMark(t *testing.T) {
+	t.Parallel()
+
+	markdown, err := renderCitationMarkdown(
+		citationRequest{content: "evidence", kind: provenanceTypeInternet},
+		provenanceSourceRecord{
+			kind:     provenanceTypeInternet,
+			finalURL: `https://example.com/search?q=\*literal&keep=%2A`,
+		},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, `[evidence](https://example.com/search?q=%5C*literal&keep=%2A)`, markdown)
+
+	var rendered bytes.Buffer
+	require.NoError(t, goldmark.New().Convert([]byte(markdown), &rendered))
+	assert.Contains(t, rendered.String(),
+		`href="https://example.com/search?q=%5C*literal&amp;keep=%2A"`,
+		"the rendered link must retain the backslash encoding and existing percent escapes")
+}
+
 func TestBuildCiteSourcesResult_PreservesOrderAndIdentity(t *testing.T) {
 	t.Parallel()
 
@@ -890,6 +913,42 @@ func TestConfucius_CiteSourcesWithdrawnAfterConsecutiveFailedRounds(t *testing.T
 	assert.Equal(t, maxCiteSourcesFailRounds, strings.Count(results, "forbidden for type internet"))
 	assert.Equal(t, 1, strings.Count(results, citeSourcesWithdrawnResult), "valid arguments do not verify a withdrawn tool")
 	assert.NotContains(t, results, `"verified":true`)
+}
+
+// TestConfucius_CiteSourcesWithdrawalRefreshesLengthContinuation covers the
+// third failure arriving in an intermediate finish_reason=length response:
+// the continuation request is built after that dispatch and must observe the
+// withdrawal rather than retaining the request's original tools snapshot.
+func TestConfucius_CiteSourcesWithdrawalRefreshesLengthContinuation(t *testing.T) {
+	t.Parallel()
+
+	thirdFailure := citeSourcesRound("c3", citeArgsMissing)
+	thirdFailure.finishReason = "length"
+	client := newFake(
+		webfetchRound("web_1", "https://example.com/start"),
+		citeSourcesRound("c1", citeArgsMissing),
+		citeSourcesRound("c2", citeArgsMissing),
+		thirdFailure,
+		fakeResponse{content: "answer", finishReason: "stop"},
+	)
+	registry := newCiteSourcesRegistry(t)
+	cfg := testConfuciusConfig()
+	cfg.Tools = []string{webfetch.Name}
+	turn := testTurn()
+	turn.LengthContinue = modelcatalog.LengthContinue{ExpandStep: 100, MaxRetries: 1}
+	confucius, err := NewConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), turn)
+	require.NoError(t, err)
+
+	_, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, "answer", content)
+	require.Equal(t, maxCiteSourcesFailRounds+2, client.requestCount(), "source, three failures, one continuation")
+
+	continuation := client.lastRequest()
+	assert.NotContains(t, string(continuation.Tools), CiteSourcesTool)
+	assert.Contains(t, string(continuation.Tools), ClarificationTool)
+	assert.Contains(t, string(continuation.Tools), webfetch.Name)
+	assert.Equal(t, 1, countMessageContent(continuation.Messages, citeSourcesWithdrawnInstruction))
 }
 
 // TestConfucius_CiteSourcesFailureStreak: the budget counts consecutive

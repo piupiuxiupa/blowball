@@ -147,3 +147,41 @@ func TestStartTurn_RecordsSelectionOnCancelledRequestContext(t *testing.T) {
 
 	finishStartedTurn(t, env, started)
 }
+
+// TestStartTurn_SelectionWriteFinishesBeforeBackgroundExecution blocks the
+// mirror write and checks that no turn work can start behind it. Otherwise a
+// fast turn could release the session claim, let the next turn write its own
+// selection, and then overwrite that newer mirror when this write unblocks.
+func TestStartTurn_SelectionWriteFinishesBeforeBackgroundExecution(t *testing.T) {
+	env := newQueueEnv(t, newQueueStub(), 8)
+	env.mysql.mu.Lock()
+	env.mysql.updateTurnSelectionEntered = make(chan struct{})
+	env.mysql.updateTurnSelectionHold = make(chan struct{})
+	env.mysql.mu.Unlock()
+
+	ctx := t.Context()
+	startedCh := make(chan *startedTurn, 1)
+	go func() {
+		startedCh <- env.streamH.startTurn(ctx, selectionStartRequest("model-a", ""))
+	}()
+
+	select {
+	case <-env.mysql.updateTurnSelectionEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("selection write never started")
+	}
+	assert.Never(t, func() bool { return env.stub.started.Load() != 0 },
+		100*time.Millisecond, 5*time.Millisecond,
+		"background execution must not start while the selection write is incomplete")
+
+	close(env.mysql.updateTurnSelectionHold)
+	var started *startedTurn
+	select {
+	case started = <-startedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startTurn did not return after releasing the selection write")
+	}
+	require.NoError(t, started.aborted)
+	result := finishStartedTurn(t, env, started)
+	require.NoError(t, result.Err)
+}
