@@ -230,8 +230,9 @@ components:
       type: object
       description: |
         Single-session read (GET /api/v1/sessions/{session_id}) — the
-        SessionListEntry superset plus create_time.
-      required: [session_id, title, create_time, update_time, generating]
+        SessionListEntry superset plus create_time, the session's
+        turn-selection mirror and the embedded context snapshot.
+      required: [session_id, title, create_time, update_time, generating, model, reasoning_effort, output_format]
       properties:
         session_id:
           type: string
@@ -264,6 +265,44 @@ components:
             The session's queued-message count (session-message-queue),
             mirroring the list entry: present only when
             `messages.queue.enabled` is true AND the depth is > 0.
+        model:
+          type: string
+          nullable: true
+          description: |
+            The raw `model` request parameter of the session's most recently
+            STARTED turn, as the client sent it (whitespace-trimmed). `null`
+            when that turn omitted it, and for a session that has not started
+            a turn. It is display state for restoring a selector: it is never
+            a default for later requests, is returned verbatim even when the
+            model has since left the catalog, and is not updated by a message
+            that is still queued.
+        reasoning_effort:
+          type: string
+          nullable: true
+          enum: [none, low, medium, high, xhigh, max]
+          description: |
+            The raw `reasoning_effort` request parameter of the most recently
+            started turn — same rules as `model` (null when omitted, never a
+            request default, not updated while a message is still queued).
+        output_format:
+          type: string
+          nullable: true
+          enum: [html, docx, pptx, pdf, xlsx, md]
+          description: |
+            The canonical `output_format` the most recently started turn asked
+            for — same rules as `model`. `null` covers both an omitted
+            parameter and `auto`.
+        context_usage:
+          description: |
+            The same snapshot `GET /api/v1/sessions/{session_id}/context-usage`
+            returns, read from the same newest `turn_usage` row and without the
+            redundant `session_id`. While a turn runs it still describes the
+            preceding persisted turn. The whole block is omitted when that
+            lookup itself fails — distinct from `available: false`, which
+            means no complete snapshot exists.
+          oneOf:
+            - $ref: '#/components/schemas/SessionDetailContextUsageUnavailable'
+            - $ref: '#/components/schemas/SessionDetailContextUsageSnapshot'
     SessionContextUsageUnavailable:
       type: object
       additionalProperties: false
@@ -312,6 +351,48 @@ components:
       oneOf:
         - $ref: '#/components/schemas/SessionContextUsageUnavailable'
         - $ref: '#/components/schemas/SessionContextUsageSnapshot'
+    SessionDetailContextUsageUnavailable:
+      type: object
+      additionalProperties: false
+      required: [available]
+      description: Embedded form of SessionContextUsageUnavailable in the session detail — same meaning, without the redundant session_id.
+      properties:
+        available: {type: boolean, enum: [false]}
+    SessionDetailContextUsageSnapshot:
+      type: object
+      required: [available, run_id, model, context_tokens, max_context_tokens, input_budget_tokens, remaining_tokens, measurement_basis, measured_at]
+      description: Embedded form of SessionContextUsageSnapshot in the session detail — same fields and semantics, without the redundant session_id.
+      properties:
+        available: {type: boolean, enum: [true]}
+        run_id:
+          type: string
+          description: The persisted turn_usage.trace_id, which may still belong to the preceding turn while a new turn runs or its usage write is pending.
+        model:
+          type: string
+          description: Model resolved for this persisted turn — not the raw `model` selection and not the currently selected catalog entry.
+        context_tokens:
+          type: integer
+          minimum: 1
+          description: Last LLM round provider prompt_tokens + completion_tokens; never the turn's cumulative total_tokens.
+        max_context_tokens:
+          type: integer
+          minimum: 1
+          description: Model hard context window recorded by this turn.
+        input_budget_tokens:
+          type: integer
+          minimum: 1
+          description: This turn's max_context_tokens minus its reserved max_completion_tokens and 4096-token safety margin. Use this budget, not the hard window, for input-space ratios.
+        remaining_tokens:
+          type: integer
+          minimum: 0
+          description: max(input_budget_tokens - context_tokens, 0); explicitly present even when zero.
+        measurement_basis:
+          type: string
+          enum: [last_turn_provider_usage]
+        measured_at:
+          type: string
+          format: date-time
+          description: UTC RFC3339 timestamp from this turn_usage row's created_at (millisecond precision).
     CreateSessionResponse:
       type: object
       required: [session_id]
@@ -2329,10 +2410,15 @@ paths:
       summary: Read a single session owned by the authenticated user.
       description: |
         Returns the session detail — the session-list entry superset plus
-        create_time. A session that does not exist or belongs to another user
-        returns 404 (existence is never disclosed). An active-run claim read
-        failure degrades to generating=false; a title lookup failure degrades
-        to an empty title.
+        create_time, the session's turn-selection mirror (`model`,
+        `reasoning_effort`, `output_format`: the raw request parameters of the
+        most recently started turn, null when unspecified, never a request
+        default) and the embedded `context_usage` snapshot, which has the same
+        source as GET /api/v1/sessions/{session_id}/context-usage. A session
+        that does not exist or belongs to another user returns 404 (existence
+        is never disclosed). An active-run claim read failure degrades to
+        generating=false; a title lookup failure degrades to an empty title; a
+        context-usage lookup failure omits the `context_usage` block.
       parameters:
         - name: session_id
           in: path
@@ -2354,6 +2440,19 @@ paths:
                     update_time: "2026-06-11T10:00:00Z"
                     generating: true
                     run_id: "018f9b8a-7c1a-7e6a-8e6a-6c1a7c1a7c1a"
+                    model: gpt-5
+                    reasoning_effort: high
+                    output_format: null
+                    context_usage:
+                      available: true
+                      run_id: "018f9b8a-7c1a-7e5a-8e6a-6c1a7c1a7c10"
+                      model: glm-4.7
+                      context_tokens: 90000
+                      max_context_tokens: 200000
+                      input_budget_tokens: 159904
+                      remaining_tokens: 69904
+                      measurement_basis: last_turn_provider_usage
+                      measured_at: "2026-06-11T09:58:00.123Z"
                 idle:
                   value:
                     session_id: sess_2
@@ -2361,6 +2460,11 @@ paths:
                     create_time: "2026-06-10T09:00:00Z"
                     update_time: "2026-06-10T09:00:00Z"
                     generating: false
+                    model: null
+                    reasoning_effort: null
+                    output_format: null
+                    context_usage:
+                      available: false
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':

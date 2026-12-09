@@ -65,6 +65,14 @@ type Session struct {
 	// an explicit scheduled-session copy. It is nil for ordinary sessions and is
 	// retained in sessions_deleted without a unique constraint.
 	ConvertedFromScheduledSessionID *string `db:"converted_from_scheduled_session_id" json:"-"`
+	// LastModel / LastReasoningEffort / LastOutputFormat mirror
+	// sessions.last_* (migration 038): the RAW request selection of the
+	// session's most recently started interactive turn, nil when that
+	// parameter was unspecified. They are display state for the session
+	// detail only — the turn pipeline never reads them to resolve a request.
+	LastModel           *string `db:"last_model"            json:"-"`
+	LastReasoningEffort *string `db:"last_reasoning_effort" json:"-"`
+	LastOutputFormat    *string `db:"last_output_format"    json:"-"`
 
 	// Scheduled-task linkage (scheduled_sessions only).
 	TaskID       string `db:"task_id"       json:"task_id,omitempty"`
@@ -75,6 +83,16 @@ type Session struct {
 	// emitted on scheduled-session DTOs so historical occurrences can state
 	// their provenance explicitly.
 	Source SessionSource `db:"-" json:"session_source,omitempty"`
+}
+
+// TurnSelection is the write shape of the sessions.last_* mirror: the raw
+// request selection of one turn, exactly as the client sent it. An empty field
+// means the parameter was unspecified and is stored as NULL. It is never the
+// resolved selection a turn actually ran with.
+type TurnSelection struct {
+	Model           string
+	ReasoningEffort string
+	OutputFormat    string
 }
 
 // HydrateSource stamps the row's source. Store reads call this after scanning

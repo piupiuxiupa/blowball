@@ -83,6 +83,11 @@ type fakeMySQLStore struct {
 	updateSessionTimeArg   string
 	updateSessionTimeErr   error
 
+	updateTurnSelectionCalls int
+	updateTurnSelectionID    string
+	updateTurnSelectionArg   model.TurnSelection
+	updateTurnSelectionErr   error
+
 	// order (when non-nil) records the call sequence of delete-path
 	// operations so tests can assert the drain → purge → cache-clear
 	// ordering across fakes sharing one log.
@@ -135,6 +140,15 @@ func (f *fakeMySQLStore) UpdateSessionTime(_ context.Context, sessionID string) 
 	f.updateSessionTimeCalls++
 	f.updateSessionTimeArg = sessionID
 	return f.updateSessionTimeErr
+}
+
+func (f *fakeMySQLStore) UpdateSessionTurnSelection(_ context.Context, sessionID string, sel model.TurnSelection) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateTurnSelectionCalls++
+	f.updateTurnSelectionID = sessionID
+	f.updateTurnSelectionArg = sel
+	return f.updateTurnSelectionErr
 }
 
 func (f *fakeMySQLStore) ListSessionsWithTitle(_ context.Context, userID string, filter model.HistoryListFilter) ([]mysqlstore.SessionWithTitle, int64, error) {

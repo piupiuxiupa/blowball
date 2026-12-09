@@ -115,7 +115,9 @@ func (h *MessageStreamHandler) requeueAbortedPump(entry run.QueueEntry) {
 
 // turnRequestFromQueueEntry rebuilds a start-ready turn request from a
 // queued entry snapshot. Raw model/effort axes are revalidated against the
-// pumping process's fixed startup snapshot. userMsgTime is minted HERE (pump time): the ordering
+// pumping process's fixed startup snapshot and ride back on the request, so
+// startTurn mirrors what this entry asked for rather than an empty selection.
+// userMsgTime is minted HERE (pump time): the ordering
 // decision from design D4 — a queued row dated at arrival would sort before
 // the previous turn's assistant rows in (msg_time, msg_index) history
 // ordering.
@@ -156,6 +158,8 @@ func (h *MessageStreamHandler) turnRequestFromQueueEntry(ctx context.Context, en
 		outputFormat:     turnexec.OutputFormat(entry.OutputFormat),
 		attachments:      entry.Attachments,
 		sel:              selection,
+		requestedModel:   requestedModel,
+		requestedEffort:  requestedEffort,
 		rawToken:         entry.RawToken,
 		userMsgTime:      time.Now(),
 		contextCompacted: sess.ContextCompacted,

@@ -139,6 +139,7 @@ func setupArchiveTestStore(t *testing.T) (*Store, func()) {
 	}
 	execSQLFile(t, store, conversionMigration)
 	execSQLFile(t, store, "../../../migrations/034_conversion_attachment_archive.sql")
+	execSQLFile(t, store, turnSelectionMigration)
 
 	cleanup := func() {
 		ctx := context.Background()

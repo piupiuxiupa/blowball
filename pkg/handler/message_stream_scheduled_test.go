@@ -154,5 +154,9 @@ func testMessageStreamScheduledServicesReachExecutor(t *testing.T, catalog model
 	ordinary.mu.Lock()
 	assert.Zero(t, ordinary.appendMessagesCalls)
 	assert.Zero(t, ordinary.saveTurnUsageCalls)
+	assert.Zero(t, ordinary.updateTurnSelectionCalls, "a scheduled turn never writes the turn-selection mirror")
 	ordinary.mu.Unlock()
+	scheduled.mu.Lock()
+	assert.Zero(t, scheduled.updateTurnSelectionCalls, "a scheduled turn never writes the turn-selection mirror")
+	scheduled.mu.Unlock()
 }

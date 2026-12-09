@@ -391,7 +391,8 @@ func (h *SessionHandler) ListSessions(c *gin.Context) {
 }
 
 // getSessionResponse is the body for GET /api/v1/sessions/:session_id — the
-// session-list entry plus create_time (the single-session detail superset).
+// session-list entry plus create_time (the single-session detail superset),
+// the session's turn-selection mirror and the embedded context snapshot.
 type getSessionResponse struct {
 	SessionID  string `json:"session_id"`
 	Title      string `json:"title"`
@@ -406,13 +407,33 @@ type getSessionResponse struct {
 	// session's queue depth, present only when the feature is enabled and
 	// the depth is > 0.
 	QueuedCount int `json:"queued_count,omitempty"`
+	// Model / ReasoningEffort / OutputFormat are the session's read-only
+	// mirror of its most recently started turn's raw request parameters
+	// (session-turn-selection): null when that parameter was unspecified.
+	// Display state only — never a default for later requests.
+	Model           *string `json:"model"`
+	ReasoningEffort *string `json:"reasoning_effort"`
+	OutputFormat    *string `json:"output_format"`
+	// ContextUsage embeds the snapshot GET .../context-usage returns
+	// (session-context-usage). It is omitted when that lookup failed (WARN),
+	// which is distinct from available:false (no complete snapshot).
+	ContextUsage *sessionContextUsage `json:"context_usage,omitempty"`
+}
+
+// sessionContextUsage is the session-detail form of the context snapshot: the
+// same fields as the standalone response, minus the redundant session_id.
+type sessionContextUsage struct {
+	Available bool `json:"available"`
+	*service.ContextUsageSnapshot
 }
 
 // GetSession handles GET /api/v1/sessions/:session_id. It returns the session
 // detail for the owner; a missing or non-owned session returns 404 without
 // disclosing existence. An active-run claim read failure degrades to
 // generating=false (WARN), matching ListSessions. The title rides the detail
-// read; a title lookup failure already degraded to an empty title there.
+// read; a title lookup failure already degraded to an empty title there. A
+// context-usage lookup failure degrades to a detail without the
+// context_usage block (WARN).
 func (h *SessionHandler) GetSession(c *gin.Context) {
 	userID := middleware.UserIDFromCtx(c)
 	sessionID := c.Param("session_id")
@@ -455,9 +476,24 @@ func (h *SessionHandler) GetSession(c *gin.Context) {
 		UpdateTime: detail.Session.UpdateTime.UTC().Format(time.RFC3339),
 		Generating: rid != "",
 		RunID:      rid,
+		// Returned verbatim: a stored model or effort that has since left the
+		// catalog is the client's to reconcile, never rewritten here.
+		Model:           detail.Session.LastModel,
+		ReasoningEffort: detail.Session.LastReasoningEffort,
+		OutputFormat:    detail.Session.LastOutputFormat,
 	}
 	if h.queueInfo && h.runStore != nil {
 		resp.QueuedCount = h.queuedCount(ctx, sessionID)
+	}
+	usage, uerr := h.sessSvc.GetContextUsage(ctx, sessionID)
+	if uerr != nil {
+		logger.L().Warn("context usage lookup failed; returning detail without context_usage",
+			zap.String("op", "handler.get_session"),
+			zap.String("session_id", sessionID),
+			zap.String("user_id", userID),
+			zap.Error(uerr))
+	} else {
+		resp.ContextUsage = &sessionContextUsage{Available: usage.Available, ContextUsageSnapshot: usage.ContextUsageSnapshot}
 	}
 	c.JSON(http.StatusOK, resp)
 }

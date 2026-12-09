@@ -493,6 +493,29 @@ func (m *memoryMySQL) UpdateSessionTime(_ context.Context, sessionID string) err
 	return nil
 }
 
+// UpdateSessionTurnSelection stores the session's turn-selection mirror. Like
+// the real UPDATE it neither touches update_time nor fails for a missing row,
+// and it maps an unspecified (empty) value to NULL.
+func (m *memoryMySQL) UpdateSessionTurnSelection(_ context.Context, sessionID string, sel model.TurnSelection) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sess, ok := m.sessions[sessionID]
+	if !ok {
+		return nil
+	}
+	sess.LastModel = nullableMirrorValue(sel.Model)
+	sess.LastReasoningEffort = nullableMirrorValue(sel.ReasoningEffort)
+	sess.LastOutputFormat = nullableMirrorValue(sel.OutputFormat)
+	return nil
+}
+
+func nullableMirrorValue(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
+}
+
 func (m *memoryMySQL) SearchSessionContent(_ context.Context, _ string, _ model.SessionContentSearchParams) ([]model.SessionContentSearchResult, string, error) {
 	return []model.SessionContentSearchResult{}, "", nil
 }
