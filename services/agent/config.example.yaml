@@ -35,6 +35,9 @@ server:
 openai:
   api_key: ${OPENAI_API_KEY}
   base_url: https://api.openai.com/v1
+  # Default wire protocol: chat_completions (default) | responses. A nonempty
+  # model_catalog_entries.protocol overrides this default for that model.
+  protocol: chat_completions
   # MUST MATCH the api service and the presence of an agent output_schema.
   # Agent config load rejects a mismatch; enable it in BOTH configs with a schema.
   any_output_schema: false

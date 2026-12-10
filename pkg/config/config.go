@@ -15,6 +15,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/rpcx"
 )
 
@@ -871,6 +872,9 @@ func (s *ServerConfig) applyDefaults() {
 type OpenAIConfig struct {
 	APIKey  string `yaml:"api_key"`
 	BaseURL string `yaml:"base_url"`
+	// Protocol is the deployment-wide default wire protocol. Catalog entries
+	// with a nonempty protocol override it; empty defaults to chat_completions.
+	Protocol string `yaml:"protocol"`
 	// AnyOutputSchema mirrors the presence of an agent output_schema for API
 	// task validation. Set identically in API/Agent configs; Agent load checks
 	// it against the private agent schemas.
@@ -881,7 +885,19 @@ type OpenAIConfig struct {
 	StreamIdleTimeout time.Duration `yaml:"stream_idle_timeout"`
 }
 
+func (o *OpenAIConfig) applyDefaults() {
+	o.Protocol = strings.TrimSpace(o.Protocol)
+	if o.Protocol == "" {
+		o.Protocol = modelcatalog.ProtocolChatCompletions
+	}
+}
+
 func (o OpenAIConfig) validate() error {
+	switch o.Protocol {
+	case modelcatalog.ProtocolChatCompletions, modelcatalog.ProtocolResponses:
+	default:
+		return fmt.Errorf("openai.protocol: unsupported value %q (want chat_completions|responses)", o.Protocol)
+	}
 	if o.StreamIdleTimeout < 0 {
 		return fmt.Errorf("openai.stream_idle_timeout: must be a positive duration or 0 (0 disables the stream idle watchdog; got %s)", o.StreamIdleTimeout)
 	}
@@ -1884,6 +1900,7 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 	cfg.Memory.applyDefaults()
 	cfg.SkillMarket.applyDefaults()
 	cfg.MCPMarket.applyDefaults()
+	cfg.OpenAI.applyDefaults()
 	cfg.Tools.Executor.Bash.ApplyDefaults()
 	cfg.Tools.Executor.Sandbox.applyDefaults()
 	// Per-agent retry defaults (capability C, extended by llm-round-retry): all
@@ -1909,8 +1926,8 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 // actually consumes. Ownership matrix:
 //
 //	api only     server.port, auth, onlyoffice
-//	agent only   server.agent_port, openai credentials (api_key/base_url/
-//	             stream_idle_timeout), messages.max_input_tokens,
+//	agent only   server.agent_port, openai credentials/protocol (api_key/base_url/
+//	             protocol/stream_idle_timeout), messages.max_input_tokens,
 //	             messages.max_turn_duration and queue admission (queue.max_depth),
 //	             agents, tools, mcp,
 //	             memory, scheduled_runtime, mcp_market, artifact.max_snapshot_bytes
@@ -1962,7 +1979,7 @@ func validateRoleSections(expanded string, role Role) error {
 
 	if api {
 		// openai: the catalog comes from MySQL; only the shared schema flag
-		// remains in this role's YAML.
+		// remains in this role's YAML. Credentials and protocol are Agent-only.
 		for key := range section("openai") {
 			if key != "any_output_schema" {
 				return fmt.Errorf("config validation error: openai.%s is an agent-service (blowball-agent) config field; the api service consumes only openai.any_output_schema", key)

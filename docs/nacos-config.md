@@ -130,6 +130,8 @@ storage:
 openai:
   api_key: "${OPENAI_API_KEY}"
   base_url: "${OPENAI_BASE_URL:https://llm.example.invalid/v1}"
+  # Agent-only default; nonempty model_catalog_entries.protocol takes precedence.
+  protocol: chat_completions
   any_output_schema: false
 agents:
   confucius:

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -19,6 +21,7 @@ import (
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 	"github.com/lush/blowball/pkg/stream"
 )
 
@@ -26,6 +29,7 @@ type gatewayRequest struct {
 	authorization string
 	path          string
 	model         string
+	body          []byte
 	err           error
 }
 
@@ -42,9 +46,13 @@ func newTestGateway(t *testing.T, respond func(http.ResponseWriter, int)) *testG
 		var payload struct {
 			Model string `json:"model"`
 		}
-		err := json.NewDecoder(r.Body).Decode(&payload)
+		body, readErr := io.ReadAll(r.Body)
+		err := json.Unmarshal(body, &payload)
+		if readErr != nil {
+			err = readErr
+		}
 		g.requests <- gatewayRequest{
-			authorization: r.Header.Get("Authorization"), path: r.URL.Path, model: payload.Model, err: err,
+			authorization: r.Header.Get("Authorization"), path: r.URL.Path, model: payload.Model, body: body, err: err,
 		}
 		if err != nil {
 			http.Error(w, "invalid request", http.StatusBadRequest)
@@ -233,7 +241,7 @@ func TestClientResolver_ModelConnectionPrecedesUserToken(t *testing.T) {
 			configs, sinks := factory.resolved()
 			require.Len(t, configs, 1)
 			assert.Equal(t, config.OpenAIConfig{
-				BaseURL: "https://dedicated.models.test/v1", APIKey: "sk-dedicated",
+				BaseURL: "https://dedicated.models.test/v1", APIKey: "sk-dedicated", Protocol: modelcatalog.ProtocolChatCompletions,
 				StreamIdleTimeout: 23 * time.Second, AnyOutputSchema: true,
 			}, configs[0])
 			require.Len(t, sinks, 1)
@@ -510,4 +518,118 @@ func TestClientResolver_NilTokenStoreUsesFallback(t *testing.T) {
 	resp, err := r.StreamChat(userCtx("user-1"), LLMRequest{Model: "gpt-5"}, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "from fallback", resp.Content)
+}
+
+func TestClientResolver_ProtocolClientFactory(t *testing.T) {
+	resolver := NewClientResolver(newFake(), config.OpenAIConfig{}, nil, nil, modelcatalog.Snapshot{})
+	chat := resolver.newClient(config.OpenAIConfig{Protocol: modelcatalog.ProtocolChatCompletions}, nil)
+	responsesClient := resolver.newClient(config.OpenAIConfig{Protocol: modelcatalog.ProtocolResponses}, nil)
+	assert.IsType(t, &OpenAIClient{}, chat)
+	assert.IsType(t, &ResponsesClient{}, responsesClient)
+}
+
+func TestClientResolver_ProtocolAndConnectionCombinations(t *testing.T) {
+	protocols := []string{modelcatalog.ProtocolChatCompletions, modelcatalog.ProtocolResponses}
+	for _, globalProtocol := range protocols {
+		for _, entryProtocol := range []string{"", modelcatalog.ProtocolChatCompletions, modelcatalog.ProtocolResponses} {
+			for _, dedicated := range []bool{false, true} {
+				for _, userToken := range []bool{false, true} {
+					name := fmt.Sprintf("global=%s entry=%q dedicated=%t token=%t", globalProtocol, entryProtocol, dedicated, userToken)
+					t.Run(name, func(t *testing.T) {
+						expectedProtocol := entryProtocol
+						if expectedProtocol == "" {
+							expectedProtocol = globalProtocol
+						}
+						entry := modelcatalog.Entry{
+							Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+							Protocol: entryProtocol,
+						}
+						if dedicated {
+							entry.BaseURL = "https://dedicated.models.test/v1"
+							entry.APIKey = "sk-dedicated"
+						}
+						snapshot, err := modelcatalog.NewSnapshot([]modelcatalog.Entry{entry}, modelcatalog.Settings{})
+						require.NoError(t, err)
+						tokens := &fakeTokenStore{}
+						if userToken {
+							tokens.set("user-1", "sk-user")
+						}
+						fallback := newFake(fakeResponse{content: "fallback"})
+						factory := &recordingFactory{fake: newFake(fakeResponse{content: "constructed"})}
+						cfg := config.OpenAIConfig{
+							BaseURL: "https://global.models.test/v1", APIKey: "sk-global", Protocol: globalProtocol,
+						}
+						resolver := NewClientResolver(fallback, cfg, nil, tokens, snapshot)
+						resolver.SetClientFactory(factory.build)
+
+						resp, err := resolver.StreamChat(userCtx("user-1"), LLMRequest{Model: "model"}, nil, nil)
+						require.NoError(t, err)
+						constructed := dedicated || userToken || expectedProtocol == modelcatalog.ProtocolResponses
+						configs, _ := factory.resolved()
+						if !constructed {
+							assert.Equal(t, "fallback", resp.Content)
+							assert.Empty(t, configs)
+							assert.Equal(t, 1, tokens.callCount())
+							return
+						}
+						assert.Equal(t, "constructed", resp.Content)
+						require.Len(t, configs, 1)
+						assert.Equal(t, expectedProtocol, configs[0].Protocol)
+						switch {
+						case dedicated:
+							assert.Equal(t, "https://dedicated.models.test/v1", configs[0].BaseURL)
+							assert.Equal(t, "sk-dedicated", configs[0].APIKey)
+							assert.Zero(t, tokens.callCount())
+						case userToken:
+							assert.Equal(t, "https://global.models.test/v1", configs[0].BaseURL)
+							assert.Equal(t, "sk-user", configs[0].APIKey)
+							assert.Equal(t, 1, tokens.callCount())
+						default:
+							assert.Equal(t, "https://global.models.test/v1", configs[0].BaseURL)
+							assert.Equal(t, "sk-global", configs[0].APIKey)
+							assert.Equal(t, 1, tokens.callCount())
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+func TestClientResolver_OutOfCatalogModelUsesGlobalProtocol(t *testing.T) {
+	factory := &recordingFactory{fake: newFake(fakeResponse{content: "responses"})}
+	fallback := newFake(fakeResponse{content: "chat"})
+	resolver := NewClientResolver(fallback, config.OpenAIConfig{
+		BaseURL: "https://global.models.test/v1", APIKey: "sk-global", Protocol: modelcatalog.ProtocolResponses,
+	}, nil, nil, modelcatalog.Snapshot{})
+	resolver.SetClientFactory(factory.build)
+
+	resp, err := resolver.StreamChat(t.Context(), LLMRequest{Model: "title-only"}, nil, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "responses", resp.Content)
+	configs, _ := factory.resolved()
+	require.Len(t, configs, 1)
+	assert.Equal(t, modelcatalog.ProtocolResponses, configs[0].Protocol)
+	assert.Equal(t, "https://global.models.test/v1", configs[0].BaseURL)
+	assert.Equal(t, "sk-global", configs[0].APIKey)
+	assert.Empty(t, fallback.calls)
+}
+
+func TestClientResolver_ResponsesFailureDoesNotCrossProtocol(t *testing.T) {
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		Protocol: modelcatalog.ProtocolResponses,
+	}}, modelcatalog.Settings{})
+	fallback := newFake(fakeResponse{content: "chat"})
+	factory := &recordingFactory{fake: newFake(fakeResponse{err: errors.New("responses endpoint failed")})}
+	resolver := NewClientResolver(fallback, config.OpenAIConfig{APIKey: "sk-global"}, nil, nil, snapshot)
+	resolver.SetClientFactory(factory.build)
+
+	_, err := resolver.StreamChat(t.Context(), LLMRequest{Model: "model"}, nil, nil)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "responses endpoint failed")
+	configs, _ := factory.resolved()
+	require.Len(t, configs, 1)
+	assert.Equal(t, modelcatalog.ProtocolResponses, configs[0].Protocol)
+	assert.Empty(t, fallback.calls)
 }

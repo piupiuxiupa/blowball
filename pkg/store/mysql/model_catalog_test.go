@@ -18,7 +18,7 @@ func TestLoadModelCatalogUsesOneReadOnlyConsistentTransaction(t *testing.T) {
 		{Name: "zeta", Display: "Shared label", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: 20},
 		{Name: "beta", Display: "Shared label", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: 20},
 		{Name: "alpha", Display: "Alpha", MaxContextTokens: 1000, MaxCompletionTokens: 100, SortOrder: -10,
-			BaseURL: " https://alpha.models.test/v1 ", APIKey: " sk-alpha-secret ", LengthContinueExpandStep: 4096},
+			BaseURL: " https://alpha.models.test/v1 ", APIKey: " sk-alpha-secret ", Protocol: " responses ", LengthContinueExpandStep: 4096},
 	}
 	db.tx.settingsMissing = true
 
@@ -35,6 +35,8 @@ func TestLoadModelCatalogUsesOneReadOnlyConsistentTransaction(t *testing.T) {
 	assert.Equal(t, "Alpha", snapshot.Entries[0].Display)
 	assert.Equal(t, "https://alpha.models.test/v1", snapshot.Entries[0].BaseURL)
 	assert.Equal(t, "sk-alpha-secret", snapshot.Entries[0].APIKey)
+	assert.Equal(t, modelcatalog.ProtocolResponses, snapshot.Entries[0].Protocol)
+	assert.Empty(t, snapshot.Entries[1].Protocol)
 	assert.Empty(t, snapshot.Entries[1].BaseURL)
 	assert.Empty(t, snapshot.Entries[1].APIKey)
 	assert.Equal(t, "Shared label", snapshot.Entries[1].Display)
@@ -58,6 +60,7 @@ func TestLoadModelCatalogRejectsEmptyInvalidAndUnknownDefault(t *testing.T) {
 		{name: "negative continuation", entries: []modelCatalogEntryRow{{Name: "bad", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100, LengthContinueMaxRetries: -1}}, settings: modelCatalogSettingsRow{}, want: "length_continue"},
 		{name: "missing base URL", entries: []modelCatalogEntryRow{{Name: "bad", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100, APIKey: "sk-mysql-secret"}}, settings: modelCatalogSettingsRow{}, want: "base_url", forbidden: "sk-mysql-secret"},
 		{name: "missing API key", entries: []modelCatalogEntryRow{{Name: "bad", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100, BaseURL: "https://mysql.models.test/v1"}}, settings: modelCatalogSettingsRow{}, want: "api_key", forbidden: "https://mysql.models.test/v1"},
+		{name: "invalid protocol", entries: []modelCatalogEntryRow{{Name: "bad", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100, Protocol: "anthropic", BaseURL: "https://mysql.models.test/v1", APIKey: "sk-mysql-secret"}}, settings: modelCatalogSettingsRow{}, want: "protocol", forbidden: "sk-mysql-secret"},
 		{name: "unknown default", entries: []modelCatalogEntryRow{{Name: "known", Display: "Known", MaxContextTokens: 1000, MaxCompletionTokens: 100}}, settings: modelCatalogSettingsRow{DefaultModel: sql.NullString{String: "missing", Valid: true}}, want: "default_model"},
 	}
 	for _, tt := range tests {
@@ -114,6 +117,7 @@ func TestStoreLoadModelCatalogMySQL(t *testing.T) {
 	store := setupModelCatalogMigrationTest(t)
 	execSQLFile(t, store, "../../../migrations/033_model_catalog.sql")
 	execSQLFile(t, store, "../../../migrations/037_model_catalog_entry_connections.sql")
+	execSQLFile(t, store, "../../../migrations/039_model_catalog_entry_protocol.sql")
 	ctx := t.Context()
 
 	_, err := store.LoadModelCatalog(ctx)

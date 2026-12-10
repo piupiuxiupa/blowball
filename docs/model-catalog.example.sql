@@ -1,5 +1,5 @@
--- Example initial data for migrations/033_model_catalog.sql plus the optional
--- connection columns added by 037_model_catalog_entry_connections.sql.
+-- Example initial data for migrations/033_model_catalog.sql, the optional
+-- connection columns from 037, and the protocol override column from 039.
 --
 -- Review and replace every model name, quota, capability, and default for the
 -- target deployment before running this file. These values mirror the two
@@ -7,7 +7,10 @@
 -- a gateway and are not production recommendations.
 --
 -- This is deliberately INSERT-only: duplicate names fail instead of silently
--- overwriting production rows. Apply migrations/033_model_catalog.sql and 037_model_catalog_entry_connections.sql first. The new connection columns default to empty strings, preserving the global gateway for these rows.
+-- overwriting production rows. Apply migrations/033_model_catalog.sql,
+-- 037_model_catalog_entry_connections.sql and 039_model_catalog_entry_protocol.sql
+-- first. The connection and protocol columns default to empty strings, preserving
+-- the global gateway and Agent-wide chat_completions default for these rows.
 -- API and Agent refuse to boot while model_catalog_entries is empty. Restart
 -- every API/Agent replica after any later SQL change; Scheduler does not load
 -- these tables.
@@ -21,15 +24,16 @@ INSERT INTO `model_catalog_entries` (
     `max_completion_tokens`,
     `thinking`,
     `vision`,
+    `protocol`,
     `length_continue_expand_step`,
     `length_continue_max_retries`,
     `sort_order`
 ) VALUES
     -- name is the gateway model ID and request value; display is the UI label.
     -- Former openai.models[0], including its per-entry length_continue block.
-    ('gpt-5', 'GPT 5', 400000, 16384, 1, 1, 8192, 3, 0),
+    ('gpt-5', 'GPT 5', 400000, 16384, 1, 1, '', 8192, 3, 0),
     -- Former openai.models[1]; both zero continuation fields disable it.
-    ('glm-4.7', 'GLM 4.7', 200000, 8192, 0, 0, 0, 0, 10);
+    ('glm-4.7', 'GLM 4.7', 200000, 8192, 0, 0, '', 0, 0, 10);
 
 INSERT INTO `model_catalog_settings` (
     `id`,
@@ -52,3 +56,7 @@ COMMIT;
 -- SET `base_url` = 'https://replace-with-model-gateway.example/v1',
 --     `api_key` = 'REPLACE_WITH_MODEL_KEY'
 -- WHERE `name` = 'glm-4.7';
+--
+-- Optional Responses override (empty protocol inherits openai.protocol, whose
+-- default is chat_completions). Restart every API/Agent replica after changing it.
+-- UPDATE `model_catalog_entries` SET `protocol` = 'responses' WHERE `name` = 'gpt-5';

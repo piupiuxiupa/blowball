@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sync/atomic"
@@ -283,11 +284,15 @@ func captureMeta(ctx context.Context) (traceID, sessionID, userID, agentName str
 // capture emits one record to the sink (no-op when no sink is attached or the
 // call has no capture identity). StreamChat is the only caller.
 func (c *OpenAIClient) capture(ctx context.Context, callID string, seq, frameIndex int, kind, modelName, finishReason string, httpStatus int, dur time.Duration, raw string) {
-	if c.sink == nil || callID == "" {
+	captureRaw(ctx, c.sink, callID, seq, frameIndex, kind, modelName, finishReason, httpStatus, dur, raw)
+}
+
+func captureRaw(ctx context.Context, sink RawCaptureSink, callID string, seq, frameIndex int, kind, modelName, finishReason string, httpStatus int, dur time.Duration, raw string) {
+	if sink == nil || callID == "" {
 		return
 	}
 	traceID, sessionID, userID, agentName := captureMeta(ctx)
-	c.sink.Capture(ctx, RawCaptureRecord{
+	sink.Capture(ctx, RawCaptureRecord{
 		CallID:       callID,
 		Seq:          seq,
 		FrameIndex:   frameIndex,
@@ -303,6 +308,19 @@ func (c *OpenAIClient) capture(ctx context.Context, callID string, seq, frameInd
 		Raw:          raw,
 		MsgTime:      time.Now().UTC(),
 	})
+}
+
+// rawCaptureErrorDetails extracts the provider status and raw body when the SDK
+// exposes them; other errors retain their message without credential wrappers.
+func rawCaptureErrorDetails(err error) (httpStatus int, raw string) {
+	raw = err.Error()
+	if apiErr, ok := errors.AsType[*openai.Error](err); ok {
+		httpStatus = apiErr.StatusCode
+		if body := apiErr.RawJSON(); body != "" {
+			raw = body
+		}
+	}
+	return httpStatus, raw
 }
 
 // rawCaptureCompletion renders the stitched, non-streaming-equivalent chat

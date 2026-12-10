@@ -15,6 +15,7 @@ func TestModelCatalogMigrationFreshAndExistingSchema(t *testing.T) {
 	// defaults, rather than relying on a previous fixture's hand-built schema.
 	execSQLFile(t, store, migration)
 	execSQLFile(t, store, "../../../migrations/037_model_catalog_entry_connections.sql")
+	execSQLFile(t, store, "../../../migrations/039_model_catalog_entry_protocol.sql")
 	_, err := store.db.Exec(`INSERT INTO model_catalog_entries
 		(name, display, max_context_tokens, max_completion_tokens, thinking, sort_order)
 		VALUES
@@ -40,15 +41,17 @@ func TestModelCatalogMigrationFreshAndExistingSchema(t *testing.T) {
 		Vision                   bool   `db:"vision"`
 		BaseURL                  string `db:"base_url"`
 		APIKey                   string `db:"api_key"`
+		Protocol                 string `db:"protocol"`
 		LengthContinueExpandStep int    `db:"length_continue_expand_step"`
 		LengthContinueMaxRetries int    `db:"length_continue_max_retries"`
 	}
 	require.NoError(t, store.db.Get(&entryDefaults,
-		`SELECT vision, base_url, api_key, length_continue_expand_step, length_continue_max_retries
+		`SELECT vision, base_url, api_key, protocol, length_continue_expand_step, length_continue_max_retries
 		 FROM model_catalog_entries WHERE name = 'alpha'`))
 	assert.False(t, entryDefaults.Vision)
 	assert.Empty(t, entryDefaults.BaseURL)
 	assert.Empty(t, entryDefaults.APIKey)
+	assert.Empty(t, entryDefaults.Protocol)
 	assert.Zero(t, entryDefaults.LengthContinueExpandStep)
 	assert.Zero(t, entryDefaults.LengthContinueMaxRetries)
 

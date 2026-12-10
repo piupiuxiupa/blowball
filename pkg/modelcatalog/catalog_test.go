@@ -82,6 +82,42 @@ func TestNewSnapshotNormalizesLengthContinuation(t *testing.T) {
 	}
 }
 
+func TestNewSnapshotNormalizesProtocol(t *testing.T) {
+	tests := []struct {
+		name     string
+		protocol string
+		expected string
+	}{
+		{name: "empty has no override"},
+		{name: "whitespace has no override", protocol: " \t\n"},
+		{name: "chat completions", protocol: " chat_completions ", expected: ProtocolChatCompletions},
+		{name: "responses", protocol: " responses ", expected: ProtocolResponses},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot, err := NewSnapshot([]Entry{{
+				Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Protocol: tt.protocol,
+			}}, Settings{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, snapshot.Entries[0].Protocol)
+		})
+	}
+}
+
+func TestNewSnapshotRejectsProtocolWithoutExposingConnection(t *testing.T) {
+	_, err := NewSnapshot([]Entry{{
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		Protocol: "anthropic", BaseURL: "https://private.models.test/v1", APIKey: "sk-private",
+	}}, Settings{})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrInvalidSnapshot)
+	assert.ErrorContains(t, err, "model")
+	assert.ErrorContains(t, err, "protocol")
+	assert.NotContains(t, err.Error(), "https://private.models.test/v1")
+	assert.NotContains(t, err.Error(), "sk-private")
+}
+
 func TestNewSnapshotNormalizesConnectionPair(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -180,6 +216,7 @@ func TestNewSnapshotRejectsInvalidInput(t *testing.T) {
 		{name: "negative completion quota", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: -1}}, want: "max_completion_tokens"},
 		{name: "negative continuation step", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, LengthContinue: LengthContinue{ExpandStep: -1}}}, want: "length_continue"},
 		{name: "negative continuation retries", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, LengthContinue: LengthContinue{MaxRetries: -1}}}, want: "length_continue"},
+		{name: "invalid protocol", entries: []Entry{{Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, Protocol: "anthropic"}}, want: "protocol"},
 		{name: "unknown default model", entries: []Entry{valid}, settings: Settings{DefaultModel: "missing"}, want: "default_model"},
 		{name: "invalid default effort", entries: []Entry{valid}, settings: Settings{DefaultReasoningEffort: "ultra"}, want: "default_reasoning_effort"},
 	}

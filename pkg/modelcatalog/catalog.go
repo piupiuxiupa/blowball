@@ -13,6 +13,13 @@ import (
 // ErrInvalidSnapshot marks a catalog or settings validation failure.
 var ErrInvalidSnapshot = errors.New("model catalog: invalid snapshot")
 
+const (
+	// ProtocolChatCompletions selects the OpenAI Chat Completions wire protocol.
+	ProtocolChatCompletions = "chat_completions"
+	// ProtocolResponses selects the OpenAI Responses wire protocol.
+	ProtocolResponses = "responses"
+)
+
 // LengthContinue configures finish_reason=length continuation for one entry.
 // Both zero fields disable continuation. When either field is non-zero, a zero
 // sibling receives its documented default during snapshot construction.
@@ -42,12 +49,14 @@ func (l LengthContinue) Resolve() (expandStep, maxRetries int) {
 
 // Entry is one selectable gateway model. BaseURL and APIKey form an optional
 // per-model connection and are deliberately excluded from published JSON.
+// Protocol is an optional operational override; empty inherits the Agent default.
 // SortOrder is operational metadata and is not part of the public /models response.
 type Entry struct {
 	Name                string         `json:"name"`
 	Display             string         `json:"display"`
 	BaseURL             string         `json:"-"`
 	APIKey              string         `json:"-"`
+	Protocol            string         `json:"-"`
 	MaxContextTokens    int            `json:"max_context_tokens"`
 	MaxCompletionTokens int            `json:"max_completion_tokens"`
 	Thinking            bool           `json:"thinking"`
@@ -104,6 +113,13 @@ func NewSnapshot(entries []Entry, settings Settings) (Snapshot, error) {
 		}
 		ordered[i].BaseURL = baseURL
 		ordered[i].APIKey = apiKey
+		protocol := strings.TrimSpace(entry.Protocol)
+		switch protocol {
+		case "", ProtocolChatCompletions, ProtocolResponses:
+		default:
+			return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].protocol for %q must be chat_completions or responses", ErrInvalidSnapshot, i, entry.Name)
+		}
+		ordered[i].Protocol = protocol
 		if entry.MaxContextTokens <= 0 {
 			return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].max_context_tokens for %q must be positive", ErrInvalidSnapshot, i, entry.Name)
 		}

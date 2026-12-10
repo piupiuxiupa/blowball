@@ -9,7 +9,6 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/lush/blowball/pkg/config"
@@ -305,64 +304,12 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 		}
 	}
 
-	// Stream idle watchdog (llm-stream-watchdog capability): bound the
-	// maximum gap between consecutive SSE frames. The timer starts BEFORE
-	// NewStreaming, so the first gap covers time-to-first-frame; the read
-	// loop kicks the watchdog after every accepted frame (any frame — empty
-	// delta, usage-only, reasoning — proves the stream is alive). When no
-	// frame arrives within the window the timer fires and cancels callCtx,
-	// unblocking stream.Next() so the call returns a typed error instead of
-	// hanging the turn forever. The goroutine cannot leak: it selects on
-	// callCtx.Done() and cancel is deferred below. idle <= 0 leaves callCtx
-	// as the parent ctx — byte-for-byte prior behavior, no goroutine.
-	callCtx := ctx
-	var watchdogReset chan struct{} // non-nil only while the watchdog is armed
-	var watchdogFired atomic.Bool
-	if idle := c.streamIdleTimeout; idle > 0 {
-		var cancel context.CancelFunc
-		callCtx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		watchdogReset = make(chan struct{}, 1)
-		go func() {
-			timer := time.NewTimer(idle)
-			defer timer.Stop()
-			for {
-				select {
-				case <-timer.C:
-					watchdogFired.Store(true)
-					cancel() // unblocks stream.Next()
-					return
-				case <-watchdogReset:
-					// Single-owner drain-and-reset: stop the timer and
-					// clear a pending fire so a kick racing the deadline
-					// cannot masquerade as the next idle gap.
-					if !timer.Stop() {
-						select {
-						case <-timer.C:
-						default:
-						}
-					}
-					timer.Reset(idle)
-				case <-callCtx.Done():
-					return // normal end or parent cancel — always exits
-				}
-			}
-		}()
-	}
-	// kickWatchdog resets the idle gap after an accepted frame. The buffered-1
-	// channel coalesces bursts, so the non-blocking send never slows the read
-	// loop and a kick racing the timer fire resolves next loop iteration.
-	kickWatchdog := func() {
-		if watchdogReset == nil {
-			return
-		}
-		select {
-		case watchdogReset <- struct{}{}:
-		default:
-		}
-	}
+	// Stream idle watchdog: the timer starts before NewStreaming and resets on
+	// every accepted frame. A disabled guard leaves the caller context unchanged.
+	watchdog := newStreamIdleGuard(ctx, c.streamIdleTimeout)
+	defer watchdog.stop()
 
-	stream := c.client.Chat.Completions.NewStreaming(callCtx, params)
+	stream := c.client.Chat.Completions.NewStreaming(watchdog.ctx, params)
 	defer stream.Close()
 
 	var (
@@ -399,14 +346,7 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 		if c.sink == nil || callID == "" {
 			return
 		}
-		httpStatus := 0
-		rawBody := err.Error()
-		if apiErr, ok := errors.AsType[*openai.Error](err); ok {
-			httpStatus = apiErr.StatusCode
-			if body := apiErr.RawJSON(); body != "" {
-				rawBody = body
-			}
-		}
+		httpStatus, rawBody := rawCaptureErrorDetails(err)
 		c.capture(ctx, callID, seq, 1, rawKindError, req.Model, finish, httpStatus, time.Since(start), rawBody)
 	}
 
@@ -416,7 +356,7 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 			return resp, err
 		}
 		frames++
-		kickWatchdog()
+		watchdog.kick()
 		chunk := stream.Current()
 		if respID == "" && chunk.ID != "" {
 			respID, respCreated = chunk.ID, chunk.Created
@@ -485,7 +425,7 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 		// the transient classifier picks up) instead of surfacing the
 		// cancel-induced read error, and leave an error row for post-mortem
 		// (distinct from the partial-response row a local cancellation gets).
-		if watchdogFired.Load() {
+		if watchdog.fired.Load() {
 			idleErr := fmt.Errorf("%w: no frame for %s (frames=%d, model=%s)",
 				ErrStreamIdleTimeout, c.streamIdleTimeout, frames, req.Model)
 			logger.FromContext(ctx).Warn("LLM stream idle timeout: stalled stream aborted",

@@ -60,6 +60,10 @@ func TestInitModelCatalogFailuresDoNotBecomeReady(t *testing.T) {
 		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, APIKey: "sk-half-secret",
 	}}, modelcatalog.Settings{})
 	require.Error(t, halfConnectionErr)
+	_, invalidProtocolErr := modelcatalog.NewSnapshot([]modelcatalog.Entry{{
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, Protocol: "anthropic",
+	}}, modelcatalog.Settings{})
+	require.Error(t, invalidProtocolErr)
 	tests := []struct {
 		name          string
 		snapshot      modelcatalog.Snapshot
@@ -71,6 +75,7 @@ func TestInitModelCatalogFailuresDoNotBecomeReady(t *testing.T) {
 	}{
 		{name: "database read", snapshot: valid, loadErr: errors.New("read failed"), wantErr: "read failed"},
 		{name: "invalid half-configured connection", snapshot: valid, loadErr: halfConnectionErr, wantErr: "base_url"},
+		{name: "invalid protocol", snapshot: valid, loadErr: invalidProtocolErr, wantErr: "protocol"},
 		{name: "role cross validation", snapshot: high, anySchema: true, wantErr: "any_output_schema"},
 		{name: "redis publication", snapshot: valid, publishErr: errors.New("set failed"), wantPublisher: true, wantErr: "set failed"},
 	}

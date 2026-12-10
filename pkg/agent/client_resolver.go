@@ -18,8 +18,9 @@ type UserLLMTokenStore interface {
 	UserLLMToken(ctx context.Context, userID string) (string, error)
 }
 
-// ClientResolver selects a model-specific connection first, then applies the
-// requesting user's credential to models without one (user-llm-token).
+// ClientResolver first selects the catalog entry's protocol override (or the
+// Agent-wide default), then selects a model-specific connection before applying
+// the requesting user's credential to models without one (user-llm-token).
 //
 // The userID is read from the call context — Orchestrator.Handle injects it
 // for the whole turn (so Confucius, sub-agents, webfetch digestion and the
@@ -46,6 +47,7 @@ type ClientResolver struct {
 	sink        RawCaptureSink
 	tokens      UserLLMTokenStore
 	connections map[string]modelConnection
+	protocols   map[string]string
 	// newClient builds model-specific and per-user clients. Production defaults
 	// to NewOpenAIClientWithSink; tests use SetClientFactory to observe config.
 	newClient func(config.OpenAIConfig, RawCaptureSink) LLMClient
@@ -61,7 +63,9 @@ type modelConnection struct {
 // tokens store disables only user-token resolution; model connections still apply.
 func NewClientResolver(fallback LLMClient, cfg config.OpenAIConfig, sink RawCaptureSink, tokens UserLLMTokenStore, snapshot modelcatalog.Snapshot) *ClientResolver {
 	connections := make(map[string]modelConnection)
+	protocols := make(map[string]string, len(snapshot.Entries))
 	for _, entry := range snapshot.Entries {
+		protocols[entry.Name] = entry.Protocol
 		if entry.BaseURL == "" || entry.APIKey == "" {
 			continue
 		}
@@ -73,7 +77,11 @@ func NewClientResolver(fallback LLMClient, cfg config.OpenAIConfig, sink RawCapt
 		sink:        sink,
 		tokens:      tokens,
 		connections: connections,
+		protocols:   protocols,
 		newClient: func(cfg config.OpenAIConfig, sink RawCaptureSink) LLMClient {
+			if cfg.Protocol == modelcatalog.ProtocolResponses {
+				return NewResponsesClientWithSink(cfg, sink)
+			}
 			return NewOpenAIClientWithSink(cfg, sink)
 		},
 	}
@@ -99,32 +107,52 @@ func (r *ClientResolver) StreamChat(ctx context.Context, req LLMRequest, onToken
 	return client.StreamChat(ctx, req, onToken, onReasoning)
 }
 
-// resolve picks the client for one call. A model connection is authoritative
-// and short-circuits token resolution so no existing credential can cross URLs.
+// resolve picks the protocol and connection for one call. A model connection is
+// authoritative and short-circuits token resolution so no existing credential
+// can cross URLs. The historical fallback is the global Chat Completions client;
+// Responses calls always construct a protocol-matching client instead.
 func (r *ClientResolver) resolve(ctx context.Context, model string) (LLMClient, error) {
+	protocol := modelcatalog.ProtocolChatCompletions
 	if r != nil {
+		protocol = r.cfg.Protocol
+		if protocol == "" {
+			protocol = modelcatalog.ProtocolChatCompletions
+		}
+		if override := r.protocols[model]; override != "" {
+			protocol = override
+		}
 		if connection, ok := r.connections[model]; ok {
 			cfg := r.cfg
 			cfg.BaseURL = connection.baseURL
 			cfg.APIKey = connection.apiKey
+			cfg.Protocol = protocol
 			return r.newClient(cfg, r.sink), nil
 		}
 	}
+	sharedClient := func() LLMClient {
+		if protocol == modelcatalog.ProtocolChatCompletions {
+			return r.fallback
+		}
+		cfg := r.cfg
+		cfg.Protocol = protocol
+		return r.newClient(cfg, r.sink)
+	}
 	if r == nil || r.tokens == nil {
-		return r.fallback, nil
+		return sharedClient(), nil
 	}
 	userID := skill.UserIDFromContext(ctx)
 	if userID == "" {
-		return r.fallback, nil
+		return sharedClient(), nil
 	}
 	token, err := r.tokens.UserLLMToken(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("agent: resolve llm token for user: %w", err)
 	}
 	if token == "" {
-		return r.fallback, nil
+		return sharedClient(), nil
 	}
 	cfg := r.cfg
 	cfg.APIKey = token
+	cfg.Protocol = protocol
 	return r.newClient(cfg, r.sink), nil
 }

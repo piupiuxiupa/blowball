@@ -21,7 +21,7 @@
 # docs/model-catalog.example.sql). Each process loads one fixed startup snapshot.
 #
 # Sections that belong to the agent service (agents, tools, mcp, memory,
-# scheduled_runtime, mcp_market, openai credentials, server.agent_port, ...)
+# scheduled_runtime, mcp_market, openai credentials/protocol, server.agent_port, ...)
 # are rejected at load with a pointed error. Unknown keys are always errors.
 # Values support ${VAR} substitution from environment variables.
 

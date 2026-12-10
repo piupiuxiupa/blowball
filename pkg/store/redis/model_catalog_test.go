@@ -22,6 +22,7 @@ func TestPublishModelCatalogOverwritesWithoutTTL(t *testing.T) {
 		Display:             "GPT 5",
 		BaseURL:             "https://snapshot.models.test/v1",
 		APIKey:              "sk-model-snapshot-secret",
+		Protocol:            modelcatalog.ProtocolResponses,
 		MaxContextTokens:    400000,
 		MaxCompletionTokens: 16384,
 		Thinking:            true,
@@ -57,6 +58,8 @@ func TestPublishModelCatalogOverwritesWithoutTTL(t *testing.T) {
 	}`, payload)
 	assert.NotContains(t, payload, "api_key")
 	assert.NotContains(t, payload, "base_url")
+	assert.NotContains(t, payload, "protocol")
+	assert.NotContains(t, payload, modelcatalog.ProtocolResponses)
 	assert.NotContains(t, payload, "https://snapshot.models.test/v1")
 	assert.NotContains(t, payload, "sk-model-snapshot-secret")
 	assert.NotContains(t, payload, "password")
