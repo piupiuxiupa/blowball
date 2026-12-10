@@ -35,6 +35,6 @@
 
 - [x] 6.1 同步 `CLAUDE.md`（Persistence 的会话上下文快照段落）与 `AGENTS.md`（context-usage 段落），说明选择镜像、详情内嵌快照与迁移先于发布。
 - [x] 6.2 运行 `go build ./...`、`make test`、`make lint` 与 `openspec validate extend-session-detail --strict`，并在 `MYSQL_TEST_DSN` 可用时运行 MySQL-backed store 测试与真实 MySQL 转换集成测试。
-- [ ] 6.3 前端仓库（配套改动，在 `blowball-frontend` 完成）：从会话详情恢复模型、思考等级与产物类型选择器，改用详情内的 `context_usage`；同步 `api/openapi.yaml` 并运行 `npm run generate-api`（该仓库工作区当前有未提交的 `openapi.yaml` 改动，同步前先确认）。
+- [x] 6.3 前端仓库（配套改动，在 `blowball-frontend` 完成）：从会话详情恢复模型、思考等级与产物类型选择器，改用详情内的 `context_usage`；同步 `api/openapi.yaml` 并运行 `npm run generate-api`（该仓库工作区当前有未提交的 `openapi.yaml` 改动，同步前先确认）。
 
 2026-12-09 验证记录：`make test` 61 个包全部通过（未设置 `MYSQL_TEST_DSN`，MySQL-backed 用例在其中为 SKIP），`make lint`、`openspec validate extend-session-detail --strict`、`git diff --check` 通过。MySQL-backed 用例另在一个一次性 MySQL 8.0.46 容器上实跑：`go test -race ./pkg/store/mysql/` 全包通过，`go test -race ./test/integration/ -run MySQL` 通过；测试 DSN 需要 `multiStatements=true` 与 `loc=UTC`，否则仓库里既有的多语句夹具和按 UTC 写的时间断言会失败（与本变更无关）。变异检查：去掉 SQL 中的 `update_time = update_time` 后 `TestUpdateSessionTurnSelection` 按预期失败。`api/openapi.yaml` 经前端仓库的 `openapi-typescript` 7.13.0 解析通过，三个选择字段生成为 `| null`。
