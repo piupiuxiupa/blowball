@@ -1089,11 +1089,13 @@ components:
         sub-agent spawn argument error), `retry` (in-progress sub-agent retry, paired
         with `meta.retry=true`), `round_cap_exhausted` (round-cap wrap-up round
         produced no content), `budget_exhausted` (total/depth spawn budget),
-        `budget_timeout` (FIFO concurrency-slot wait timed out), or
-        `artifact_format_mismatch` (the selected primary artifact is missing or
-        invalid). With `meta.retry=true`, mismatch is non-terminal and exactly one
-        tool-enabled correction follows; without retry it is terminal. Existing
-        streamed text is retained in both cases.
+        `budget_timeout` (FIFO concurrency-slot wait timed out),
+        `turn_timeout` (an interactive turn reached its total execution limit;
+        content is a friendly automatic-stop notice and the same notice is
+        persisted in history), or `artifact_format_mismatch` (the selected primary
+        artifact is missing or invalid). With `meta.retry=true`, mismatch is
+        non-terminal and exactly one tool-enabled correction follows; without
+        retry it is terminal. Existing streamed text is retained in both cases.
       properties:
         type: {type: string, enum: [agent_error]}
         agent: {type: string}

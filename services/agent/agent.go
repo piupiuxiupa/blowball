@@ -316,6 +316,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 		handler.NewModelSelectionConfig(rt.ModelCatalog, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), cfg.Messages.MaxInputTokensLimit(),
 		newScheduledTurnServices(rt, llmClient, titleModel, defaultMaxContext),
 	).
+		WithMaxTurnDuration(cfg.Messages.MaxTurnDurationValue()).
 		WithRuntimeStatusStore(rt.RedisStore).
 		WithAttachmentStore(rt.MySQLStore).
 		WithArtifactService(boot.NewArtifactService(rt))

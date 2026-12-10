@@ -42,6 +42,15 @@ import (
 	"github.com/lush/blowball/pkg/trace"
 )
 
+const (
+	// TurnTimeoutErrorCode identifies an automatic interactive-turn deadline
+	// expiry in the existing agent_error event contract.
+	TurnTimeoutErrorCode = "turn_timeout"
+	turnTimeoutMessage   = "本次处理已超过配置的最长运行时间，系统已自动停止。你可以发送新消息，让我基于已有进度继续。"
+)
+
+var errTurnTimeout = errors.New("interactive turn maximum duration exceeded")
+
 // Start runs the full turn pipeline for a request whose session claim is
 // held (or whose admission degraded to unguarded execution). It returns after
 // the turn goroutine is spawned; the HTTP wrapper then subscribes SSE and
@@ -416,7 +425,16 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	// attribution (raw capture, llm_raw_log) as the request context did — and
 	// the login token, which flows from here into every tool execution ctx so
 	// luban/executor market lookups survive the HTTP request's lifetime.
-	turnCtx, turnCancel := context.WithCancel(context.Background())
+	// Interactive turns additionally carry the total execution backstop. A
+	// scheduled turn keeps its existing start-grant watchdog and TASK_TIMEOUT
+	// semantics instead of inheriting the interactive limit.
+	turnCtx := context.Background()
+	var turnCancel context.CancelFunc
+	if req.Source.Normalized() == model.SessionSourceScheduled {
+		turnCtx, turnCancel = context.WithCancel(turnCtx)
+	} else {
+		turnCtx, turnCancel = context.WithTimeoutCause(turnCtx, e.maxTurnDuration, errTurnTimeout)
+	}
 	turnCtx = skillmarket.WithToken(agent.WithUserID(agent.WithSessionID(trace.WithContext(turnCtx, tid), sessionID), agent.UserIDFromContext(ctx)), req.RawToken)
 	turnCtx = agent.WithRuntimeStatusStore(turnCtx, e.runtimeStatus)
 	turnCtx = agent.WithArtifactOutputPreference(turnCtx, agent.ArtifactOutputPreferenceFromContext(ctx))
@@ -651,6 +669,21 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 		defer e.runs.Registry.Unregister(tid)
 		defer regRun.Finish()
 		events, usage, err := e.orch.Handle(turnCtx, workspaceRoot, userID, messages, hub, hooks, sel.Override())
+		timedOut := errors.Is(context.Cause(turnCtx), errTurnTimeout)
+		if timedOut {
+			// The turn context is already expired, so sending through it would
+			// silently drop the user-facing timeout. The outer hub's drainer has
+			// its own lifetime and remains active until hub.Close below. Append
+			// the same event to the persisted stream so history retains the text.
+			timeoutEvent := stream.AgentErrorEvent(stream.AgentConfucius, turnTimeoutMessage, TurnTimeoutErrorCode)
+			hub.Send(timeoutEvent)
+			events = append(events, timeoutEvent)
+			logger.FromContext(saveCtx).Warn("turn reached maximum duration; persisting partial interrupted turn",
+				zap.String("op", "handler.send_message"),
+				zap.String("user_id", userID),
+				zap.Duration("max_turn_duration", e.maxTurnDuration),
+				zap.Int("event_count", len(events)))
+		}
 		hub.Close()
 		// Wait for the drainer to flush the final events into the log BEFORE
 		// flipping the run terminal: the status write must never precede the
@@ -666,7 +699,7 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 		// model-provider 429 or 5xx. In every case the partial event stream is
 		// persisted below so the reloaded session history matches what the
 		// user saw and the user's own message is never silently lost.
-		if err != nil {
+		if err != nil && !timedOut {
 			if errors.Is(err, context.Canceled) {
 				logger.FromContext(saveCtx).Warn("turn cancelled; persisting partial interrupted turn",
 					zap.String("op", "handler.send_message"),
@@ -699,7 +732,7 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 		// is durable, making generating:false a reliable "history complete"
 		// signal for clients — and, for the queue, the guarantee the pumped
 		// next turn's history recovery relies on.
-		durable := persistTurnEvents(events, usage, err != nil)
+		durable := persistTurnEvents(events, usage, err != nil || timedOut)
 
 		// (Drain-before-release D5 is retired with the ingest queue: the
 		// terminal batch above is a synchronous transactional MySQL write —
@@ -715,6 +748,8 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 		// message batch is durable.
 		turnStatus := run.StatusDone
 		switch {
+		case timedOut:
+			turnStatus = run.StatusCancelled
 		case err == nil:
 		case errors.Is(err, context.Canceled):
 			turnStatus = run.StatusCancelled

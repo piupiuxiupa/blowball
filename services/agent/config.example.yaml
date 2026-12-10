@@ -70,6 +70,10 @@ storage:
 # Message-path knobs: the user-input token cap and the in-session queue
 # (admission, max depth, and the queue pump are all agent-side).
 messages:
+  # Total execution cap for each interactive running turn, excluding queue wait
+  # and startup preparation. Omitted defaults to 2h; explicit zero/negative values
+  # are rejected. Scheduled tasks keep their own scheduler.max_run_duration.
+  max_turn_duration: 2h
   # max_input_tokens: 5000
   queue:
     enabled: false

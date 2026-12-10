@@ -162,23 +162,28 @@ type ScheduledServices struct {
 	Snapshots agent.SubAgentSnapshotStore
 }
 
+// DefaultMaxTurnDuration bounds one interactive running turn when the agent
+// configuration omits messages.max_turn_duration.
+const DefaultMaxTurnDuration = 2 * time.Hour
+
 // Executor owns the transport-independent turn lifecycle.
 type Executor struct {
-	sessSvc       *service.SessionService
-	msgSvc        *service.MessageService
-	titleSvc      *service.TitleService
-	compSvc       *service.CompactionService
-	memSvc        *memory.Service
-	orch          OrchestratorRunner
-	runs          *run.Manager
-	dataDir       string
-	artifacts     *artifact.Service
-	runtimeStatus RuntimeStatusStore
-	newHub        func() *stream.Hub
-	shutdown      *ShutdownGate
-	queuePump     func(string)
-	scheduled     *ScheduledServices
-	snapshots     agent.SubAgentSnapshotStore
+	sessSvc         *service.SessionService
+	msgSvc          *service.MessageService
+	titleSvc        *service.TitleService
+	compSvc         *service.CompactionService
+	memSvc          *memory.Service
+	orch            OrchestratorRunner
+	runs            *run.Manager
+	dataDir         string
+	artifacts       *artifact.Service
+	runtimeStatus   RuntimeStatusStore
+	newHub          func() *stream.Hub
+	shutdown        *ShutdownGate
+	maxTurnDuration time.Duration
+	queuePump       func(string)
+	scheduled       *ScheduledServices
+	snapshots       agent.SubAgentSnapshotStore
 }
 
 func NewExecutor(deps Dependencies) *Executor {
@@ -190,10 +195,11 @@ func NewExecutor(deps Dependencies) *Executor {
 		sessSvc: deps.Sessions, msgSvc: deps.Messages, titleSvc: deps.Titles,
 		compSvc: deps.Compaction, memSvc: deps.Memory, orch: deps.Orchestrator,
 		runs: deps.Runs, dataDir: deps.DataDir, artifacts: deps.Artifacts,
-		runtimeStatus: deps.RuntimeStatus,
-		newHub:        func() *stream.Hub { return stream.NewHub(stream.DefaultHubBufferSize) },
-		shutdown:      gate,
-		scheduled:     deps.Scheduled,
+		runtimeStatus:   deps.RuntimeStatus,
+		newHub:          func() *stream.Hub { return stream.NewHub(stream.DefaultHubBufferSize) },
+		shutdown:        gate,
+		maxTurnDuration: DefaultMaxTurnDuration,
+		scheduled:       deps.Scheduled,
 	}
 }
 
@@ -224,6 +230,7 @@ func (e *Executor) forSource(source model.SessionSource) (*Executor, error) {
 
 func (e *Executor) SetArtifactService(s *artifact.Service) { e.artifacts = s }
 func (e *Executor) SetQueuePump(pump func(string))         { e.queuePump = pump }
+func (e *Executor) SetMaxTurnDuration(d time.Duration)     { e.maxTurnDuration = d }
 
 // WithServices returns a per-start view with replaceable runtime services.
 // The shared executor remains immutable while concurrent turns are running.

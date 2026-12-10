@@ -221,6 +221,13 @@ func (h *MessageStreamHandler) WithAttachmentStore(store attachmentStore) *Messa
 	return h
 }
 
+// WithMaxTurnDuration sets the total execution cap for each interactive
+// running turn. Scheduled turns retain their independent start-grant deadline.
+func (h *MessageStreamHandler) WithMaxTurnDuration(d time.Duration) *MessageStreamHandler {
+	h.turns.SetMaxTurnDuration(d)
+	return h
+}
+
 // WithRuntimeStatusStore enables Redis-only append-only status replay without
 // changing the durable message services.
 func (h *MessageStreamHandler) WithRuntimeStatusStore(store turnexec.RuntimeStatusStore) *MessageStreamHandler {

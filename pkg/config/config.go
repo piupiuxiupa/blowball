@@ -125,11 +125,15 @@ const (
 	// messages.queue is enabled without an explicit max_depth
 	// (session-message-queue).
 	defaultQueueMaxDepth = 8
+	// defaultMaxTurnDuration is the total execution cap for an interactive
+	// running turn when messages.max_turn_duration is unset.
+	defaultMaxTurnDuration = 2 * time.Hour
 )
 
-// MessagesConfig holds the user-input limit and the in-session message queue
-// (the top-level `messages:` block; see the add-input-token-limit and
-// session-message-queue capabilities). The retired write-behind knobs
+// MessagesConfig holds the user-input limit, interactive turn duration cap and
+// in-session message queue (the top-level `messages:` block; see the
+// add-input-token-limit, add-turn-max-duration and session-message-queue
+// capabilities). The retired write-behind knobs
 // flush_interval / flush_batch_size are rejected at load time below.
 // MaxInputTokens caps the estimated token count of a user message on
 // POST /sessions/:id/messages — a pointer so "unset → default 5000" and
@@ -137,8 +141,9 @@ const (
 // Omitted/zero fields fall back to the defaults; explicit negative values are
 // rejected at load time.
 type MessagesConfig struct {
-	MaxInputTokens *int        `yaml:"max_input_tokens"`
-	Queue          QueueConfig `yaml:"queue"`
+	MaxInputTokens  *int           `yaml:"max_input_tokens"`
+	MaxTurnDuration *time.Duration `yaml:"max_turn_duration"`
+	Queue           QueueConfig    `yaml:"queue"`
 }
 
 // QueueConfig configures the in-session message queue (session-message-queue
@@ -182,10 +187,23 @@ func (m MessagesConfig) MaxInputTokensLimit() int {
 	return defaultMaxInputTokens
 }
 
+// MaxTurnDurationValue resolves the total execution cap for one interactive
+// running turn. Unset defaults to two hours; explicit non-positive values are
+// rejected at load time rather than disabling the backstop.
+func (m MessagesConfig) MaxTurnDurationValue() time.Duration {
+	if m.MaxTurnDuration != nil {
+		return *m.MaxTurnDuration
+	}
+	return defaultMaxTurnDuration
+}
+
 // validate rejects explicit non-positive values for the pointer fields.
 func (m MessagesConfig) validate() error {
 	if m.MaxInputTokens != nil && *m.MaxInputTokens < 0 {
 		return fmt.Errorf("messages.max_input_tokens: must be zero (disable) or positive (got %d)", *m.MaxInputTokens)
+	}
+	if m.MaxTurnDuration != nil && *m.MaxTurnDuration <= 0 {
+		return fmt.Errorf("messages.max_turn_duration: must be positive (got %s)", *m.MaxTurnDuration)
 	}
 	if m.Queue.MaxDepth != nil && *m.Queue.MaxDepth <= 0 {
 		return fmt.Errorf("messages.queue.max_depth: must be positive (got %d)", *m.Queue.MaxDepth)
@@ -1892,8 +1910,9 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 //
 //	api only     server.port, auth, onlyoffice
 //	agent only   server.agent_port, openai credentials (api_key/base_url/
-//	             stream_idle_timeout), messages.max_input_tokens
-//	             and queue admission (queue.max_depth), agents, tools, mcp,
+//	             stream_idle_timeout), messages.max_input_tokens,
+//	             messages.max_turn_duration and queue admission (queue.max_depth),
+//	             agents, tools, mcp,
 //	             memory, scheduled_runtime, mcp_market, artifact.max_snapshot_bytes
 //	both         mysql, redis, jwt, storage, landlock, logging, internal_rpc,
 //	             scheduled_tasks (parse-only legacy), scheduled_resources,
