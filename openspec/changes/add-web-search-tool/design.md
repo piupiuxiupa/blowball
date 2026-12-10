@@ -86,7 +86,7 @@ Sidecar 可以复用 Responses SSE transport 和 idle watchdog，但不向主 tu
 }
 ```
 
-`searches` 按 Responses output 中 web_search_call 的顺序排列；每个 entry 保存实际 query 和该调用 sources。`search_count` 是实际完成的搜索调用总数，不受来源裁剪影响。
+`searches` 按 Responses output 中 web_search_call 的顺序排列；每个 entry 保存实际 query 和该调用 sources。只有 `action.type=search` 的 completed 项计入 `searches` 和 `search_count`；completed `open_page`/`find_in_page` 属于读取动作，不要求 query 且不产生 search entry。任一 web_search_call 非 completed 仍使整个调用失败。`search_count` 不受来源裁剪影响。
 
 边界固定为：用户 query trim 后 1–2000 runes；最终 answer 最多 100 KiB，超出时 UTF-8 安全截断并带可见标记；所有 searches 合计最多保留 50 个来源；来源按各自 search 内首次出现顺序去重。仅保留最长 4096 bytes 的绝对 http(s) URL，拒绝含 userinfo 的 URL，不把其他 scheme 或凭据带入结果。
 

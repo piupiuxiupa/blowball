@@ -332,3 +332,35 @@ func TestResponsesSearch_NormalizesCurrentQueriesArray(t *testing.T) {
 	require.Len(t, captured.Searches, 1)
 	assert.Equal(t, response.Searches[0].Query, captured.Searches[0].Query)
 }
+
+func TestResponsesSearch_ExcludesPageReadActionsFromSearches(t *testing.T) {
+	openPage := map[string]any{
+		"id": "ws-open", "type": "web_search_call", "status": "completed",
+		"action": map[string]any{"type": "open_page", "url": "https://example.com/read"},
+	}
+	findInPage := map[string]any{
+		"id": "ws-find", "type": "web_search_call", "status": "completed",
+		"action": map[string]any{"type": "find_in_page", "pattern": "needle"},
+	}
+	gateway := newResponsesGateway(t, responsesTerminalEvent("completed", []any{
+		responsesSearchCall("ws-search", "completed", "actual search query", "https://example.com/search"),
+		openPage,
+		findInPage,
+		responsesSearchMessage("msg-final", "answer after reading"),
+	}))
+	sink := &fakeCaptureSink{}
+	client := newResponsesTestClient(gateway, sink, 0)
+
+	response, err := client.Search(t.Context(), "deepseek", "query")
+	require.NoError(t, err)
+	assert.Equal(t, 1, response.SearchCount, "page reads are not actual search actions")
+	require.Len(t, response.Searches, 1)
+	assert.Equal(t, "actual search query", response.Searches[0].Query)
+	assert.Equal(t, []string{"https://example.com/search"}, response.Searches[0].Sources)
+	assert.Equal(t, "answer after reading", response.Answer)
+
+	records := sink.snapshot()
+	require.Len(t, records, 2)
+	assert.NotContains(t, records[1].Raw, "https://example.com/read")
+	assert.NotContains(t, records[1].Raw, "needle")
+}

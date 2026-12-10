@@ -181,6 +181,9 @@ func aggregateResponsesSearch(terminal responses.Response) (websearch.SearchResp
 			if item.Status != "completed" {
 				return websearch.SearchResponse{}, fmt.Errorf("responses client: web_search call at output index %d not completed (status %s)", len(response.Searches), item.Status)
 			}
+			if item.Action.Type != "search" {
+				continue
+			}
 			sources := make([]string, 0, len(item.Action.Sources))
 			for _, source := range item.Action.Sources {
 				sources = append(sources, source.URL)

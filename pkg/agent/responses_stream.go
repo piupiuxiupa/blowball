@@ -54,9 +54,9 @@ func (s *responsesStreamState) ingest(event responses.ResponseStreamEventUnion) 
 		if err := s.emitContent(event.Delta); err != nil {
 			return false, err
 		}
-		s.refusalEmitted[responsesCallKey(event.ItemID, event.OutputIndex)] = true
+		s.refusalEmitted[responsesContentKey(event.ItemID, event.OutputIndex, event.ContentIndex)] = true
 	case "response.refusal.done":
-		key := responsesCallKey(event.ItemID, event.OutputIndex)
+		key := responsesContentKey(event.ItemID, event.OutputIndex, event.ContentIndex)
 		if !s.refusalEmitted[key] {
 			if err := s.emitContent(event.Refusal); err != nil {
 				return false, err
@@ -89,19 +89,19 @@ func (s *responsesStreamState) ingest(event responses.ResponseStreamEventUnion) 
 			if event.Type == "response.failed" || item.Type != "message" {
 				continue
 			}
-			key := responsesCallKey(item.ID, int64(outputIndex))
-			if s.refusalEmitted[key] {
-				continue
-			}
-			for _, content := range item.Content {
+			for contentIndex, content := range item.Content {
 				if content.Type != "refusal" {
+					continue
+				}
+				key := responsesContentKey(item.ID, int64(outputIndex), int64(contentIndex))
+				if s.refusalEmitted[key] {
 					continue
 				}
 				if err := s.emitContent(content.Refusal); err != nil {
 					return false, err
 				}
+				s.refusalEmitted[key] = true
 			}
-			s.refusalEmitted[key] = true
 		}
 		if event.Type == "response.failed" {
 			responseErr := event.Response.Error
@@ -184,6 +184,10 @@ func responsesCallKey(itemID string, outputIndex int64) string {
 		return "id:" + itemID
 	}
 	return "index:" + strconv.FormatInt(outputIndex, 10)
+}
+
+func responsesContentKey(itemID string, outputIndex, contentIndex int64) string {
+	return responsesCallKey(itemID, outputIndex) + ":content:" + strconv.FormatInt(contentIndex, 10)
 }
 
 func (s *responsesCallStitcher) item(itemID string, outputIndex int64) *responsesFunctionCall {

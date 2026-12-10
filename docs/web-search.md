@@ -32,7 +32,7 @@ Publish the complete configuration through the normal local-file or Nacos path a
 
 Each invocation sends only the trimmed current query plus fixed search instructions. The sidecar uses native `web_search`, `store: false`, `include: ["web_search_call.action.sources"]`, `max_output_tokens: 4096`, and `max_tool_calls: 1`. It never sends main-session history or `previous_response_id`.
 
-`max_tool_calls` is a protocol hint, **not a hard limit** for the current gateway. Results report the actual number of completed `web_search_call` items, even when it exceeds the hint.
+`max_tool_calls` is a protocol hint, **not a hard limit** for the current gateway. Results report the actual number of completed `action.type=search` calls, even when they exceed the hint. Completed `open_page` and `find_in_page` actions do not create search entries or require a query.
 
 ```json
 {

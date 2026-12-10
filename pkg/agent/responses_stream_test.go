@@ -101,3 +101,35 @@ func TestResponsesClient_RefusalBecomesContent(t *testing.T) {
 		})
 	}
 }
+
+func TestResponsesClient_RefusalDoneDeduplicatesByContentIndex(t *testing.T) {
+	gateway := newResponsesGateway(t,
+		mustJSON(map[string]any{
+			"type": "response.refusal.done", "item_id": "msg-refusal", "output_index": 0,
+			"content_index": 0, "refusal": "I cannot ",
+		}),
+		mustJSON(map[string]any{
+			"type": "response.refusal.done", "item_id": "msg-refusal", "output_index": 0,
+			"content_index": 1, "refusal": "help with that.",
+		}),
+		responsesTerminalEvent("completed", []any{
+			map[string]any{
+				"id": "msg-refusal", "type": "message", "role": "assistant", "status": "completed",
+				"content": []any{
+					map[string]any{"type": "refusal", "refusal": "I cannot "},
+					map[string]any{"type": "refusal", "refusal": "help with that."},
+				},
+			},
+		}),
+	)
+	client := newResponsesTestClient(gateway, nil, 0)
+	var tokens []string
+
+	response, err := client.StreamChat(t.Context(), LLMRequest{Model: "deepseek"}, func(delta string) error {
+		tokens = append(tokens, delta)
+		return nil
+	}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "I cannot help with that.", response.Content)
+	assert.Equal(t, []string{"I cannot ", "help with that."}, tokens)
+}
