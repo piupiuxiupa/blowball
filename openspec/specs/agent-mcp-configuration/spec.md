@@ -2,7 +2,7 @@
 
 ## Purpose
 
-定义 Agent 级别的 MCP 配置结构、引用校验及工具可见性控制。
+定义 Agent 级别的 MCP 配置契约，包括可用 server 与工具声明、启动阶段的 server 和工具引用校验，以及按 Agent 配置控制 MCP 工具在工具列表和系统提示词中的可见性，避免未授权或未配置的工具暴露给 Agent。
 
 ## Requirements
 
