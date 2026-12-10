@@ -1,0 +1,74 @@
+# Web search tool
+
+`web_search` is a local function tool backed by a separate Responses-native search call. Chat Completions and Responses main models use the same ordinary tool-call/tool-result loop; native search items never enter the main conversation.
+
+## Prerequisites and configuration
+
+Deploy the Responses protocol capability first. Add the intended search model to `model_catalog_entries`; its effective protocol (entry override, otherwise `openai.protocol`) must be `responses`. The Agent validates the model against the startup catalog before becoming ready.
+
+```yaml
+openai:
+  protocol: chat_completions # the main model and search model may differ
+
+agents:
+  confucius:
+    tools:
+      - webfetch
+      - web_search       # explicit per-agent authorization is still required
+
+tools:
+  web_search:
+    enabled: true
+    model: deepseek-v4.1-flash-oai
+  timeouts:
+    web_search: 90s      # recommended; unset/zero keeps the generic opt-out behavior
+```
+
+The model uses its dedicated `base_url`/`api_key` pair when configured. Otherwise the existing user-token/global-key rules apply, without cross-connection fallback. `tools.timeouts.web_search`, turn cancellation, and shutdown cancel the provider stream.
+
+Publish the complete configuration through the normal local-file or Nacos path and restart every Agent replica. There is no hot reload, database migration, or new HTTP API. To roll back, remove `web_search` from `agents.*.tools` or set `tools.web_search.enabled: false`, then restart. Existing ordinary tool-call history remains readable.
+
+## Request and result boundaries
+
+Each invocation sends only the trimmed current query plus fixed search instructions. The sidecar uses native `web_search`, `store: false`, `include: ["web_search_call.action.sources"]`, `max_output_tokens: 4096`, and `max_tool_calls: 1`. It never sends main-session history or `previous_response_id`.
+
+`max_tool_calls` is a protocol hint, **not a hard limit** for the current gateway. Results report the actual number of completed `web_search_call` items, even when it exceeds the hint.
+
+```json
+{
+  "answer": "synthesized final answer",
+  "searches": [{"query": "actual provider query", "sources": ["https://example.com"]}],
+  "search_count": 1
+}
+```
+
+- `query`: 1–2000 runes after trimming; unknown argument fields are rejected before any provider call.
+- `answer`: the last assistant message containing non-empty `output_text`, capped at 100 KiB with UTF-8-safe truncation and a visible marker.
+- `sources`: per-search first-seen deduplication, at most 50 URLs total. Only absolute HTTP(S) URLs of at most 4096 bytes are retained; userinfo and other schemes are discarded.
+- Success requires at least one completed search and a non-empty final answer. A completed search may legitimately have `sources: []`.
+
+Failures use the existing `{"status":1,"error":"..."}` tool envelope and do not stop independent parallel tools.
+
+## Citations and usage
+
+Search sources are provider-returned discoveries, not verified webpage citations. They do not enter the `cite_sources` ledger. For verified internet Markdown, fetch the selected URL with `webfetch` in the current turn, then follow the existing `cite_sources` contract using the fetched final URL and body.
+
+Sidecar tokens are **excluded** from `done.usage`, `turn_usage`, and registry-tool usage aggregation. Observe them through raw capture instead: request and terminal response/error rows use `agent = "web_search"`, share the usual `call_id`/`seq`, and retain usage plus actual `search_count`. No new chunk rows are written; credentials, Authorization headers, and rejected URL userinfo are not captured.
+
+## Verification
+
+```bash
+go test ./pkg/tool/websearch/ ./pkg/agent/
+go test ./test/integration/ -run TestIntegration_WebSearchSidecarWithChatAndResponsesMainModels -count=1
+```
+
+The real gateway contract is opt-in and never reads a service config implicitly:
+
+```bash
+BLOWBALL_WEB_SEARCH_CONTRACT=1 \
+OPENAI_BASE_URL=https://your-gateway.example/v1 \
+OPENAI_API_KEY=... \
+go test ./pkg/agent/ -run TestResponsesWebSearchGatewayContract -v -count=1
+```
+
+It checks the answer, actual queries/sources, actual count, `store: false`, and raw capture. Its log records whether `max_tool_calls: 1` was ignored; that observation is not a hard-count assertion.

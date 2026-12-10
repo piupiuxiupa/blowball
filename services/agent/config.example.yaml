@@ -234,6 +234,8 @@ agents:
       - luban_list_skills
       - luban_read_skill
       - luban_install_skill
+      # Authorize the local search tool only after tools.web_search is enabled.
+      # - web_search
     mcp:
       servers: []
     skills: []
@@ -312,9 +314,17 @@ tools:
     #   timeout: 120s
     #   chunk_output_tokens: 1200
     #   final_output_tokens: 4000
+  # Internet search through a separate Responses-native catalog model.
+  # See docs/web-search.md for lifecycle, citation, usage, and rollback boundaries.
+  # Enabling registers web_search; each agent still needs web_search in tools:.
+  web_search:
+    enabled: false
+    # Required when enabled; the catalog entry's effective protocol must be responses.
+    # model: deepseek-v4.1-flash-oai
   # timeouts:
   #   xizhi_grep: 30s
   #   bash: 120s
+  #   web_search: 90s
   user_mcp:
     # connect_timeout: 5s
     # call_timeout: 10s

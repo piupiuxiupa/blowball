@@ -37,6 +37,7 @@ import (
 	"github.com/lush/blowball/pkg/tool/scheduledtask"
 	"github.com/lush/blowball/pkg/tool/skill"
 	"github.com/lush/blowball/pkg/tool/webfetch"
+	"github.com/lush/blowball/pkg/tool/websearch"
 	"github.com/lush/blowball/pkg/tool/xizhi"
 	"github.com/lush/blowball/pkg/turn"
 )
@@ -217,6 +218,15 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 		)
 	}
 	webfetch.RegisterAllWithDigester(reg, cfg.Tools.Webfetch, webfetchDigester)
+	if cfg.Tools.WebSearch.Enabled {
+		searchClient, err := agent.NewWebSearchClient(llmClient, rt.ModelCatalog, cfg.Tools.WebSearch)
+		if err != nil {
+			log.Fatal("web_search model resolution failed", zap.Error(err))
+		}
+		if err := websearch.Register(reg, cfg.Tools.WebSearch, searchClient); err != nil {
+			log.Fatal("register web_search tool failed", zap.Error(err))
+		}
+	}
 
 	// Workspace image understanding sidecar (xizhi-view-image). Registered
 	// into the base registry for the MCP tools-list endpoint; the real

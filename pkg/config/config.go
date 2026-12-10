@@ -1351,6 +1351,20 @@ type WebfetchConfig struct {
 	Digest           WebfetchDigestConfig `yaml:"digest"`
 }
 
+// WebSearchConfig selects the catalog model used by the optional web_search tool.
+// The zero value leaves the tool disabled.
+type WebSearchConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Model   string `yaml:"model"`
+}
+
+func (c WebSearchConfig) validate() error {
+	if c.Enabled && strings.TrimSpace(c.Model) == "" {
+		return fmt.Errorf("tools.web_search.model must be non-empty when tools.web_search.enabled is true")
+	}
+	return nil
+}
+
 // UserMCPConfig holds per-user MCP tool settings. Per-user MCP activates
 // automatically when an agent lists an mcp_* tool; the configurable knobs are
 // the connect handshake timeout and the total per-call timeout. Zero values
@@ -1624,10 +1638,11 @@ func (e ExecutorToolConfig) validate() error {
 
 // ToolsConfig groups all tool configuration.
 type ToolsConfig struct {
-	Xizhi    XizhiConfig    `yaml:"xizhi"`
-	Webfetch WebfetchConfig `yaml:"webfetch"`
-	Executor ExecutorConfig `yaml:"executor"`
-	UserMCP  UserMCPConfig  `yaml:"user_mcp"`
+	Xizhi     XizhiConfig     `yaml:"xizhi"`
+	Webfetch  WebfetchConfig  `yaml:"webfetch"`
+	WebSearch WebSearchConfig `yaml:"web_search"`
+	Executor  ExecutorConfig  `yaml:"executor"`
+	UserMCP   UserMCPConfig   `yaml:"user_mcp"`
 	// Timeouts maps a built-in tool name (the same identifier agents reference in
 	// their tools: lists) to a per-invocation execution budget. Enforced centrally
 	// at the registry dispatch entry point (capability: tool-execution-timeout):
@@ -2069,6 +2084,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("config validation error: %w", err)
 	}
 	if err := c.Tools.UserMCP.validate(); err != nil {
+		return fmt.Errorf("config validation error: %w", err)
+	}
+	if err := c.Tools.WebSearch.validate(); err != nil {
 		return fmt.Errorf("config validation error: %w", err)
 	}
 	if err := c.OpenAI.validate(); err != nil {

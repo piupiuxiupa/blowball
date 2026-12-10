@@ -107,20 +107,28 @@ func (r *ClientResolver) StreamChat(ctx context.Context, req LLMRequest, onToken
 	return client.StreamChat(ctx, req, onToken, onReasoning)
 }
 
+// protocolFor resolves the catalog override before the deployment default.
+func (r *ClientResolver) protocolFor(model string) string {
+	if r == nil {
+		return modelcatalog.ProtocolChatCompletions
+	}
+	protocol := r.cfg.Protocol
+	if protocol == "" {
+		protocol = modelcatalog.ProtocolChatCompletions
+	}
+	if override := r.protocols[model]; override != "" {
+		protocol = override
+	}
+	return protocol
+}
+
 // resolve picks the protocol and connection for one call. A model connection is
 // authoritative and short-circuits token resolution so no existing credential
 // can cross URLs. The historical fallback is the global Chat Completions client;
 // Responses calls always construct a protocol-matching client instead.
 func (r *ClientResolver) resolve(ctx context.Context, model string) (LLMClient, error) {
-	protocol := modelcatalog.ProtocolChatCompletions
+	protocol := r.protocolFor(model)
 	if r != nil {
-		protocol = r.cfg.Protocol
-		if protocol == "" {
-			protocol = modelcatalog.ProtocolChatCompletions
-		}
-		if override := r.protocols[model]; override != "" {
-			protocol = override
-		}
 		if connection, ok := r.connections[model]; ok {
 			cfg := r.cfg
 			cfg.BaseURL = connection.baseURL
