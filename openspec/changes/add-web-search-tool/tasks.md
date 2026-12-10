@@ -31,7 +31,7 @@
 - [x] 5.1 在集成 harness 分别用 Chat Completions 主模型和 Responses 主模型完成“模型调用 web_search → fake Responses 搜索 → 普通 tool result → 最终回答”的闭环。
 - [x] 5.2 验证工具对按现有消息/tool_calls 路径持久化和重建，无 Responses 原生 search item、新 SSE 事件或新 HTTP API 泄漏到主会话。
 - [x] 5.3 更新相关运行文档，说明前置 change、配置/重启/回滚、结果边界、max_tool_calls 非硬限制、引用隔离和 turn usage exclusion。
-- [ ] 5.4 使用当前配置网关与 `deepseek-v4.1-flash-oai` 执行 opt-in 真实搜索，检查 answer、实际 query/sources、search_count、store:false 和 raw capture；记录 max_tool_calls 是否仍被忽略，不将其作为硬上限断言。
+- [x] 5.4 使用当前配置网关与 `deepseek-v4.1-flash-oai` 执行 opt-in 真实搜索，检查 answer、实际 query/sources、search_count、store:false 和 raw capture；记录 max_tool_calls 是否仍被忽略，不将其作为硬上限断言。
 - [x] 5.5 检查实现未引入 Anthropic、独立搜索服务商、自动 verified 搜索引用或供应商会话状态，并同步任何实现期规范偏差到 change artifacts。
 
 ## 6. 仓库门禁
@@ -47,4 +47,4 @@
 - `openspec validate --all --strict --no-interactive`: 87 passed, 0 failed.
 - `git diff --check`: passed.
 - Platform: darwin. Linux-only executor/sandbox runtime coverage was not separately exercised.
-- Task 5.4: NOT executed because explicit `OPENAI_BASE_URL`/`OPENAI_API_KEY` process values are unavailable. `TestResponsesWebSearchGatewayContract` was added as an opt-in test and remains skipped by default; no real-gateway `max_tool_calls` observation is claimed.
+- Task 5.4: passed against the explicitly supplied gateway with `deepseek-v4.1-flash-oai` (2026-12-10). `TestResponsesWebSearchGatewayContract` completed in 10.58s and verified answer, actual queries/sources, `search_count`, `store:false`, usage, and sanitized raw capture. It returned 2 completed searches with 19 retained sources and 3533 total tokens; the gateway ignored `max_tool_calls:1` (`max_tool_calls_ignored=true`), which is recorded only as an observation, not a hard-limit failure.
