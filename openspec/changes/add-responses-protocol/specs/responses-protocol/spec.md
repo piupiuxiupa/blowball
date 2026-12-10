@@ -28,7 +28,7 @@ Chat Completions 的嵌套 function tool 定义 SHALL 转换为 Responses 平铺
 
 ### Requirement: Responses 流式事件归一化
 
-Responses adapter SHALL 将 `response.output_text.delta` 依次交给正文回调，将 `response.reasoning_text.delta` 依次交给 reasoning 回调，并按 item 身份聚合 function-call 的名称、call_id 和参数分片。一个响应包含多个 output message 或 output item 时，正文 SHALL 按实际流式发射顺序累计，使回调、最终内部 Content 和既有持久化路径一致。
+Responses adapter SHALL 将 `response.output_text.delta` 依次交给正文回调，将 `response.reasoning_text.delta` 依次交给 reasoning 回调，并按 item 身份聚合 function-call 的名称、call_id 和参数分片。`response.refusal.delta` SHALL 使用同一正文通道，终态 refusal 内容仅在此前未流式输出时补入，不得重复或归一化为空成功回答。一个响应包含多个 output message 或 output item 时，正文 SHALL 按实际流式发射顺序累计，使回调、最终内部 Content 和既有持久化路径一致。
 
 Function call 的 item `id` 与 `call_id` SHALL 保持各自语义；交给本地工具循环的调用标识 SHALL 是能由后续 function_call_output 配对的 call_id。参数只有在完成事件中形成完整 JSON 后才进入既有参数解析/分诊路径。
 

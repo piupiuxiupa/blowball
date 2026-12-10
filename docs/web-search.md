@@ -42,7 +42,7 @@ Each invocation sends only the trimmed current query plus fixed search instructi
 }
 ```
 
-- `query`: 1–2000 runes after trimming; unknown argument fields are rejected before any provider call.
+- `query`: 1–2000 runes after trimming; unknown argument fields are rejected before any provider call. Provider `action.queries` values are kept in order and joined with newlines; legacy `action.query` is the fallback. An empty normalized provider query is an error.
 - `answer`: the last assistant message containing non-empty `output_text`, capped at 100 KiB with UTF-8-safe truncation and a visible marker.
 - `sources`: per-search first-seen deduplication, at most 50 URLs total. Only absolute HTTP(S) URLs of at most 4096 bytes are retained; userinfo and other schemes are discarded.
 - Success requires at least one completed search and a non-empty final answer. A completed search may legitimately have `sources: []`.

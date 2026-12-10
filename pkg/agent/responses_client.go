@@ -134,7 +134,7 @@ func (c *ResponsesClient) StreamChat(ctx context.Context, req LLMRequest, onToke
 			capturePartial("")
 			return state.response("", true), ctxErr
 		}
-		err := fmt.Errorf("responses client: stream ended without a terminal response")
+		err := fmt.Errorf("responses client: stream ended without a terminal response: %w", io.ErrUnexpectedEOF)
 		captureError(err)
 		return state.response("", true), err
 	}

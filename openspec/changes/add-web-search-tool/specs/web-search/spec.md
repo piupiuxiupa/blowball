@@ -65,7 +65,7 @@ Sidecar 请求 SHALL 仅包含当前 query 与固定搜索指令，不携带主�
 
 ### Requirement: web_search 结果契约与来源整理
 
-成功结果的 `result` SHALL 包含 `answer`、`searches` 和 `search_count`。`answer` SHALL 取 Responses 最后一个含非空 output_text 的 assistant message，不拼接此前的搜索前言。`searches` SHALL 按 web_search_call 的输出顺序保存每项实际 `query` 及该调用的 `sources`；`search_count` SHALL 等于实际完成的搜索调用总数，不受来源裁剪影响。
+成功结果的 `result` SHALL 包含 `answer`、`searches` 和 `search_count`。`answer` SHALL 取 Responses 最后一个含非空 output_text 的 assistant message，不拼接此前的搜索前言。`searches` SHALL 按 web_search_call 的输出顺序保存每项实际 `query` 及该调用的 `sources`；`search_count` SHALL 等于实际完成的搜索调用总数，不受来源裁剪影响。当前 `action.queries` 数组 SHALL 过滤空白项后按原顺序以换行连接到 `query`，仅在无有效数组项时回退到旧 `action.query`；归一化后 query 为空的 completed search SHALL 返回错误。
 
 Answer 超过 100 KiB 时 SHALL UTF-8 安全截断并以可见截断标记结束。所有 searches 合计 SHALL 最多保留 50 个来源；每个 search 内的 sources SHALL 按首次出现顺序去重。来源仅保留最长 4096 bytes 的绝对 http(s) URL，含 userinfo 或其他 scheme 的条目 SHALL 被排除且不得进入日志或结果。
 

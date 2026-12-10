@@ -204,6 +204,9 @@ func TestWebSearch_RejectsUnsuccessfulOrMalformedResponses(t *testing.T) {
 		{name: "count mismatch", response: SearchResponse{
 			Answer: "answer", Searches: []Search{{Query: "q", Sources: []string{}}}, SearchCount: 2,
 		}, wantErr: "search_count"},
+		{name: "empty actual query", response: SearchResponse{
+			Answer: "answer", Searches: []Search{{Query: " \n", Sources: []string{}}}, SearchCount: 1,
+		}, wantErr: "query"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			spec := registeredSpec(t, &fakeSearchClient{response: tt.response})

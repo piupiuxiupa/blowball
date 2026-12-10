@@ -304,3 +304,31 @@ func TestResponsesSearch_CompletedSearchMayHaveNoSources(t *testing.T) {
 	assert.Empty(t, response.Searches[0].Sources)
 	assert.False(t, strings.Contains(response.Answer, "http"))
 }
+
+func TestResponsesSearch_NormalizesCurrentQueriesArray(t *testing.T) {
+	search := responsesSearchCall("ws-1", "completed", "", "https://example.com/source")
+	action := search["action"].(map[string]any)
+	delete(action, "query")
+	action["queries"] = []string{"current first query", "current second query"}
+	gateway := newResponsesGateway(t, responsesTerminalEvent("completed", []any{
+		search,
+		responsesSearchMessage("msg-final", "answer"),
+	}))
+	sink := &fakeCaptureSink{}
+	client := newResponsesTestClient(gateway, sink, 0)
+
+	response, err := client.Search(t.Context(), "deepseek", "query")
+	require.NoError(t, err)
+	require.Len(t, response.Searches, 1)
+	assert.Equal(t, "current first query\ncurrent second query", response.Searches[0].Query)
+	assert.Equal(t, 1, response.SearchCount)
+
+	records := sink.snapshot()
+	require.Len(t, records, 2)
+	var captured struct {
+		Searches []websearch.Search `json:"searches"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(records[1].Raw), &captured))
+	require.Len(t, captured.Searches, 1)
+	assert.Equal(t, response.Searches[0].Query, captured.Searches[0].Query)
+}

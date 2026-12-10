@@ -33,6 +33,7 @@ var transientErrorSignals = []string{
 	"502",
 	"503",
 	"504",
+	"server_error", // Responses terminal/stream error code for a retryable provider failure
 	"bad gateway",
 	"service unavailable",
 	"gateway timeout",

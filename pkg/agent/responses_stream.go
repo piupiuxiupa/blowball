@@ -12,24 +12,26 @@ import (
 // terminal response output supplements function-call metadata without duplicating
 // text already delivered to callbacks.
 type responsesStreamState struct {
-	content     strings.Builder
-	reasoning   strings.Builder
-	usage       Usage
-	calls       responsesCallStitcher
-	terminal    responses.Response
-	terminalIn  string
-	responseID  string
-	created     int64
-	onToken     func(string) error
-	onReason    func(string) error
-	callbackErr error
+	content        strings.Builder
+	reasoning      strings.Builder
+	usage          Usage
+	calls          responsesCallStitcher
+	terminal       responses.Response
+	terminalIn     string
+	responseID     string
+	created        int64
+	onToken        func(string) error
+	onReason       func(string) error
+	callbackErr    error
+	refusalEmitted map[string]bool
 }
 
 func newResponsesStreamState(onToken, onReasoning func(string) error) *responsesStreamState {
 	return &responsesStreamState{
-		calls:    newResponsesCallStitcher(),
-		onToken:  onToken,
-		onReason: onReasoning,
+		calls:          newResponsesCallStitcher(),
+		onToken:        onToken,
+		onReason:       onReasoning,
+		refusalEmitted: make(map[string]bool),
 	}
 }
 
@@ -42,16 +44,25 @@ func (s *responsesStreamState) ingest(event responses.ResponseStreamEventUnion) 
 	}
 	switch event.Type {
 	case "response.output_text.delta":
+		if err := s.emitContent(event.Delta); err != nil {
+			return false, err
+		}
+	case "response.refusal.delta":
 		if event.Delta == "" {
 			return false, nil
 		}
-		s.content.WriteString(event.Delta)
-		if s.onToken != nil {
-			if err := s.onToken(event.Delta); err != nil {
-				s.callbackErr = err
+		if err := s.emitContent(event.Delta); err != nil {
+			return false, err
+		}
+		s.refusalEmitted[responsesCallKey(event.ItemID, event.OutputIndex)] = true
+	case "response.refusal.done":
+		key := responsesCallKey(event.ItemID, event.OutputIndex)
+		if !s.refusalEmitted[key] {
+			if err := s.emitContent(event.Refusal); err != nil {
 				return false, err
 			}
 		}
+		s.refusalEmitted[key] = true
 	case "response.reasoning_text.delta":
 		if event.Delta == "" {
 			return false, nil
@@ -75,6 +86,22 @@ func (s *responsesStreamState) ingest(event responses.ResponseStreamEventUnion) 
 		s.usage = responsesUsage(event.Response.Usage)
 		for outputIndex, item := range event.Response.Output {
 			s.calls.ingestItem(int64(outputIndex), item, true)
+			if event.Type == "response.failed" || item.Type != "message" {
+				continue
+			}
+			key := responsesCallKey(item.ID, int64(outputIndex))
+			if s.refusalEmitted[key] {
+				continue
+			}
+			for _, content := range item.Content {
+				if content.Type != "refusal" {
+					continue
+				}
+				if err := s.emitContent(content.Refusal); err != nil {
+					return false, err
+				}
+			}
+			s.refusalEmitted[key] = true
 		}
 		if event.Type == "response.failed" {
 			responseErr := event.Response.Error
@@ -98,6 +125,20 @@ func (s *responsesStreamState) ingest(event responses.ResponseStreamEventUnion) 
 		return false, fmt.Errorf("responses client: stream error: %s", message)
 	}
 	return false, nil
+}
+
+func (s *responsesStreamState) emitContent(text string) error {
+	if text == "" {
+		return nil
+	}
+	s.content.WriteString(text)
+	if s.onToken != nil {
+		if err := s.onToken(text); err != nil {
+			s.callbackErr = err
+			return err
+		}
+	}
+	return nil
 }
 
 func responsesUsage(usage responses.ResponseUsage) Usage {

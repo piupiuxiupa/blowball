@@ -160,6 +160,19 @@ func captureResponsesSearchRequestJSON(params responses.ResponseNewParams) ([]by
 	return json.Marshal(document)
 }
 
+func responsesSearchQuery(action responses.ResponseOutputItemUnionAction) string {
+	queries := make([]string, 0, len(action.Queries))
+	for _, query := range action.Queries {
+		if strings.TrimSpace(query) != "" {
+			queries = append(queries, query)
+		}
+	}
+	if len(queries) > 0 {
+		return strings.Join(queries, "\n")
+	}
+	return action.Query
+}
+
 func aggregateResponsesSearch(terminal responses.Response) (websearch.SearchResponse, error) {
 	response := websearch.SearchResponse{}
 	for _, item := range terminal.Output {
@@ -172,7 +185,7 @@ func aggregateResponsesSearch(terminal responses.Response) (websearch.SearchResp
 			for _, source := range item.Action.Sources {
 				sources = append(sources, source.URL)
 			}
-			response.Searches = append(response.Searches, websearch.Search{Query: item.Action.Query, Sources: sources})
+			response.Searches = append(response.Searches, websearch.Search{Query: responsesSearchQuery(item.Action), Sources: sources})
 		case "message":
 			if item.Role != "assistant" {
 				continue

@@ -90,6 +90,8 @@ Sidecar 可以复用 Responses SSE transport 和 idle watchdog，但不向主 tu
 
 边界固定为：用户 query trim 后 1–2000 runes；最终 answer 最多 100 KiB，超出时 UTF-8 安全截断并带可见标记；所有 searches 合计最多保留 50 个来源；来源按各自 search 内首次出现顺序去重。仅保留最长 4096 bytes 的绝对 http(s) URL，拒绝含 userinfo 的 URL，不把其他 scheme 或凭据带入结果。
 
+供应商当前返回 `action.queries` 时，过滤空白项并按数组顺序以换行连接进既有 `query` 字段，以保留一次 search call 的全部实际问题；仅当该数组没有有效项时回退到已弃用的 `action.query`。归一化后仍无实际 query 的 completed search 返回错误，不写空查询成功结果。
+
 成功至少要求一个 completed web_search_call 和一个非空最终答案。搜索可以合法地没有 sources，此时对应 `sources=[]`；但模型完全未执行搜索、搜索调用失败、Responses failed/incomplete 或最终答案为空时，工具返回错误，不把模型凭记忆生成的答案伪装成搜索结果。
 
 ### D6：沿用普通工具生命周期与观测，不扩大持久化面

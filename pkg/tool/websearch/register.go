@@ -120,6 +120,9 @@ func NormalizeResponse(response SearchResponse) (SearchResponse, error) {
 	}
 	totalSources := 0
 	for i, search := range response.Searches {
+		if strings.TrimSpace(search.Query) == "" {
+			return SearchResponse{}, fmt.Errorf("web_search: completed search %d has an empty actual query", i)
+		}
 		normalized.Searches[i].Query = search.Query
 		normalized.Searches[i].Sources = make([]string, 0, len(search.Sources))
 		seen := make(map[string]struct{}, len(search.Sources))
