@@ -2,6 +2,7 @@ package turn
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,7 +21,9 @@ const wantTurnTimeoutMessage = "本次处理已超过配置的最长运行时间
 
 type executorTimeoutRunner struct {
 	entered       chan struct{}
+	returned      chan struct{}
 	waitForCancel bool
+	extraEvent    bool
 	delay         time.Duration
 }
 
@@ -38,14 +41,22 @@ func (r *executorTimeoutRunner) Handle(
 	if r.delay > 0 {
 		time.Sleep(r.delay)
 	}
-	partial := stream.TokenEvent(stream.AgentConfucius, "partial")
-	hub.Send(partial)
+	events := []stream.StreamEvent{stream.TokenEvent(stream.AgentConfucius, "partial")}
+	if r.extraEvent {
+		events = append(events, stream.ReasoningEvent(stream.AgentConfucius, "thinking"))
+	}
+	for _, event := range events {
+		hub.Send(event)
+	}
 	if r.waitForCancel {
 		<-ctx.Done()
-		return []stream.StreamEvent{partial}, nil, ctx.Err()
+		if r.returned != nil {
+			close(r.returned)
+		}
+		return events, nil, ctx.Err()
 	}
 	hub.Send(stream.DoneEvent(nil))
-	return []stream.StreamEvent{partial}, nil, nil
+	return events, nil, nil
 }
 
 type executorTimeoutEnv struct {
@@ -127,6 +138,21 @@ func countResultTimeoutEvents(events []stream.StreamEvent) int {
 	return count
 }
 
+type blockingEventStore struct {
+	*run.MemStore
+	firstStarted chan struct{}
+	releaseFirst chan struct{}
+	once         sync.Once
+}
+
+func (s *blockingEventStore) AppendEvent(ctx context.Context, runID string, event stream.StreamEvent) error {
+	s.once.Do(func() {
+		close(s.firstStarted)
+		<-s.releaseFirst
+	})
+	return s.MemStore.AppendEvent(ctx, runID, event)
+}
+
 func TestExecutor_DefaultMaxTurnDuration(t *testing.T) {
 	env := newExecutorTimeoutEnv(t, &executorTimeoutRunner{}, false)
 	assert.Equal(t, 2*time.Hour, env.executor.maxTurnDuration)
@@ -170,6 +196,44 @@ func TestExecutor_InteractiveTurnTimeout(t *testing.T) {
 		_, claimed, err := env.runStore.ClaimSession(t.Context(), "session", "next")
 		require.NoError(t, err)
 		assert.True(t, claimed, "timed-out turn must release the session")
+	})
+}
+
+func TestExecutor_InteractiveTurnTimeoutWithFullHub(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runner := &executorTimeoutRunner{
+			waitForCancel: true, extraEvent: true, returned: make(chan struct{}),
+		}
+		env := newExecutorTimeoutEnv(t, runner, false)
+		env.executor.SetMaxTurnDuration(20 * time.Millisecond)
+		env.executor.newHub = func() *stream.Hub { return stream.NewHub(1) }
+		blockedStore := &blockingEventStore{
+			MemStore: env.runStore, firstStarted: make(chan struct{}), releaseFirst: make(chan struct{}),
+		}
+		env.runs.Store = blockedStore
+		started := env.start(t, timeoutTestRequest(model.SessionSourceInteractive))
+
+		select {
+		case <-blockedStore.firstStarted:
+		case <-time.After(time.Second):
+			t.Fatal("drainer never blocked on its first append")
+		}
+		select {
+		case <-runner.returned:
+		case <-time.After(time.Second):
+			t.Fatal("orchestrator never returned after the turn deadline")
+		}
+		// The first append is still blocked and the second event occupies the
+		// sole hub slot. Wait until the timeout send is also blocked (or, in the
+		// broken implementation, has dropped the event and reached drainDone).
+		synctest.Wait()
+		close(blockedStore.releaseFirst)
+
+		result := awaitTimeoutTestResult(t, started)
+		require.ErrorIs(t, result.Err, context.DeadlineExceeded)
+		assert.Equal(t, 1, countResultTimeoutEvents(result.Events))
+		assert.Equal(t, 1, countRunTimeoutEvents(t, env.runStore),
+			"a full hub must not drop the only online/resume timeout notification")
 	})
 }
 

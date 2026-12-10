@@ -112,3 +112,18 @@ orchestrator 返回后检查 `errors.Is(context.Cause(turnCtx), errTurnTimeout)`
 - [x] **Step 3: 创建一个 scoped commit**
 
 全部 gates 通过后，以 `feat(turn): add interactive turn maximum duration` 提交；提交说明末尾按环境要求添加 Claude Code attribution。不提交本地配置、日志、运行数据或构建产物。
+
+### Task 5: Review follow-up — 满缓冲区可靠通知
+
+**Files:**
+- Modify: `pkg/turn/executor.go`
+- Modify: `pkg/turn/timeout_test.go`
+- Modify: 本 change 的 design/spec/tasks
+
+- [x] **Step 1: 写满缓冲区回归测试**
+
+`TestExecutor_InteractiveTurnTimeoutWithFullHub` 使用容量 1 的 hub 和阻塞首次 `AppendEvent` 的 run store：首个事件占住 drainer，第二个事件填满 hub；orchestrator 因 deadline 返回后先保持阻塞，确认超时发送已处于等待/收尾点，再放行 drainer。断言结果事件与 run 事件流均各有一个 `turn_timeout`，覆盖旧 `Hub.Send` 静默丢弃在线通知的缺陷。
+
+- [x] **Step 2: 可靠入队并验证**
+
+超时通知改用 `hub.SendCtx(saveCtx, timeoutEvent)`；`saveCtx` 不携带 turn deadline。依次运行受影响包 race 测试、`make test`、`make lint`、本 change 严格 OpenSpec 校验和 diff 检查，再以 `fix(turn): preserve timeout notice when hub is full` 创建 scoped commit。

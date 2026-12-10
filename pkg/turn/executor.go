@@ -676,7 +676,9 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 			// its own lifetime and remains active until hub.Close below. Append
 			// the same event to the persisted stream so history retains the text.
 			timeoutEvent := stream.AgentErrorEvent(stream.AgentConfucius, turnTimeoutMessage, TurnTimeoutErrorCode)
-			hub.Send(timeoutEvent)
+			// saveCtx has no turn deadline, so a full hub waits for the drainer
+			// instead of dropping the only online/resume notification.
+			hub.SendCtx(saveCtx, timeoutEvent)
 			events = append(events, timeoutEvent)
 			logger.FromContext(saveCtx).Warn("turn reached maximum duration; persisting partial interrupted turn",
 				zap.String("op", "handler.send_message"),

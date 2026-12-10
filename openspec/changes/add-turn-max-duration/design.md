@@ -37,7 +37,7 @@ Non-goals:
 orchestrator 返回后，若 `context.Cause(turnCtx)` 是 `errTurnTimeout`：
 
 1. 构造 `stream.AgentErrorEvent(stream.AgentConfucius, friendlyMessage, "turn_timeout")`。
-2. 用不受已取消 turn context 影响的 hub send 写入外层 run hub，使 drainer 将其追加到 Redis 事件流，在线 SSE 因而可见。
+2. 用 `hub.SendCtx(saveCtx, event)` 写入外层 run hub。`saveCtx` 不受已取消 turn context 影响；缓冲区满时等待 drainer 腾出空间，不得丢弃唯一的在线/恢复提示。Drainer 将其追加到 Redis 事件流，在线 SSE 因而可见。
 3. 将同一事件追加到 adapter 返回的 `events`，再走既有 `BuildRoundFinalBatch`；现有 `event_type=agent_error` 持久化因此保留相同提示内容。历史消息沿用现有字段，不持久化 SSE 的 `meta.error_code`，也不增加数据库列。
 
 提示固定为：`本次处理已超过配置的最长运行时间，系统已自动停止。你可以发送新消息，让我基于已有进度继续。`

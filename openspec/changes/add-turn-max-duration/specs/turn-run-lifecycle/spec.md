@@ -28,7 +28,7 @@
 
 普通交互 turn 到达总执行 deadline 且尚未终局时，系统 SHALL 取消 turn 根 context，使遵守 context 的模型、工具与子 agent 执行停止，并 SHALL 复用既有部分输出持久化、终态写入、session 释放和队列接续路径。Run 终态 SHALL 为 `cancelled`，部分输出 SHALL 按 interrupted 终局持久化。
 
-系统 SHALL 在 orchestrator 返回后向 run 事件流发送一个 `agent_error`，其 `meta.error_code` SHALL 为 `turn_timeout`，content SHALL 为友好中文提示 `本次处理已超过配置的最长运行时间，系统已自动停止。你可以发送新消息，让我基于已有进度继续。`。同一事件 SHALL 加入本次终局持久化事件列表，使在线 SSE 取得 `turn_timeout` 和提示，刷新后的历史通过现有 `event_type=agent_error` 记录取得相同提示内容。历史持久化 SHALL 沿用现有消息字段，不要求保存 `meta.error_code` 或新增数据库列。系统 SHALL NOT 因该超时合成新的 run 状态或 SSE 事件类型。
+系统 SHALL 在 orchestrator 返回后向 run 事件流发送一个 `agent_error`，其 `meta.error_code` SHALL 为 `turn_timeout`，content SHALL 为友好中文提示 `本次处理已超过配置的最长运行时间，系统已自动停止。你可以发送新消息，让我基于已有进度继续。`。发送 SHALL 使用不受已取消 turn context 影响的可靠入队；当 hub 缓冲区已满时 SHALL 等待 drainer 腾出空间，不得丢弃该通知。同一事件 SHALL 加入本次终局持久化事件列表，使在线 SSE 取得 `turn_timeout` 和提示，刷新后的历史通过现有 `event_type=agent_error` 记录取得相同提示内容。历史持久化 SHALL 沿用现有消息字段，不要求保存 `meta.error_code` 或新增数据库列。系统 SHALL NOT 因该超时合成新的 run 状态或 SSE 事件类型。
 
 #### Scenario: 超时停止并提示
 
