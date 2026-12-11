@@ -4,6 +4,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lush/blowball/pkg/stream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,6 +56,22 @@ func TestMissingCitationAdoptions(t *testing.T) {
 			assert.Equal(t, tt.want, missingCitationAdoptions(tt.answer, verified))
 		})
 	}
+}
+
+func TestCitationRoundStream_NonOutputEventPreventsLateDiscard(t *testing.T) {
+	t.Parallel()
+
+	hub := &recordingHub{}
+	buffered := newCitationRoundStream(hub, true)
+	assert.True(t, buffered.canCorrect())
+	assert.True(t, buffered.SendCtx(t.Context(), stream.TokenEvent("Confucius", "draft")))
+	assert.Empty(t, hub.events)
+
+	assert.True(t, buffered.SendCtx(t.Context(), stream.ToolCallEvent("Confucius", "call_1", "lookup", nil)))
+	assert.False(t, buffered.canCorrect(), "released draft output cannot be retracted later")
+	require.Len(t, hub.events, 2)
+	assert.Equal(t, stream.EventToken, hub.events[0].Type)
+	assert.Equal(t, stream.EventToolCall, hub.events[1].Type)
 }
 
 func TestCitationWithdrawalInstruction_PreservesAnswerAndVerifiedLinks(t *testing.T) {

@@ -128,3 +128,30 @@ Expected: all exit 0. Do not run heavy concurrent loads during `make test`; reru
 - [x] **Step 4: Inspect the scoped diff and commit once**
 
 Confirm that only citation coverage files and this OpenSpec change are staged; leave session-audit changes untouched. Commit as `feat(agent): improve citation validation coverage` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer. Report that real-model coverage still requires deployment verification.
+
+### Task 4: Fix review findings P2CITE-001 and P2CITE-002
+
+**Files:**
+- Modify: `pkg/agent/confucius.go`, `pkg/agent/provenance_feedback.go`
+- Test: `pkg/agent/provenance_test.go`, `pkg/agent/provenance_feedback_test.go`, `pkg/agent/artifact_format_test.go`
+- Test: `test/integration/result_provenance_test.go`
+
+- [x] **Step 1: Reproduce both review findings**
+
+Assert raw SSE tokens and persisted messages contain only the revised citation answer. Script wrong artifact format plus missing citation adoption with one remaining round, covering aggregated and stream-only content branches.
+
+- [x] **Step 2: Buffer correctable model-round output**
+
+Buffer token/reasoning events before the shared Hub; release only after gates pass, discard rejected drafts, and disable late correction after output has already been released by an intermediate event. Keep artifact validation text complete while buffered.
+
+- [x] **Step 3: Prioritize artifact correction**
+
+Run the artifact gate before citation adoption correction in both natural terminal branches so best-effort citation work cannot consume the final hard-format correction round.
+
+- [x] **Step 4: Run all review-fix gates**
+
+Run affected agent tests, the real HTTP/SSE/persistence integration regression, `make test`, `make lint`, strict OpenSpec validation, and `git diff --check`.
+
+- [x] **Step 5: Commit the review fixes**
+
+Stage only the review-fix implementation, tests, and synchronized change artifacts. Commit as `fix(agent): bound citation correction output` with the required attribution trailer.

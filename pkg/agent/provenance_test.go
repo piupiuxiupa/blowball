@@ -894,8 +894,8 @@ func TestConfucius_CitationAdoptionCorrection(t *testing.T) {
 		name string
 		resp fakeResponse
 	}{
-		{name: "aggregated content", resp: fakeResponse{tokens: []string{"returned evidence"}, content: "returned evidence", finishReason: "stop"}},
-		{name: "stream only content", resp: fakeResponse{tokens: []string{"returned evidence"}, finishReason: "stop"}},
+		{name: "aggregated content", resp: fakeResponse{tokens: []string{"returned evidence"}, content: "returned evidence", reasoningTokens: []string{"draft reasoning"}, reasoningContent: "draft reasoning", finishReason: "stop"}},
+		{name: "stream only content", resp: fakeResponse{tokens: []string{"returned evidence"}, reasoningTokens: []string{"draft reasoning"}, reasoningContent: "draft reasoning", finishReason: "stop"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -904,16 +904,18 @@ func TestConfucius_CitationAdoptionCorrection(t *testing.T) {
 				webfetchRound("web_1", "https://example.com/start"),
 				citeSourcesRound("cite_ok", citeArgsVerified),
 				tc.resp,
-				fakeResponse{tokens: []string{linked}, content: linked, finishReason: "stop"},
+				fakeResponse{tokens: []string{linked}, content: linked, reasoningTokens: []string{"revised reasoning"}, reasoningContent: "revised reasoning", finishReason: "stop"},
 			)
 			cfg := testConfuciusConfig()
 			cfg.Tools = []string{webfetch.Name}
 			confucius, err := newCitingConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
 			require.NoError(t, err)
 
-			_, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+			events, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
 			require.NoError(t, err)
 			assert.Equal(t, linked, content)
+			assert.Equal(t, linked+"\n", eventsContent(events, stream.EventToken), "rejected draft tokens must never enter the stream")
+			assert.Equal(t, "revised reasoning\n", eventsContent(events, stream.EventReasoning))
 			assert.Equal(t, 4, client.requestCount())
 			messages := client.lastRequest().Messages
 			correction := messages[len(messages)-1].Content

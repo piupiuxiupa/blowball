@@ -275,6 +275,55 @@ func TestConfucius_ArtifactFormatMismatchWithoutRemainingRoundFailsImmediately(t
 	assert.NotContains(t, mismatches[0].Meta, stream.MetaRetry)
 }
 
+func TestConfucius_ArtifactCorrectionPrecedesCitationCorrectionAtRoundLimit(t *testing.T) {
+	const wrong = "returned evidence\n[report](blowball://workspace/reports/report.html)"
+	const corrected = "[returned evidence](https://example.com/final)\n[report](blowball://workspace/reports/report.docx)"
+
+	for _, tc := range []struct {
+		name       string
+		streamOnly bool
+	}{
+		{name: "aggregated content"},
+		{name: "stream only content", streamOnly: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := newCiteSourcesRegistry(t)
+			first := fakeResponse{tokens: []string{wrong}, content: wrong, finishReason: "stop"}
+			if tc.streamOnly {
+				first.content = ""
+			}
+			client := newFake(
+				webfetchRound("web_1", "https://example.com/start"),
+				citeSourcesRound("cite_ok", citeArgsVerified),
+				first,
+				fakeResponse{tokens: []string{corrected}, content: corrected, finishReason: "stop"},
+			)
+			validator := &fakeArtifactValidator{results: []artifactValidatorResult{
+				{inspection: mismatchArtifactInspection("docx")},
+				{inspection: validArtifactInspection("docx")},
+			}}
+			cfg := testConfuciusConfig()
+			cfg.Tools = []string{webfetch.Name}
+			cfg.MaxRounds = 4
+			confucius, err := newCitingConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+			require.NoError(t, err)
+
+			events, content, _, _, err := runConfuciusAndCollectContext(t, confucius,
+				[]Message{{Role: "user", Content: "report"}}, artifactTurnContext("docx", validator))
+			require.NoError(t, err)
+			assert.Equal(t, corrected, content)
+			assert.Equal(t, corrected+"\n", eventsContent(events, stream.EventToken))
+			assert.Equal(t, 4, client.requestCount())
+			assert.Len(t, validator.texts, 2)
+			for _, event := range events {
+				if event.Meta[stream.MetaCode] == ArtifactFormatMismatchCode {
+					assert.Equal(t, true, event.Meta[stream.MetaRetry], "the only mismatch must be recoverable")
+				}
+			}
+		})
+	}
+}
+
 func TestConfucius_ArtifactIntentFalseCompletesWithoutArtifact(t *testing.T) {
 	client := newFake(
 		fakeResponse{tokens: []string{"4"}, content: "4", finishReason: "stop", usage: Usage{PromptTokens: 10, CompletionTokens: 1, TotalTokens: 11}},

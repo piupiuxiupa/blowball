@@ -279,8 +279,8 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 
 	// appendCitationAdoptionCorrection asks for one complete revised answer when
 	// verified values appear as plain text. It never rewrites finalContent itself.
-	appendCitationAdoptionCorrection := func(roundIndex int) bool {
-		if !c.citeSourcesEnabled || c.citationCorrectionUsed || roundIndex+1 >= c.maxRounds {
+	appendCitationAdoptionCorrection := func(roundIndex int, output *citationRoundStream) bool {
+		if !c.citeSourcesEnabled || c.citationCorrectionUsed || roundIndex+1 >= c.maxRounds || !output.canCorrect() {
 			return false
 		}
 		correction, ok := c.citationAdoptionCorrection(finalContent)
@@ -343,7 +343,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	// enforceArtifactFormat runs only at a natural successful response (and the
 	// successful cap wrap-up below). A true return means one synthetic correction
 	// was appended and the SAME tool-enabled loop must continue.
-	enforceArtifactFormat := func(roundIndex int) (bool, error) {
+	enforceArtifactFormat := func(roundIndex int, assistantText string) (bool, error) {
 		if artifactGate.preference.Extension == "" {
 			return false, nil
 		}
@@ -359,7 +359,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			return failOpen("validator unavailable", nil)
 		}
 
-		inspection, err := artifactGate.validator.ValidateArtifactFormat(ctx, trackedHub.Text())
+		inspection, err := artifactGate.validator.ValidateArtifactFormat(ctx, assistantText)
 		if err != nil {
 			return failOpen("workspace inspection failed", err)
 		}
@@ -486,7 +486,9 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		// seamless, so the fallback accumulates too).
 		var assistantText string
 		boundary := len(round)
-		result, err := runLLMRoundControlled(ctx, c.client, hub, c.Name(), req, &round, c.turn.LengthContinue, c.cfg.Retry,
+		citationOutput := newCitationRoundStream(hub,
+			c.citeSourcesEnabled && !c.citationCorrectionUsed && i+1 < c.maxRounds && len(c.verifiedCitationSnapshot()) > 0)
+		result, err := runLLMRoundControlled(ctx, c.client, citationOutput, c.Name(), req, &round, c.turn.LengthContinue, c.cfg.Retry,
 			func(r []Message) []Message { return withSystemAudit(ctx, c.cfg.SystemPrompt, r) },
 			// Intermediate tool dispatch can withdraw cite_sources; continuation
 			// requests must use the current list, not this round's initial copy.
@@ -507,17 +509,18 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 				assistantText += delta
 				// SendCtx returns false on ctx cancel or hub close; we surface
 				// the cancel so StreamChat aborts.
-				if !hub.SendCtx(ctx, stream.TokenEvent(c.Name(), delta)) {
+				if !citationOutput.SendCtx(ctx, stream.TokenEvent(c.Name(), delta)) {
 					return ctx.Err()
 				}
 				return nil
 			}, func(delta string) error {
-				if !hub.SendCtx(ctx, stream.ReasoningEvent(c.Name(), delta)) {
+				if !citationOutput.SendCtx(ctx, stream.ReasoningEvent(c.Name(), delta)) {
 					return ctx.Err()
 				}
 				return nil
 			}, func() bool { return awaitingClarification })
 		if err != nil {
+			citationOutput.flush(ctx)
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return finalContent, total, buildBreakdown(byAgent, tmeta), ctxErr
 			}
@@ -565,6 +568,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		// compaction check.
 		tmeta.observeRoundContext(result.Resp.Usage.PromptTokens + result.Resp.Usage.CompletionTokens)
 		if awaitingClarification {
+			citationOutput.flush(ctx)
 			// A continuation-round scaffold already appended the assistant call and
 			// normalized result. Do not append them again or report length exhaustion.
 			break
@@ -575,6 +579,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		// accumulated partial content as finalContent — continuation never
 		// discards. Mirrors the round_cap_exhausted shape.
 		if c.turn.LengthContinue.Enabled() && result.LengthHit {
+			citationOutput.flush(ctx)
 			step, retries := c.turn.LengthContinue.Resolve()
 			msg := lengthExhaustedMessage(c.Name(), retries, c.turn.MaxCompletionTokens+retries*step)
 			hub.SendCtx(ctx, stream.AgentErrorEvent(c.Name(), msg, "length_exhausted"))
@@ -590,16 +595,20 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		if assistantMsg.Content == "" && assistantMsg.ReasoningContent == "" && len(resp.ToolCalls) == 0 {
 			// Nothing to do; treat as terminal after the selected-format gate.
 			finalContent = assistantText
-			if appendCitationAdoptionCorrection(i) {
-				continue
-			}
-			correct, gateErr := enforceArtifactFormat(i)
+			correct, gateErr := enforceArtifactFormat(i, citationOutput.validationText(trackedHub.Text(), finalContent))
 			if gateErr != nil {
+				citationOutput.flush(ctx)
 				return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
 			}
 			if correct {
+				citationOutput.discardPending()
 				continue
 			}
+			if appendCitationAdoptionCorrection(i, citationOutput) {
+				citationOutput.discardPending()
+				continue
+			}
+			citationOutput.flush(ctx)
 			break
 		}
 		round = append(round, assistantMsg)
@@ -613,21 +622,26 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			if finalContent == "" {
 				finalContent = assistantText
 			}
-			if appendCitationAdoptionCorrection(i) {
-				continue
-			}
-			correct, gateErr := enforceArtifactFormat(i)
+			correct, gateErr := enforceArtifactFormat(i, citationOutput.validationText(trackedHub.Text(), finalContent))
 			if gateErr != nil {
+				citationOutput.flush(ctx)
 				return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
 			}
 			if correct {
+				citationOutput.discardPending()
 				continue
 			}
+			if appendCitationAdoptionCorrection(i, citationOutput) {
+				citationOutput.discardPending()
+				continue
+			}
+			citationOutput.flush(ctx)
 			break
 		}
 
 		// Track parallelism: a round with >=2 tool_calls counts as parallel.
 		tmeta.observeRound(resp.ToolCalls)
+		citationOutput.flush(ctx)
 
 		// Dispatch all tool_calls in parallel. Sub-agent invocations are
 		// intercepted before the registry; regular tools go through it.
@@ -800,7 +814,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			emitCapExhaustedError(ctx, hub, c.Name())
 			return finalContent, total, buildBreakdown(byAgent, tmeta), fmt.Errorf("confucius: round cap exhausted: wrap-up round produced no content")
 		}
-		_, gateErr := enforceArtifactFormat(c.maxRounds)
+		_, gateErr := enforceArtifactFormat(c.maxRounds, trackedHub.Text())
 		if gateErr != nil {
 			return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
 		}

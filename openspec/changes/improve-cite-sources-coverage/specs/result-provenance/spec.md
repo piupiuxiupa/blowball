@@ -59,6 +59,10 @@ label SHALL 保持来源中原始数字、精度、单位、日期、名称、�
 
 自然结束时，若正文非空且某个已验证 `content` 出现在正文中、该 `content` 对应的任一已验证 `markdown` 均未出现，系统 SHALL 最多追加一次隐藏 user 纠正指令及漏采用的规范结果，要求模型重新输出完整回答并采用适用链接。相同 `content` 有多个来源时，只要正文已使用其中一个已验证链接即不触发纠正。纠正每个 Run 至多一次，第二次仍漏采用时按原样完成；指令经 live overlay 保留，不直接改写 `finalContent`，不产生 agent_error 或独立 SSE 事件。
 
+可能触发引用纠正的模型轮次 SHALL 在事件进入共享 Hub 前缓冲 token/reasoning，只有 artifact 与引用 gate 均通过后才释放。被拒绝草稿 SHALL NOT 进入 SSE、MergeEvents 或持久化。缓冲期间 artifact 校验 SHALL 使用此前已接受文本与本轮完整结果，不得漏检尚未发布的当前回答。若中间工具等事件已迫使本轮输出提前释放，该轮 SHALL NOT 再触发引用纠正。
+
+自然结束的两个分支 SHALL 先执行 artifact 格式 gate，再执行引用采用纠正。引用纠正 SHALL NOT 抢占最后一个格式纠正轮次；格式纠正后若没有剩余轮次，可放弃额外引用纠正并正常完成。
+
 同一 assistant round 中的 `cite_sources` SHALL 只能引用此前已完成的工具轮次；与同轮并行执行的 MCP/webfetch 调用之间不得建立引用。该限制只使引用调用失败，SHALL NOT 阻止同轮其他独立工具按现有规则执行。
 
 #### Scenario: 模型在确认后生成完整回答并使用规范引用
@@ -85,6 +89,16 @@ label SHALL 保持来源中原始数字、精度、单位、日期、名称、�
 
 - **WHEN** 同一值 42 分别验证出来源 A 和 B，最终回答已使用来源 A 的规范链接
 - **THEN** 系统不因缺少来源 B 的链接而触发纠正，不把相同数字强制归属到另一来源
+
+#### Scenario: 被拒绝草稿不进入输出或持久化
+
+- **WHEN** 一个自然回答的 token/reasoning 尚在缓冲，随后 artifact 或引用 gate 要求纠正
+- **THEN** 被拒绝草稿被丢弃，SSE、MergeEvents 和最终消息只包含通过 gate 的回答，不出现两版正文粘连
+
+#### Scenario: 最后一轮优先保证格式硬约束
+
+- **WHEN** 首版同时存在未采用引用和错误文件格式，且只剩一个 tool-enabled round
+- **THEN** 系统先执行格式纠正，不因先执行引用纠正而在下一轮返回 artifact_format_mismatch；格式完成后可不再追加引用纠正
 
 #### Scenario: 引用与同轮来源调用并行
 
