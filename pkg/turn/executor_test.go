@@ -16,6 +16,7 @@ import (
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/stream"
 )
 
@@ -61,12 +62,14 @@ func (s *executorMessages) AppendFinalBatch(_ context.Context, rows []model.Mess
 func (s *executorMessages) UpdateSessionTime(context.Context, string) error { return nil }
 
 type executorRecorder struct {
-	messages   []agent.Message
-	preference agent.ArtifactOutputPreference
-	validator  agent.ArtifactValidator
-	turnCtx    context.Context
-	entered    chan struct{}
-	release    chan struct{}
+	messages    []agent.Message
+	preference  agent.ArtifactOutputPreference
+	validator   agent.ArtifactValidator
+	turnCtx     context.Context
+	turnErr     error
+	auditEvents []model.SessionLogEvent
+	entered     chan struct{}
+	release     chan struct{}
 }
 
 func (r *executorRecorder) Handle(
@@ -88,10 +91,13 @@ func (r *executorRecorder) Handle(
 		<-r.release
 	}
 	defer hooks.Tap.Close()
+	for _, event := range r.auditEvents {
+		sessionlog.FromContext(ctx).Record(ctx, event)
+	}
 	event := stream.TokenEvent(stream.AgentConfucius, "answer")
 	hub.Send(event)
 	hub.Send(stream.DoneEvent(nil))
-	return []stream.StreamEvent{event}, nil, nil
+	return []stream.StreamEvent{event}, nil, r.turnErr
 }
 
 func newExecutorFormatEnv(t *testing.T) (*Executor, *executorMessages, *executorRecorder) {

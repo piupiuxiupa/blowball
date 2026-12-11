@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/stream"
 	"go.uber.org/zap"
 )
@@ -210,9 +212,12 @@ func (c *Confucius) dispatchClarificationCall(ctx context.Context, tc ToolCall, 
 func (c *Confucius) collectFollowUps(ctx context.Context, transcript []Message, answer string, total *Usage, byAgent map[string]Usage) error {
 	passCtx, cancel := context.WithTimeout(ctx, followUpsTimeout)
 	defer cancel()
+	passCtx = sessionlog.WithScope(passCtx, sessionlog.Scope{
+		Agent: c.Name(), AgentRunID: "root", Purpose: model.SessionLogPurposeFollowUps,
+	})
 
 	messages := make([]Message, 0, len(transcript)+2)
-	messages = append(messages, withSystem(c.cfg.SystemPrompt, transcript)...)
+	messages = append(messages, withSystemAudit(ctx, c.cfg.SystemPrompt, transcript)...)
 	// The pass must see the answer it suggests for. The transcript normally
 	// ends with it; an endpoint that leaves Content empty makes the loop treat
 	// the response as empty and append nothing, so the answer is added here.

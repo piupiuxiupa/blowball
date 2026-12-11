@@ -24,6 +24,7 @@ import (
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/skillmarket"
 	"github.com/lush/blowball/pkg/store/fs"
 	"github.com/lush/blowball/pkg/trace"
@@ -232,6 +233,12 @@ func (h *MessageStreamHandler) WithMaxTurnDuration(d time.Duration) *MessageStre
 // changing the durable message services.
 func (h *MessageStreamHandler) WithRuntimeStatusStore(store turnexec.RuntimeStatusStore) *MessageStreamHandler {
 	h.turns.SetRuntimeStatusStore(store)
+	return h
+}
+
+// WithSessionLogSink selects the configured permanent session audit backend.
+func (h *MessageStreamHandler) WithSessionLogSink(sink sessionlog.Sink) *MessageStreamHandler {
+	h.turns.SetSessionLogSink(sink)
 	return h
 }
 

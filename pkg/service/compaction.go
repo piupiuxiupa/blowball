@@ -12,6 +12,7 @@ import (
 	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/tokens"
 	"github.com/lush/blowball/pkg/trace"
 )
@@ -413,6 +414,10 @@ func (s *CompactionService) Compact(ctx context.Context, in CompactionInput) (*m
 // OpenAI client, so raw capture (llm_raw_log) observes it for free. model is
 // the TURN's selected model (per-request-model-selection) — the summary rides
 // the same model the agents run this turn.
+func withCompactionSessionPurpose(ctx context.Context) context.Context {
+	return sessionlog.WithPurpose(ctx, model.SessionLogPurposeCompaction)
+}
+
 func (s *CompactionService) summarize(ctx context.Context, log *zap.Logger, prior *model.ContextCompaction, middle []agent.Message, model string, inputBudget int) (string, agent.Usage, string, bool) {
 	if s.llm == nil || model == "" {
 		log.Warn("compaction summarizer unavailable (no llm client or model); skipping compaction")
@@ -429,7 +434,7 @@ func (s *CompactionService) summarize(ctx context.Context, log *zap.Logger, prio
 
 	// Attribute the summary call to the compaction pseudo-agent in the raw
 	// capture log; session_id already rides the caller's context.
-	agentCtx := agent.WithAgentName(ctx, "compaction")
+	agentCtx := withCompactionSessionPurpose(agent.WithAgentName(ctx, "compaction"))
 	req := agent.LLMRequest{
 		Model: model,
 		Messages: []agent.Message{

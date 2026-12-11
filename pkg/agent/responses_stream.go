@@ -15,6 +15,7 @@ type responsesStreamState struct {
 	content        strings.Builder
 	reasoning      strings.Builder
 	usage          Usage
+	usagePresent   bool
 	calls          responsesCallStitcher
 	terminal       responses.Response
 	terminalIn     string
@@ -84,6 +85,8 @@ func (s *responsesStreamState) ingest(event responses.ResponseStreamEventUnion) 
 		s.terminal = event.Response
 		s.terminalIn = event.Type
 		s.usage = responsesUsage(event.Response.Usage)
+		s.usagePresent = event.Response.Usage.JSON.InputTokens.Valid() ||
+			event.Response.Usage.JSON.OutputTokens.Valid() || event.Response.Usage.JSON.TotalTokens.Valid()
 		for outputIndex, item := range event.Response.Output {
 			s.calls.ingestItem(int64(outputIndex), item, true)
 			if event.Type == "response.failed" || item.Type != "message" {
@@ -142,12 +145,16 @@ func (s *responsesStreamState) emitContent(text string) error {
 }
 
 func responsesUsage(usage responses.ResponseUsage) Usage {
-	return Usage{
+	out := Usage{
 		PromptTokens:     int(usage.InputTokens),
 		CompletionTokens: int(usage.OutputTokens),
 		TotalTokens:      int(usage.TotalTokens),
 		ReasoningTokens:  int(usage.OutputTokensDetails.ReasoningTokens),
 	}
+	if usage.InputTokensDetails.JSON.CachedTokens.Valid() {
+		out.CacheReadTokens = new(int(usage.InputTokensDetails.CachedTokens))
+	}
+	return out
 }
 
 // response returns the current aggregate. includeIncompleteCalls is used for

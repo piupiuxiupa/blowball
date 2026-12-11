@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/tool"
 	"github.com/lush/blowball/pkg/tool/websearch"
 )
@@ -120,6 +121,48 @@ func TestResponsesClient_SearchRequestAggregationAndCapture(t *testing.T) {
 	assert.Equal(t, 2, capturedResponse.SearchCount)
 	assert.Len(t, capturedResponse.Searches, 2)
 	assert.Equal(t, 16, capturedResponse.Usage.TotalTokens)
+}
+
+func TestResponsesSearchSessionCaptureWithoutLegacySink(t *testing.T) {
+	gateway := newResponsesGateway(t, responsesTerminalEvent("completed", []any{
+		responsesSearchCall("ws-1", "completed", "actual query", "https://example.com/source"),
+		responsesSearchMessage("msg-final", "final answer"),
+	}))
+	ctx, sink := withSessionRecorder(t.Context())
+	client := newResponsesTestClient(gateway, nil, 0)
+
+	response, err := client.Search(ctx, "deepseek", "user query")
+	require.NoError(t, err)
+	assert.Equal(t, "final answer", response.Answer)
+
+	events := sink.Events()
+	require.Len(t, events, 2)
+	request, terminal := events[0], events[1]
+	assert.Equal(t, model.SessionLogEventLLMRequest, request.EventType)
+	assert.Equal(t, model.SessionLogEventLLMResponse, terminal.EventType)
+	assert.NotEmpty(t, request.CallID)
+	assert.Equal(t, request.CallID, terminal.CallID)
+	require.NotNil(t, request.CallSeq)
+	require.NotNil(t, terminal.CallSeq)
+	assert.Equal(t, *request.CallSeq, *terminal.CallSeq)
+	assert.Equal(t, websearch.Name, request.Agent)
+	assert.Equal(t, websearch.Name, terminal.Agent)
+	assert.Equal(t, "responses", terminal.Protocol)
+	assert.Contains(t, request.RequestJSON, "user query")
+	assert.Equal(t, model.SessionLogStatusCompleted, terminal.RequestStatus)
+	assert.Equal(t, "final answer", terminal.Content)
+	assert.Contains(t, terminal.ResponseJSON, `"search_count":1`)
+	require.NotNil(t, terminal.InputTokens)
+	assert.Equal(t, int64(11), *terminal.InputTokens)
+	require.NotNil(t, terminal.OutputTokens)
+	assert.Equal(t, int64(5), *terminal.OutputTokens)
+	require.NotNil(t, terminal.TotalTokens)
+	assert.Equal(t, int64(16), *terminal.TotalTokens)
+	require.NotNil(t, terminal.ReasoningTokens)
+	assert.Equal(t, int64(3), *terminal.ReasoningTokens)
+	assert.Nil(t, terminal.CacheReadTokens)
+	require.NotNil(t, terminal.UsageComplete)
+	assert.False(t, *terminal.UsageComplete)
 }
 
 func TestResponsesClient_SearchRejectsFailedSuccessConditions(t *testing.T) {

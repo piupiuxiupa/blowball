@@ -351,10 +351,11 @@ type rawCaptureMessage struct {
 }
 
 type rawCaptureUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
-	ReasoningTokens  int `json:"reasoning_tokens,omitempty"`
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
+	ReasoningTokens  int  `json:"reasoning_tokens,omitempty"`
+	CachedTokens     *int `json:"cached_tokens,omitempty"`
 }
 
 // stitchedCompletion assembles the response payload from the aggregated
@@ -375,6 +376,7 @@ func stitchedCompletion(id string, created int64, modelName string, resp LLMResp
 			CompletionTokens: resp.Usage.CompletionTokens,
 			TotalTokens:      resp.Usage.TotalTokens,
 			ReasoningTokens:  resp.Usage.ReasoningTokens,
+			CachedTokens:     resp.Usage.CacheReadTokens,
 		}
 	}
 	return rawCaptureCompletion{

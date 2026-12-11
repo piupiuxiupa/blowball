@@ -14,6 +14,7 @@ import (
 	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/stream"
 )
 
@@ -133,17 +134,18 @@ type Submission struct {
 
 // Dependencies are the shared services needed by the full turn pipeline.
 type Dependencies struct {
-	Sessions      *service.SessionService
-	Messages      *service.MessageService
-	Titles        *service.TitleService
-	Compaction    *service.CompactionService
-	Memory        *memory.Service
-	Orchestrator  OrchestratorRunner
-	DataDir       string
-	Runs          *run.Manager
-	Artifacts     *artifact.Service
-	RuntimeStatus RuntimeStatusStore
-	Shutdown      *ShutdownGate
+	Sessions       *service.SessionService
+	Messages       *service.MessageService
+	Titles         *service.TitleService
+	Compaction     *service.CompactionService
+	Memory         *memory.Service
+	Orchestrator   OrchestratorRunner
+	DataDir        string
+	Runs           *run.Manager
+	Artifacts      *artifact.Service
+	RuntimeStatus  RuntimeStatusStore
+	Shutdown       *ShutdownGate
+	SessionLogSink sessionlog.Sink
 	// Scheduled carries the scheduled-source services. Nil keeps the
 	// interactive-only behavior; a scheduled request then fails closed.
 	Scheduled *ScheduledServices
@@ -180,6 +182,7 @@ type Executor struct {
 	runtimeStatus   RuntimeStatusStore
 	newHub          func() *stream.Hub
 	shutdown        *ShutdownGate
+	sessionSink     sessionlog.Sink
 	maxTurnDuration time.Duration
 	queuePump       func(string)
 	scheduled       *ScheduledServices
@@ -198,6 +201,7 @@ func NewExecutor(deps Dependencies) *Executor {
 		runtimeStatus:   deps.RuntimeStatus,
 		newHub:          func() *stream.Hub { return stream.NewHub(stream.DefaultHubBufferSize) },
 		shutdown:        gate,
+		sessionSink:     deps.SessionLogSink,
 		maxTurnDuration: DefaultMaxTurnDuration,
 		scheduled:       deps.Scheduled,
 	}
@@ -229,6 +233,7 @@ func (e *Executor) forSource(source model.SessionSource) (*Executor, error) {
 }
 
 func (e *Executor) SetArtifactService(s *artifact.Service) { e.artifacts = s }
+func (e *Executor) SetSessionLogSink(s sessionlog.Sink)    { e.sessionSink = s }
 func (e *Executor) SetQueuePump(pump func(string))         { e.queuePump = pump }
 func (e *Executor) SetMaxTurnDuration(d time.Duration)     { e.maxTurnDuration = d }
 

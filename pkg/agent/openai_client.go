@@ -13,6 +13,7 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/shared"
@@ -290,17 +291,20 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 	// frame_index=0 for request and frame_index=1 for response/error.
 	var callID string
 	var seq int
-	var start time.Time
 	var respID string
 	var respCreated int64
-	start = time.Now()
-	if c.sink != nil {
-		callID, seq = newRawCall()
+	start := time.Now()
+	ctx, session := newSessionCapture(ctx, req, "chat_completions", start, c.streamIdleTimeout)
+	if c.sink != nil || session != nil {
+		if c.sink != nil {
+			callID, seq = newRawCall()
+		}
 		raw, cerr := captureRequestJSON(req, params)
 		if cerr != nil {
 			logger.FromContext(ctx).Warn("raw capture: render request params failed; skipping request row", zap.Error(cerr))
 		} else {
 			c.capture(ctx, callID, seq, 0, rawKindRequest, req.Model, "", 0, 0, string(raw))
+			session.request(string(raw))
 		}
 	}
 
@@ -317,6 +321,7 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 		finish           string
 		toolStitch       = newToolCallStitcher()
 		reasoningContent strings.Builder
+		usagePresent     bool
 		// frames counts accepted SSE frames (every loop iteration), independent
 		// of raw capture: the idle-timeout diagnostics report what the wire
 		// delivered even when no sink is attached.
@@ -328,31 +333,33 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 	// so far, with the raw finish_reason (no forced "stop"), and without
 	// mutating the resp the caller sees. Per design D6 a local cancellation is
 	// not an error row.
-	capturePartial := func() {
-		if c.sink == nil || callID == "" {
-			return
-		}
+	capturePartial := func(status model.SessionLogRequestStatus) {
 		p := resp
 		p.FinishReason = finish
 		p.ToolCalls = toolStitch.finalize()
 		p.ReasoningContent = reasoningContent.String()
-		if raw, err := json.Marshal(stitchedCompletion(respID, respCreated, req.Model, p)); err == nil {
-			c.capture(ctx, callID, seq, 1, rawKindResponse, req.Model, p.FinishReason, 0, time.Since(start), string(raw))
+		var raw string
+		if encoded, err := json.Marshal(stitchedCompletion(respID, respCreated, req.Model, p)); err == nil {
+			raw = string(encoded)
 		}
+		if c.sink != nil && callID != "" && raw != "" {
+			c.capture(ctx, callID, seq, 1, rawKindResponse, req.Model, p.FinishReason, 0, time.Since(start), raw)
+		}
+		session.response(p, raw, status, usagePresent)
 	}
 	// captureError emits the error row: gateway HTTP status plus the raw
 	// error body when openai-go exposes one (apierror), else the error string.
 	captureError := func(err error) {
-		if c.sink == nil || callID == "" {
-			return
+		if c.sink != nil && callID != "" {
+			httpStatus, rawBody := rawCaptureErrorDetails(err)
+			c.capture(ctx, callID, seq, 1, rawKindError, req.Model, finish, httpStatus, time.Since(start), rawBody)
 		}
-		httpStatus, rawBody := rawCaptureErrorDetails(err)
-		c.capture(ctx, callID, seq, 1, rawKindError, req.Model, finish, httpStatus, time.Since(start), rawBody)
+		session.error(err, finish, resp.Usage, usagePresent)
 	}
 
 	for stream.Next() {
 		if err := ctx.Err(); err != nil {
-			capturePartial()
+			capturePartial(model.SessionLogStatusCancelled)
 			return resp, err
 		}
 		frames++
@@ -360,6 +367,9 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 		chunk := stream.Current()
 		if respID == "" && chunk.ID != "" {
 			respID, respCreated = chunk.ID, chunk.Created
+		}
+		if chunk.Usage.JSON.PromptTokens.Valid() || chunk.Usage.JSON.CompletionTokens.Valid() || chunk.Usage.JSON.TotalTokens.Valid() {
+			usagePresent = true
 		}
 		if chunk.Usage.TotalTokens > 0 {
 			resp.Usage = Usage{
@@ -371,16 +381,20 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 				resp.Usage.ReasoningTokens = int(chunk.Usage.CompletionTokensDetails.ReasoningTokens)
 			}
 		}
+		if chunk.Usage.PromptTokensDetails.JSON.CachedTokens.Valid() {
+			resp.Usage.CacheReadTokens = new(int(chunk.Usage.PromptTokensDetails.CachedTokens))
+		}
 		for _, choice := range chunk.Choices {
 			if choice.FinishReason != "" {
 				finish = choice.FinishReason
 			}
 			delta := choice.Delta
 			if delta.Content != "" {
+				session.markOutput()
 				resp.Content += delta.Content
 				if onToken != nil {
 					if err := onToken(delta.Content); err != nil {
-						capturePartial()
+						capturePartial(model.SessionLogStatusFailed)
 						return resp, err
 					}
 				}
@@ -396,15 +410,22 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 						// produce empty reasoning events persisted as rows and
 						// break adjacency-based token merging downstream.
 						if rc != "" {
+							session.markOutput()
 							reasoningContent.WriteString(rc)
 							if onReasoning != nil {
 								if err := onReasoning(rc); err != nil {
-									capturePartial()
+									capturePartial(model.SessionLogStatusFailed)
 									return resp, err
 								}
 							}
 						}
 					}
+				}
+			}
+			for _, toolDelta := range delta.ToolCalls {
+				if toolDelta.ID != "" || toolDelta.Function.Name != "" || toolDelta.Function.Arguments != "" {
+					session.markOutput()
+					break
 				}
 			}
 			toolStitch.ingest(delta.ToolCalls)
@@ -417,7 +438,7 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 		// be retried anyway, so parent cancellation wins any race with the
 		// watchdog timer firing concurrently.
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			capturePartial()
+			capturePartial(model.SessionLogStatusCancelled)
 			return resp, ctxErr
 		}
 		// The watchdog fired — the stream went silent past the configured
@@ -449,11 +470,14 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 	resp.ToolCalls = toolStitch.finalize()
 	resp.ReasoningContent = reasoningContent.String()
 
-	if c.sink != nil && callID != "" {
-		if raw, err := json.Marshal(stitchedCompletion(respID, respCreated, req.Model, resp)); err == nil {
-			c.capture(ctx, callID, seq, 1, rawKindResponse, req.Model, resp.FinishReason, 0, time.Since(start), string(raw))
-		}
+	var raw string
+	if encoded, err := json.Marshal(stitchedCompletion(respID, respCreated, req.Model, resp)); err == nil {
+		raw = string(encoded)
 	}
+	if c.sink != nil && callID != "" && raw != "" {
+		c.capture(ctx, callID, seq, 1, rawKindResponse, req.Model, resp.FinishReason, 0, time.Since(start), raw)
+	}
+	session.response(resp, raw, model.SessionLogStatusCompleted, usagePresent)
 
 	logLLMResponse(ctx, resp)
 	return resp, nil

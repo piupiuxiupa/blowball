@@ -8,9 +8,10 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/lush/blowball/pkg/agent"
-	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/sessionlog"
 )
 
 func (e *Executor) newRoundHook(tap *TurnEventTap, persist PersistInfo, flushed *FlushState, window, compactionBudget int, summaryModel string) agent.RoundHook {
@@ -96,7 +97,13 @@ func (e *Executor) compactMidTurn(ctx context.Context, tap *TurnEventTap, persis
 	}
 	final := agent.ApplyLiveOverlay(agentMsgs, stitched, liveMessages)
 	agent.MarkLiveOverlayApplied(ctx)
-	return applySummaryToRoundLive(final, rec)
+	final = applySummaryToRoundLive(final, rec)
+	sessionlog.RecordContext(ctx, model.SessionLogEventContextCompacted, sessionlog.ContextChange{
+		Source: "compaction", Action: "replace", Content: final,
+		TargetStart: 0, TargetEnd: len(final) - 1,
+		TokenEstimate: agent.EstimateRenderedRequest("", final, nil).Tokens,
+	})
+	return final
 }
 
 func (e *Executor) newBudgetedRoundHook(tap *TurnEventTap, persist PersistInfo, flushed *FlushState, window, inputBudget int, summaryModel string) agent.RoundHook {

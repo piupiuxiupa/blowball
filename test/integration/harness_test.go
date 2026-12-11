@@ -32,6 +32,7 @@ import (
 	"github.com/lush/blowball/pkg/handler"
 	"github.com/lush/blowball/pkg/jwt"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/memory"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelcatalog"
@@ -1399,7 +1400,12 @@ func newTestEnvWithConfig(t *testing.T, llm agent.LLMClient, cfg *config.Config,
 	sessH := handler.NewSessionHandler(sessSvc, titleSvc, redisSvc.RunStore())
 	runMgr := run.NewManager(redisSvc.RunStore(), run.NewRegistry())
 	turnRunH := handler.NewTurnRunHandler(runMgr)
-	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, nil, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(snapshot, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), 0).
+	var memSvc *memory.Service
+	if cfg.Memory.Enabled {
+		memSvc = memory.NewService(cfg.Memory)
+		t.Cleanup(func() { memSvc.Close() })
+	}
+	streamH := handler.NewMessageStreamHandler(sessSvc, msgSvc, titleSvc, nil, memSvc, handler.NewOrchestratorAdapter(orch), dataDir, runMgr, handler.NewModelSelectionConfig(snapshot, cfg.OpenAI.AnyOutputSchema || cfg.Agents.HasOutputSchema()), 0).
 		WithRuntimeStatusStore(redisSvc).
 		WithAttachmentStore(mysqlFake)
 	wsH := handler.NewWorkspaceHandler(fsSvc, 1<<20, handler.OnlyOfficeSettings{})

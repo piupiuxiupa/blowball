@@ -11,6 +11,7 @@ import (
 	"github.com/lush/blowball/pkg/agent"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/trace"
 )
 
@@ -84,6 +85,9 @@ func (s *TitleService) GenerateTitle(ctx context.Context, sessionID, firstUserMs
 	bg = agent.WithSessionID(bg, sessionID)
 	bg = agent.WithAgentName(bg, "title")
 	bg = agent.WithUserID(bg, agent.UserIDFromContext(ctx))
+	if recorder := sessionlog.FromContext(ctx); recorder != nil {
+		bg = sessionlog.WithRecorder(bg, recorder)
+	}
 	s.generate(bg, sessionID, firstUserMsg, currentUserMsg)
 }
 
@@ -148,6 +152,7 @@ func (s *TitleService) callLLM(ctx context.Context, log *zap.Logger, firstUserMs
 		},
 	}
 
+	ctx = sessionlog.WithPurpose(ctx, model.SessionLogPurposeTitle)
 	resp, err := s.llm.StreamChat(ctx, req, nil, nil)
 	if err != nil {
 		log.Warn("llm stream chat failed; falling back", zap.Error(err))

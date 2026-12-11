@@ -230,6 +230,7 @@ func newCompactionTestEnv(
 		llm:       llm,
 		sessSvc:   sessSvc,
 		msgSvc:    msgSvc,
+		streamH:   streamH,
 	}
 }
 

@@ -22,7 +22,6 @@ import (
 	"github.com/lush/blowball/pkg/boot"
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/handler"
-	"github.com/lush/blowball/pkg/llmraw"
 	"github.com/lush/blowball/pkg/memory"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
@@ -30,6 +29,8 @@ import (
 	"github.com/lush/blowball/pkg/scheduledcontrol"
 	"github.com/lush/blowball/pkg/scheduledruntime"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/sessionlog"
+	localstore "github.com/lush/blowball/pkg/store/local"
 	"github.com/lush/blowball/pkg/tool"
 	"github.com/lush/blowball/pkg/tool/executor"
 	"github.com/lush/blowball/pkg/tool/luban"
@@ -50,9 +51,10 @@ type Assembly struct {
 	Routes handler.RouteDeps
 	// MCPManager holds the operator MCP connections; closed via Close.
 	MCPManager *mcpclient.Manager
-	// RawFlusher drains the raw-capture write-behind buffer; nil never (the
-	// agent role always captures).
-	RawFlusher *llmraw.Flusher
+	// SessionLogWriter owns local JSONL draining when backend=local.
+	SessionLogWriter *localstore.SessionLogWriter
+	// SessionLogFlusher owns Redis Streams -> Doris delivery when backend=doris.
+	SessionLogFlusher *sessionlog.DorisFlusher
 	// RunRegistry holds every running turn's cancel for bounded shutdown.
 	RunRegistry *run.Registry
 	// Memory is the cross-session memory client, nil when disabled.
@@ -88,9 +90,13 @@ func (a *Assembly) Finalize(log *zap.Logger) {
 			wcancel()
 		}
 	}
-	if a.RawFlusher != nil {
-		a.RawFlusher.Close()
-		log.Info("llm raw flusher stopped")
+	if a.SessionLogFlusher != nil {
+		a.SessionLogFlusher.Close()
+		log.Info("Doris session log flusher stopped")
+	}
+	if a.SessionLogWriter != nil {
+		a.SessionLogWriter.Close()
+		log.Info("local session log writer stopped")
 	}
 	if a.Memory != nil {
 		a.Memory.Close()
@@ -184,17 +190,16 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	// Message service delegates saves back to SessionService.SaveMessage so writes stay in one place.
 	msgSvc := service.NewMessageService(service.SessionDeps{MySQL: rt.MySQLStore, Redis: rt.RedisStore, FS: fsStore}, sessSvc.SaveMessage)
 
-	// Raw LLM capture (llm-raw-capture capability): the sink stages captured
-	// request/response/error payloads in the Redis write-behind buffer and the
-	// flusher batch-inserts them into llm_raw_log. Zero-config, always on for
-	// agent/all roles; Finalize closes the flusher after the HTTP shutdown so
-	// the buffer drains before the stores are released.
-	rawNotify := make(chan struct{}, 1)
-	rawSink := llmraw.NewSink(rt.RedisStore, rawNotify)
-	rawFlusher := llmraw.NewFlusher(rt.RedisStore, rt.MySQLStore, rawNotify)
-	rawFlusher.Start()
+	// Session audit logging is always on. Construction never pings Doris.
+	backend, err := newSessionLogBackend(cfg.SessionLogging, dataDir, rt.RedisStore)
+	if err != nil {
+		log.Fatal("session log backend init failed", zap.Error(err))
+	}
+	sessionSink := backend.sink
+	sessionWriter := backend.writer
+	sessionFlusher := backend.flusher
 
-	openAIClient := agent.NewOpenAIClientWithSink(cfg.OpenAI, rawSink)
+	openAIClient := agent.NewOpenAIClient(cfg.OpenAI)
 	// Connection and credential resolution: every LLM call — the turn's whole
 	// spawn tree, title generation, compaction summaries and webfetch digestion —
 	// flows through this resolver. A catalog model with a complete dedicated
@@ -203,7 +208,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	// when present, otherwise the global openai.api_key client unchanged.
 	// Ordinary credential resolution failures fail explicitly, never silently retry
 	// with the global key; dedicated connection failures never cross connections.
-	llmClient := agent.NewClientResolver(openAIClient, cfg.OpenAI, rawSink, rt.MySQLStore, rt.ModelCatalog)
+	llmClient := agent.NewClientResolver(openAIClient, cfg.OpenAI, nil, rt.MySQLStore, rt.ModelCatalog)
 	var webfetchDigester webfetch.ContentDigester
 	if cfg.Tools.Webfetch.Digest.Enabled {
 		promptClient, err := agent.NewWebfetchPromptClient(llmClient, rt.ModelCatalog, cfg.Tools.Webfetch.Digest.Model)
@@ -328,6 +333,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	).
 		WithMaxTurnDuration(cfg.Messages.MaxTurnDurationValue()).
 		WithRuntimeStatusStore(rt.RedisStore).
+		WithSessionLogSink(sessionSink).
 		WithAttachmentStore(rt.MySQLStore).
 		WithArtifactService(boot.NewArtifactService(rt))
 	turnRunHandler := handler.NewTurnRunHandler(runMgr)
@@ -403,11 +409,12 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 			TurnEvents:  turnRunHandler.TurnEvents,
 			MCPTools:    mcpHandler.Tools,
 		},
-		MCPManager:    mcpManager,
-		RawFlusher:    rawFlusher,
-		RunRegistry:   runMgr.Registry,
-		Memory:        memSvc,
-		stopAdmission: stopAdmission,
+		MCPManager:        mcpManager,
+		SessionLogWriter:  sessionWriter,
+		SessionLogFlusher: sessionFlusher,
+		RunRegistry:       runMgr.Registry,
+		Memory:            memSvc,
+		stopAdmission:     stopAdmission,
 	}
 }
 

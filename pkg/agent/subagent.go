@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool"
 	"golang.org/x/sync/errgroup"
@@ -149,6 +151,10 @@ func (s *SubAgent) Run(ctx context.Context, messages []Message, hub stream.Event
 	var capped bool // set when the loop exits by hitting the round cap (not via a natural break)
 
 	for i := 0; i < s.maxRounds; i++ {
+		ctx = sessionlog.WithScope(ctx, sessionlog.Scope{
+			Agent: s.Name(), AgentRunID: s.spec.InstanceID, ParentRunID: s.spec.ParentInstanceID,
+			RoundNo: i + 1, StepNo: i + 1,
+		})
 		select {
 		case <-ctx.Done():
 			return finalContent, usage, nil, ctx.Err()
@@ -157,7 +163,7 @@ func (s *SubAgent) Run(ctx context.Context, messages []Message, hub stream.Event
 
 		req := LLMRequest{
 			Model:               s.turn.Model,
-			Messages:            withSystem(s.spec.SystemPrompt, round),
+			Messages:            withSystemAudit(ctx, s.spec.SystemPrompt, round),
 			MaxCompletionTokens: s.turn.MaxCompletionTokens,
 			Thinking:            s.turn.Thinking,
 			ReasoningEffort:     s.turn.ReasoningEffort,
@@ -184,7 +190,7 @@ func (s *SubAgent) Run(ctx context.Context, messages []Message, hub stream.Event
 
 		var assistantText string
 		result, err := runLLMRound(ctx, s.client, hub, s.Name(), req, &round, s.turn.LengthContinue, s.spec.Retry,
-			func(r []Message) []Message { return withSystem(s.spec.SystemPrompt, r) },
+			func(r []Message) []Message { return withSystemAudit(ctx, s.spec.SystemPrompt, r) },
 			// Parseable tool_calls of an intermediate length response dispatch
 			// through the same record path as the main loop.
 			func(gctx context.Context, calls []ToolCall, _ int) {
@@ -268,7 +274,7 @@ func (s *SubAgent) Run(ctx context.Context, messages []Message, hub stream.Event
 		emitCapHitWarn(ctx, s.Name(), s.maxRounds, s.maxRounds)
 		wrapReq := LLMRequest{
 			Model:               s.turn.Model,
-			Messages:            withSystem(s.spec.SystemPrompt, round),
+			Messages:            withSystemAudit(ctx, s.spec.SystemPrompt, round),
 			MaxCompletionTokens: s.turn.MaxCompletionTokens,
 			Thinking:            s.turn.Thinking,
 			ReasoningEffort:     s.turn.ReasoningEffort,
@@ -340,6 +346,10 @@ func (s *SubAgent) executeAndRecordToolCalls(ctx context.Context, calls []ToolCa
 			ToolCallID: tc.ID,
 			Name:       tc.Function.Name,
 		})
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "tool_result", Action: "append", Content: result.content,
+			TargetStart: len(*round) - 1, TargetEnd: len(*round) - 1,
+		})
 	}
 }
 
@@ -371,7 +381,9 @@ func (s *SubAgent) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub 
 
 // dispatchOne routes spawn_subagent to the shared coordinator and every other
 // tool_call straight to this instance's narrowed registry.
-func (s *SubAgent) dispatchOne(ctx context.Context, tc ToolCall, hub stream.EventHub) toolResult {
+func (s *SubAgent) dispatchOne(ctx context.Context, tc ToolCall, hub stream.EventHub) (result toolResult) {
+	audit := beginToolAudit(ctx, s.Name(), tc)
+	defer func() { audit.finish(ctx, result) }()
 	if tc.Function.Name == UpdatePlanTool {
 		msg := fmt.Sprintf("tool %q not available: root plan updates are restricted to Confucius", tc.Function.Name)
 		streamAgentError(hub, ctx, s.Name(), msg, "unknown_tool")
@@ -399,7 +411,7 @@ func (s *SubAgent) dispatchOne(ctx context.Context, tc ToolCall, hub stream.Even
 	// On a tool failure the status envelope is the sole channel — no agent_error
 	// is emitted for tool failures (capability: tool-result-envelope).
 	out, err := s.toolRegistry.Call(ctx, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
-	return toolResult{content: renderToolResult(out, err), isError: err != nil}
+	return toolResult{content: renderToolResult(out, err), isError: err != nil, cause: err}
 }
 
 // terminalResponseFormat returns the response_format payload to attach to this

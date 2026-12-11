@@ -45,6 +45,7 @@ type Config struct {
 	MCP                MCPConfig                `yaml:"mcp"`
 	Landlock           LandlockConfig           `yaml:"landlock"`
 	Logging            LoggingConfig            `yaml:"logging"`
+	SessionLogging     SessionLoggingConfig     `yaml:"session_logging"`
 	OnlyOffice         OnlyOfficeConfig         `yaml:"onlyoffice"`
 	Artifact           ArtifactConfig           `yaml:"artifact"`
 	Storage            StorageConfig            `yaml:"storage"`
@@ -1904,6 +1905,7 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 	}
 
 	cfg.Logging.applyDefaults()
+	cfg.SessionLogging.applyDefaults()
 	cfg.OnlyOffice.applyDefaults()
 	cfg.Artifact.applyDefaults()
 	cfg.ScheduledResources.applyDefaults()
@@ -1969,7 +1971,7 @@ func validateRoleSections(expanded string, role Role) error {
 
 	// Whole sections owned by exactly one service.
 	if api {
-		for _, name := range []string{"agents", "tools", "mcp", "memory", "scheduled_runtime", "mcp_market"} {
+		for _, name := range []string{"agents", "tools", "mcp", "memory", "scheduled_runtime", "mcp_market", "session_logging"} {
 			if _, ok := raw[name]; ok {
 				return fmt.Errorf("config validation error: %s is an agent-service (blowball-agent) config section; remove it from the api service's config file", name)
 			}
@@ -2036,6 +2038,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("config validation error: mysql.dsn must be non-empty")
 	}
 	if err := c.Logging.validate(); err != nil {
+		return fmt.Errorf("config validation error: %w", err)
+	}
+	if err := c.SessionLogging.validate(); err != nil {
 		return fmt.Errorf("config validation error: %w", err)
 	}
 	if err := c.Storage.Workspace.validate(); err != nil {

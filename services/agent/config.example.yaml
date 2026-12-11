@@ -70,6 +70,20 @@ storage:
   workspace:
     backend: local  # local (default) | shared
 
+# Session audit logging is always enabled and is independent of the zap logging
+# section. local writes one permanent JSONL file per turn under
+# {data-dir}/logs/sessions/<user_id>/<session_id>/<trace_id>.jsonl.
+# doris buffers full events in Redis Streams and Stream Loads them into the
+# fixed session_event_log table (Doris 4.1.0; see docs/session-audit-logging.md).
+session_logging:
+  backend: local  # local (default) | doris
+  # Required when backend=doris; use environment placeholders for credentials.
+  # doris:
+  #   endpoint: http://127.0.0.1:8030
+  #   database: blowball_observability
+  #   username: ${DORIS_SESSION_LOG_USER}
+  #   password: ${DORIS_SESSION_LOG_PASSWORD}
+
 # Message-path knobs: the user-input token cap and the in-session queue
 # (admission, max depth, and the queue pump are all agent-side).
 messages:

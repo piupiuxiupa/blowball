@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/prompt"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/stream"
 	"go.uber.org/zap"
 )
@@ -138,6 +140,7 @@ func (c *Confucius) callArtifactIntent(
 ) (bool, Usage, error) {
 	intentCtx, cancel := context.WithTimeout(ctx, artifactIntentTimeout)
 	defer cancel()
+	intentCtx = sessionlog.WithPurpose(intentCtx, model.SessionLogPurposeArtifactIntent)
 
 	currentRequest := ""
 	for _, message := range slices.Backward(liveMessages) {

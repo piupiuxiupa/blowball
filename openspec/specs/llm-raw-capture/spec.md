@@ -2,7 +2,7 @@
 
 ## Purpose
 
-将每次 LLM 调用的原始请求/终态响应或错误 payload 经 Redis write-behind 缓冲批量写入 MySQL `llm_raw_log` 表，作为默认常开、不阻塞主路径的观测旁路：留存实发全量请求 JSON、缝合响应与错误 body 及上下文关联列（trace/session/user/agent），用于网关/模型行为问题的事后排查与回放；表不挂会话外键、永不自动清理，并保留旧部署写入的历史 SSE chunk 行。
+将每次 LLM 调用的原始请求/终态响应或错误 payload 作为默认常开、不阻塞主路径的观测旁路，留存实发全量请求 JSON、缝合响应、错误 body 及上下文关联信息（trace/session/user/agent），用于网关/模型行为问题的事后排查与回放。新记录由 `session-audit-logging` 按配置写入本地 JSONL 或 Doris 4.1.0；历史 MySQL `llm_raw_log` 表不挂会话外键、永不自动清理，并保留旧部署写入的历史 SSE chunk 行。
 
 ## Requirements
 

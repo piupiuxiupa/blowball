@@ -4,10 +4,9 @@
 //   - session:{session_id} — per-session blob cache (the warm layer)
 //   - msgs:{session_id}    — per-session ordered message-list cache (RPUSH/LRANGE)
 //
-// plus one buffer key (no TTL, not a cache):
+// plus one Redis Streams key (no TTL, not a cache):
 //
-//   - llm_raw:buffer — write-behind buffer of raw LLM capture records,
-//     drained in batches into the MySQL llm_raw_log table (see llm_raw.go)
+//   - session_log:events — pending session audit events for Doris Stream Load
 //
 // A single *redis.Client and a uniform TTL is shared across the cache
 // families so callers can use one Store value for everything.

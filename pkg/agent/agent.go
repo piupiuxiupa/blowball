@@ -162,6 +162,10 @@ type Usage struct {
 	CompletionTokens int
 	TotalTokens      int
 	ReasoningTokens  int
+	// CacheReadTokens is audit-only provider detail. Nil means the provider did
+	// not report cache usage; a non-nil zero is an observed zero. The existing
+	// done/turn_usage object deliberately does not read this field.
+	CacheReadTokens *int
 }
 
 // Add merges other into u in place. Used by the agent loop to aggregate

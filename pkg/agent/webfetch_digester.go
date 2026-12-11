@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/tool/webfetch"
 )
 
@@ -37,7 +39,7 @@ func (c webfetchPromptClient) Prompt(ctx context.Context, system, user string, m
 	if c.llm == nil {
 		return "", fmt.Errorf("agent: webfetch digest llm client is nil")
 	}
-	ctx = WithAgentName(ctx, "webfetch_digest")
+	ctx = sessionlog.WithPurpose(WithAgentName(ctx, "webfetch_digest"), model.SessionLogPurposeWebfetchDigest)
 	req := LLMRequest{
 		Model: c.entry.Name,
 		Messages: []Message{

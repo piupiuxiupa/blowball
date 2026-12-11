@@ -25,6 +25,7 @@ package turn
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -37,8 +38,10 @@ import (
 	"github.com/lush/blowball/pkg/memory"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/skillmarket"
 	"github.com/lush/blowball/pkg/stream"
+	"github.com/lush/blowball/pkg/tokens"
 	"github.com/lush/blowball/pkg/trace"
 )
 
@@ -87,6 +90,28 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 		// wiring derives both from the same mandatory catalog, so they agree.
 		turnLimit = e.compSvc.FallbackMaxContext()
 	}
+	ctx = sessionlog.WithTurnOptions(ctx, sessionlog.TurnOptions{
+		MaxContextTokens: turnLimit,
+		OutputFormat:     string(req.OutputFormat),
+		MaxTurnDuration:  e.maxTurnDuration,
+	})
+	recorder := sessionlog.FromContext(ctx)
+	if recorder == nil && e.sessionSink != nil {
+		recorder = sessionlog.NewRecorder(sessionlog.Identity{
+			UserID: userID, SessionID: sessionID, TraceID: tid, Source: req.Source.Normalized(),
+		}, e.sessionSink)
+		ctx = sessionlog.WithRecorder(ctx, recorder)
+	}
+	if recorder != nil {
+		recorder.Record(ctx, model.SessionLogEvent{
+			EventType: model.SessionLogEventTurnStarted, Model: turnModel,
+			ReasoningEffort: sel.Effort, OutputFormat: string(req.OutputFormat),
+			ConfigJSON: sessionTurnConfigJSON(req, turnLimit, e.maxTurnDuration),
+		})
+		recorder.Record(ctx, model.SessionLogEvent{
+			EventType: model.SessionLogEventUserMessage, Content: req.Content,
+		})
+	}
 
 	// ── preamble: history recovery, compaction stitching, memory recall ────
 	prior, err := e.msgSvc.RecoverMessages(ctx, userID, sessionID)
@@ -111,6 +136,12 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 			zap.Error(err))
 		agentMsgs = nil
 	}
+	if len(agentMsgs) > 0 {
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "history", Action: "recover", Content: agentMsgs,
+			TargetStart: 0, TargetEnd: len(agentMsgs) - 1, TokenEstimate: agent.EstimateRenderedRequest("", agentMsgs, nil).Tokens,
+		})
+	}
 
 	// Existing compacted sessions are stitched from the DURABLE tier. The
 	// turn-start pressure check now runs inside the built agent just before its
@@ -131,6 +162,11 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 					if stitched, attribution := stitchCompactedIndexed(durable, durableCalls, durableMsgs, durableLastRow, activeRecord); stitched != nil {
 						agentMsgs = stitched
 						lastRow = attribution
+						sessionlog.RecordContext(ctx, model.SessionLogEventContextCompacted, sessionlog.ContextChange{
+							Source: "compaction", Action: "restore", Content: stitched,
+							TargetStart: 0, TargetEnd: len(stitched) - 1,
+							TokenEstimate: agent.EstimateRenderedRequest("", stitched, nil).Tokens,
+						})
 					}
 				}
 			}
@@ -141,6 +177,13 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 		}
 	}
 	agentMsgs = e.replaySessionRuntimeStatus(ctx, sessionID, agentMsgs, lastRow, prior)
+	if len(agentMsgs) > 0 {
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "runtime_status", Action: "replay", Content: agentMsgs,
+			TargetStart: 0, TargetEnd: len(agentMsgs) - 1,
+			TokenEstimate: agent.EstimateRenderedRequest("", agentMsgs, nil).Tokens,
+		})
+	}
 
 	// Cross-session memory recall (cross-session-memory +
 	// memory-recall-cache-stable): query the user's OpenViking memory store
@@ -166,7 +209,14 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 				zap.Error(err))
 		} else if res.Frame != "" {
 			inj := NewRecallInjection(sessionID, tid, req.Content, res)
-			agentMsgs = append(agentMsgs, inj.AgentMessages()...)
+			injectedMessages := inj.AgentMessages()
+			target := len(agentMsgs)
+			agentMsgs = append(agentMsgs, injectedMessages...)
+			sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+				Source: "memory_recall", Action: "append", Content: injectedMessages,
+				TargetStart: target, TargetEnd: len(agentMsgs) - 1,
+				TokenEstimate: agent.EstimateRenderedRequest("", injectedMessages, nil).Tokens,
+			})
 			recall = &inj
 		}
 	}
@@ -179,6 +229,11 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	llmContent := content
 	if req.LLMContextPrefix != "" {
 		llmContent = req.LLMContextPrefix + "\n\n" + content
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "runtime_resource", Action: "prepend", Content: req.LLMContextPrefix,
+			TargetStart: len(agentMsgs), TargetEnd: len(agentMsgs),
+			TokenEstimate: tokens.Estimate(req.LLMContextPrefix),
+		})
 	}
 	current := agent.Message{Role: "user", Content: llmContent}
 	if len(req.Attachments) > 0 {
@@ -438,6 +493,10 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	turnCtx = skillmarket.WithToken(agent.WithUserID(agent.WithSessionID(trace.WithContext(turnCtx, tid), sessionID), agent.UserIDFromContext(ctx)), req.RawToken)
 	turnCtx = agent.WithRuntimeStatusStore(turnCtx, e.runtimeStatus)
 	turnCtx = agent.WithArtifactOutputPreference(turnCtx, agent.ArtifactOutputPreferenceFromContext(ctx))
+	turnCtx = sessionlog.WithTurnOptions(turnCtx, sessionlog.TurnOptionsFromContext(ctx))
+	if recorder != nil {
+		turnCtx = sessionlog.WithRecorder(turnCtx, recorder)
+	}
 	// Sub-agent transcript persistence follows the SAME source as the turn.
 	// A scheduled turn injects a scheduled-bound snapshot store; the
 	// orchestrator's process-wide default is never consulted for it.
@@ -758,6 +817,47 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 		default:
 			turnStatus = run.StatusError
 		}
+		if recorder != nil {
+			auditStatus := model.SessionLogStatusFailed
+			switch {
+			case timedOut:
+				auditStatus = model.SessionLogStatusTimeout
+			case err == nil:
+				auditStatus = model.SessionLogStatusCompleted
+			case errors.Is(err, context.Canceled):
+				auditStatus = model.SessionLogStatusCancelled
+			}
+			stats := recorder.Stats()
+			payload, _ := json.Marshal(map[string]int{
+				"round_count": stats.RoundCount, "step_count": stats.StepCount,
+			})
+			event := model.SessionLogEvent{
+				EventType: model.SessionLogEventTurnFinished, RequestStatus: auditStatus,
+				Content: TopLevelAssistantText(MergeEvents(events)), Model: turnModel,
+				ReasoningEffort: sel.Effort, OutputFormat: string(req.OutputFormat),
+				ConfigJSON:  sessionTurnConfigJSON(req, turnLimit, e.maxTurnDuration),
+				PayloadJSON: string(payload), ToolCallCount: new(stats.ToolCallCount),
+				ToolSuccessCount: new(stats.ToolSuccessCount), UsageComplete: new(stats.UsageComplete),
+			}
+			if stats.InputTokensSeen {
+				event.InputTokens = new(stats.InputTokens)
+			}
+			if stats.CacheReadSeen {
+				event.CacheReadTokens = new(stats.CacheReadTokens)
+			}
+			if stats.OutputTokensSeen {
+				event.OutputTokens = new(stats.OutputTokens)
+			}
+			if stats.TotalTokensSeen {
+				event.TotalTokens = new(stats.TotalTokens)
+			}
+			if timedOut {
+				event.ErrorMessage = turnTimeoutMessage
+			} else if err != nil {
+				event.ErrorMessage = err.Error()
+			}
+			recorder.Record(saveCtx, event)
+		}
 		if req.OnTerminal != nil {
 			req.OnTerminal(saveCtx, TerminalResult{
 				RunID: tid, SessionID: sessionID, UserID: userID, Status: turnStatus,
@@ -782,4 +882,22 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	}()
 
 	return &Started{ResultCh: resultCh, TurnDone: regRun.Done()}, nil
+}
+
+func sessionTurnConfigJSON(req *Request, maxContextTokens int, maxTurnDuration time.Duration) string {
+	selection := req.Selection
+	config := map[string]any{
+		"model":                 selection.Model,
+		"thinking":              selection.Thinking,
+		"reasoning_effort":      selection.Effort,
+		"max_context_tokens":    maxContextTokens,
+		"max_completion_tokens": selection.MaxCompletionTokens,
+		"output_format":         string(req.OutputFormat),
+		"max_turn_duration_ms":  maxTurnDuration.Milliseconds(),
+	}
+	raw, err := json.Marshal(config)
+	if err != nil {
+		return "{}"
+	}
+	return string(raw)
 }

@@ -1,5 +1,5 @@
-// Package flush provides the shared pacing loop behind the write-behind
-// flushers (pkg/llmraw): one goroutine that wakes on
+// Package flush provides the shared pacing loop behind session-log writers:
+// one goroutine that wakes on
 // an interval ticker, an optional producer nudge (which triggers an early
 // flush once the queue crosses the batch threshold), or stop, plus a final
 // bounded drain on Close. The Flush callback owns the claim/insert/ack
@@ -49,6 +49,9 @@ type Params struct {
 	// early once the queue crosses BatchSize. Nil disables the nudge (a
 	// select on a nil channel never fires).
 	Notify chan struct{}
+	// ShouldFlush optionally replaces the BatchSize-only nudge check. Ticker
+	// and final-drain flushes remain unconditional.
+	ShouldFlush func(ctx context.Context) (bool, error)
 }
 
 // Pump is the pacing loop behind a write-behind flusher. Exactly one
@@ -96,16 +99,23 @@ func (p *Pump) loop() {
 		case <-ticker.C:
 			p.runRound()
 		case <-p.p.Notify:
-			// The nudge only triggers an immediate flush when the queue has
-			// crossed the batch threshold; below it the ticker path owns
-			// flushing (not every push means not every push flushes).
-			n, err := p.p.QueueLen(context.Background())
+			// The nudge only triggers an immediate flush when the configured
+			// threshold is crossed; below it the ticker path owns flushing.
+			ready := false
+			var err error
+			if p.p.ShouldFlush != nil {
+				ready, err = p.p.ShouldFlush(context.Background())
+			} else {
+				var n int64
+				n, err = p.p.QueueLen(context.Background())
+				ready = n >= int64(p.p.BatchSize)
+			}
 			if err != nil {
-				logger.L().Warn(p.p.Name+" queue length check failed", zap.Error(err))
+				logger.L().Warn(p.p.Name+" flush threshold check failed", zap.Error(err))
 				time.Sleep(errorBackoff)
 				continue
 			}
-			if n < int64(p.p.BatchSize) {
+			if !ready {
 				continue
 			}
 			p.runRound()

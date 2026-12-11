@@ -8,7 +8,9 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/stream"
 	"go.uber.org/zap"
 )
@@ -124,7 +126,13 @@ func runLLMRoundControlled(ctx context.Context, client LLMClient, hub stream.Eve
 	baseTokens := req.MaxCompletionTokens
 	var res roundResult
 	for attempt := 0; ; attempt++ {
-		resp, failedUsage, err := streamChatWithRetry(ctx, client, hub, agentName, req, retry, onToken, onReasoning)
+		callCtx := ctx
+		if attempt > 0 {
+			callCtx = sessionlog.WithPurpose(ctx, model.SessionLogPurposeLengthContinuation)
+		} else if sessionlog.PurposeFromContext(ctx) == "" {
+			callCtx = sessionlog.WithPurpose(ctx, model.SessionLogPurposeMain)
+		}
+		resp, failedUsage, err := streamChatWithRetry(callCtx, client, hub, agentName, req, retry, onToken, onReasoning)
 		// Failed attempts' reported usage is real spend — fold it in even on
 		// error (design D5); their partial content is NOT kept (a successful
 		// retry's output replaces it).
@@ -192,10 +200,26 @@ func streamChatWithRetry(ctx context.Context, client LLMClient, hub stream.Event
 			maxAttempts = config.DefaultRetryMaxAttempts()
 		}
 	}
+	initialBackoff := policy.InitialBackoff
+	if initialBackoff <= 0 {
+		initialBackoff = config.DefaultRetryInitialBackoff()
+	}
+	maxBackoff := policy.MaxBackoff
+	if maxBackoff <= 0 {
+		maxBackoff = config.DefaultRetryMaxBackoff()
+	}
+	ctx = sessionlog.WithRetryOptions(ctx, sessionlog.RetryOptions{
+		Enabled: policy.Enabled, MaxAttempts: maxAttempts, InitialBackoff: initialBackoff,
+		MaxBackoff: maxBackoff, BudgetTokens: policy.BudgetTokens,
+	})
 	budget := retryBudgetFromCtx(ctx)
 	var failedUsage Usage
 	for callAttempt := 0; ; callAttempt++ {
-		resp, err := client.StreamChat(ctx, req, onToken, onReasoning)
+		callCtx := ctx
+		if callAttempt > 0 {
+			callCtx = sessionlog.WithPurpose(ctx, model.SessionLogPurposeRetry)
+		}
+		resp, err := client.StreamChat(callCtx, req, onToken, onReasoning)
 		if err == nil {
 			return resp, failedUsage, nil
 		}
@@ -257,6 +281,10 @@ func scaffoldLengthRound(ctx context.Context, hub stream.EventHub, agentName str
 	})
 	if len(resp.ToolCalls) == 0 {
 		*round = append(*round, Message{Role: "user", Content: lengthContinueInstruction})
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "hidden_instruction", Action: "append", Content: lengthContinueInstruction,
+			TargetStart: len(*round) - 1, TargetEnd: len(*round) - 1,
+		})
 		return
 	}
 

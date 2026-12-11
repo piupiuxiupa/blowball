@@ -6,7 +6,9 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/stream"
 	"go.uber.org/zap"
 )
@@ -45,7 +47,17 @@ const wrapUpInstruction = "The tool-call round limit for this task has been reac
 func runWrapUpRound(ctx context.Context, client LLMClient, agentName string, hub stream.EventHub,
 	req LLMRequest, round *[]Message, lc modelcatalog.LengthContinue, retry config.AgentRetryConfig,
 	rebuild func([]Message) []Message) (string, Usage, error) {
+	ctx = sessionlog.WithPurpose(ctx, model.SessionLogPurposeRoundCapWrapUp)
 	req.Messages = rebuild(*round)
+	if len(req.Messages) > 0 && req.Messages[0].Role == "system" {
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "system_prompt", Action: "prepend", Content: req.Messages[0].Content, TargetStart: 0, TargetEnd: 0,
+		})
+	}
+	sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+		Source: "hidden_instruction", Action: "append", Content: wrapUpInstruction,
+		TargetStart: len(req.Messages) - 1, TargetEnd: len(req.Messages) - 1,
+	})
 
 	var streamed string
 	result, err := runLLMRound(ctx, client, hub, agentName, req, round, lc, retry, rebuild, nil,

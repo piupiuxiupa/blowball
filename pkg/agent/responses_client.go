@@ -9,8 +9,10 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/model"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/responses"
 	"go.uber.org/zap"
 )
 
@@ -51,34 +53,40 @@ func (c *ResponsesClient) StreamChat(ctx context.Context, req LLMRequest, onToke
 	var callID string
 	var seq int
 	start := time.Now()
-	if c.sink != nil {
-		callID, seq = newRawCall()
+	ctx, session := newSessionCapture(ctx, req, "responses", start, c.streamIdleTimeout)
+	if c.sink != nil || session != nil {
+		if c.sink != nil {
+			callID, seq = newRawCall()
+		}
 		raw, captureErr := captureResponsesRequestJSON(built)
 		if captureErr != nil {
 			logger.FromContext(ctx).Warn("raw capture: render responses request failed; skipping request row", zap.Error(captureErr))
 		} else {
 			captureRaw(ctx, c.sink, callID, seq, 0, rawKindRequest, req.Model, "", 0, 0, string(raw))
+			session.request(string(raw))
 		}
 	}
 
 	state := newResponsesStreamState(onToken, onReasoning)
-	captureResponse := func(resp LLMResponse) {
-		if c.sink == nil || callID == "" {
-			return
+	captureResponse := func(resp LLMResponse, status model.SessionLogRequestStatus) {
+		var raw string
+		if encoded, marshalErr := json.Marshal(stitchedCompletion(state.responseID, state.created, req.Model, resp)); marshalErr == nil {
+			raw = string(encoded)
 		}
-		if raw, marshalErr := json.Marshal(stitchedCompletion(state.responseID, state.created, req.Model, resp)); marshalErr == nil {
-			captureRaw(ctx, c.sink, callID, seq, 1, rawKindResponse, req.Model, resp.FinishReason, 0, time.Since(start), string(raw))
+		if c.sink != nil && callID != "" && raw != "" {
+			captureRaw(ctx, c.sink, callID, seq, 1, rawKindResponse, req.Model, resp.FinishReason, 0, time.Since(start), raw)
 		}
+		session.response(resp, raw, status, state.usagePresent)
 	}
-	capturePartial := func(finish string) {
-		captureResponse(state.response(finish, true))
+	capturePartial := func(finish string, status model.SessionLogRequestStatus) {
+		captureResponse(state.response(finish, true), status)
 	}
 	captureError := func(callErr error) {
-		if c.sink == nil || callID == "" {
-			return
+		if c.sink != nil && callID != "" {
+			status, raw := rawCaptureErrorDetails(callErr)
+			captureRaw(ctx, c.sink, callID, seq, 1, rawKindError, req.Model, "", status, time.Since(start), raw)
 		}
-		status, raw := rawCaptureErrorDetails(callErr)
-		captureRaw(ctx, c.sink, callID, seq, 1, rawKindError, req.Model, "", status, time.Since(start), raw)
+		session.error(callErr, "", state.usage, state.usagePresent)
 	}
 
 	watchdog := newStreamIdleGuard(ctx, c.streamIdleTimeout)
@@ -89,15 +97,19 @@ func (c *ResponsesClient) StreamChat(ctx context.Context, req LLMRequest, onToke
 
 	for stream.Next() {
 		if err := ctx.Err(); err != nil {
-			capturePartial("")
+			capturePartial("", model.SessionLogStatusCancelled)
 			return state.response("", true), err
 		}
 		frames++
 		watchdog.kick()
-		done, err := state.ingest(stream.Current())
+		current := stream.Current()
+		if responsesEventHasOutput(current) {
+			session.markOutput()
+		}
+		done, err := state.ingest(current)
 		if err != nil {
 			if state.callbackErr != nil {
-				capturePartial("")
+				capturePartial("", model.SessionLogStatusFailed)
 				return state.response("", true), err
 			}
 			captureError(err)
@@ -110,7 +122,7 @@ func (c *ResponsesClient) StreamChat(ctx context.Context, req LLMRequest, onToke
 	if state.terminalIn == "" {
 		if err := stream.Err(); err != nil && err != io.EOF {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				capturePartial("")
+				capturePartial("", model.SessionLogStatusCancelled)
 				return state.response("", true), ctxErr
 			}
 			if watchdog.fired.Load() {
@@ -131,7 +143,7 @@ func (c *ResponsesClient) StreamChat(ctx context.Context, req LLMRequest, onToke
 			return state.response("", true), classifyOpenAIError(wrapped)
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			capturePartial("")
+			capturePartial("", model.SessionLogStatusCancelled)
 			return state.response("", true), ctxErr
 		}
 		err := fmt.Errorf("responses client: stream ended without a terminal response: %w", io.ErrUnexpectedEOF)
@@ -150,7 +162,7 @@ func (c *ResponsesClient) StreamChat(ctx context.Context, req LLMRequest, onToke
 		if len(resp.ToolCalls) > 0 {
 			resp.FinishReason = "tool_calls"
 		}
-		captureResponse(resp)
+		captureResponse(resp, model.SessionLogStatusCompleted)
 		logLLMResponse(ctx, resp)
 		return resp, nil
 	case "response.incomplete":
@@ -164,12 +176,25 @@ func (c *ResponsesClient) StreamChat(ctx context.Context, req LLMRequest, onToke
 			captureError(err)
 			return state.response("", true), err
 		}
-		capturePartial("length")
+		capturePartial("length", model.SessionLogStatusCompleted)
 		logLLMResponse(ctx, resp)
 		return resp, nil
 	default:
 		err := fmt.Errorf("responses client: unsupported terminal event %q", state.terminalIn)
 		captureError(err)
 		return state.response("", true), err
+	}
+}
+
+func responsesEventHasOutput(event responses.ResponseStreamEventUnion) bool {
+	switch event.Type {
+	case "response.output_text.delta", "response.reasoning_text.delta", "response.refusal.delta", "response.function_call_arguments.delta":
+		return event.Delta != ""
+	case "response.refusal.done":
+		return event.Refusal != ""
+	case "response.output_item.added", "response.output_item.done":
+		return event.Item.Type == "function_call"
+	default:
+		return false
 	}
 }

@@ -127,6 +127,9 @@ jwt:
 storage:
   workspace:
     backend: local
+# Agent-only session audit log; omitted also defaults to local.
+session_logging:
+  backend: local
 openai:
   api_key: "${OPENAI_API_KEY}"
   base_url: "${OPENAI_BASE_URL:https://llm.example.invalid/v1}"
@@ -205,6 +208,10 @@ Scheduler 当前对两个 main-service 连接使用同一 TLS 配置；根据现
 `openai.any_output_schema` 是 API/Agent 必须一致的布尔标志，默认 `false`；实际 `agents.confucius.output_schema` 和 `agents.subagent.output_schema` 仍只放在 Agent 配置中。任一 schema 非空时，两份配置都须设为 `true`，且数据库 `model_catalog_settings.default_reasoning_effort` 必须为 `none`；该交叉条件在模型快照启动校验时失败。API 据此在保存定时任务前拒绝非 `none` effort，与 Agent 执行准入保持一致。
 
 启用 schema 的旧部署必须补充该标志：Agent 启动会核对它是否匹配实际 schema，缺失或错误的值会使加载失败并指向 `openai.any_output_schema`。从无 schema 切换到有 schema（或反向切换）时，协调更新两份本地文件或 Data ID 并重启 API/Agent；只改变非空 schema 的内容、不改变其是否存在时，无需改变共享标志。未启用 schema 的旧配置无需新增该字段。回滚到不认识此 key 的旧二进制前，应从回滚配置中移除它。
+
+### 会话审计日志配置
+
+`session_logging` 是 Agent 独占配置，API 配置出现该节会拒绝加载。省略时默认 `local`；切换为 `doris` 前必须先完成 [session-audit-logging.md](session-audit-logging.md) 中的 Doris 4.1.0 建表、最小权限和 Redis 持久化准备。Nacos 只在启动时读取该节，修改后必须重启 Agent。回滚到不认识该节的旧二进制前，先从回滚 YAML 中移除 `session_logging`；Doris pending 的排空与恢复按运维文档执行。
 
 ## 发布、重启与回滚
 

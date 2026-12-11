@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool"
 	"golang.org/x/sync/errgroup"
@@ -252,6 +254,10 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		citeWithdrawalNoted = true
 		notice := Message{Role: "user", Content: citeSourcesWithdrawnInstruction}
 		round = append(round, notice)
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "hidden_instruction", Action: "append", Content: notice.Content,
+			TargetStart: len(round) - 1, TargetEnd: len(round) - 1,
+		})
 		// The live overlay carries the notice across mid-turn compaction,
 		// which rebuilds the round from durable rows alone.
 		liveMessages = append(liveMessages, notice)
@@ -373,6 +379,10 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			Role: "user", Content: artifactFormatCorrectionInstruction(mismatch.ExpectedExtension, inspection),
 		}
 		round = append(round, correction)
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "hidden_instruction", Action: "append", Content: correction.Content,
+			TargetStart: len(round) - 1, TargetEnd: len(round) - 1,
+		})
 		// Keep the hidden instruction in the turn-local live overlay so compaction
 		// candidates reserve its tokens and restored projections retain it.
 		liveMessages = append(liveMessages, correction)
@@ -382,6 +392,9 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	var capped bool // set when the loop exits by hitting the round cap (not via a natural break)
 
 	for i := 0; i < c.maxRounds; i++ {
+		ctx = sessionlog.WithScope(ctx, sessionlog.Scope{
+			Agent: c.Name(), AgentRunID: "root", RoundNo: i + 1, StepNo: i + 1,
+		})
 		select {
 		case <-ctx.Done():
 			return finalContent, total, buildBreakdown(byAgent, tmeta), ctx.Err()
@@ -390,7 +403,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 
 		req := LLMRequest{
 			Model:               c.turn.Model,
-			Messages:            withSystem(c.cfg.SystemPrompt, round),
+			Messages:            withSystemAudit(ctx, c.cfg.SystemPrompt, round),
 			MaxCompletionTokens: c.turn.MaxCompletionTokens,
 			Thinking:            c.turn.Thinking,
 			ReasoningEffort:     c.turn.ReasoningEffort,
@@ -441,7 +454,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		var assistantText string
 		boundary := len(round)
 		result, err := runLLMRoundControlled(ctx, c.client, hub, c.Name(), req, &round, c.turn.LengthContinue, c.cfg.Retry,
-			func(r []Message) []Message { return withSystem(c.cfg.SystemPrompt, r) },
+			func(r []Message) []Message { return withSystemAudit(ctx, c.cfg.SystemPrompt, r) },
 			// Intermediate tool dispatch can withdraw cite_sources; continuation
 			// requests must use the current list, not this round's initial copy.
 			func() []byte { return c.toolsJSON },
@@ -646,7 +659,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		tmeta.observeRoundCapped()
 		wrapReq := LLMRequest{
 			Model:               c.turn.Model,
-			Messages:            withSystem(c.cfg.SystemPrompt, round),
+			Messages:            withSystemAudit(ctx, c.cfg.SystemPrompt, round),
 			MaxCompletionTokens: c.turn.MaxCompletionTokens,
 			Thinking:            c.turn.Thinking,
 			ReasoningEffort:     c.turn.ReasoningEffort,
@@ -790,6 +803,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 type toolResult struct {
 	content      string
 	isError      bool
+	cause        error  // audit-only original failure; content remains unchanged
 	subUsage     *Usage // non-nil when this result came from a sub-agent run
 	subOwnUsage  *Usage // instance-direct usage for by_agent (differs from subUsage for subtrees)
 	subAgentName string // stable dynamic label ("" for registry tools)
@@ -842,11 +856,17 @@ func (c *Confucius) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub
 			continue
 		}
 		if c.userInteractionsEnabled && tc.Function.Name == ClarificationTool {
-			results[tc.ID] = c.dispatchClarificationCall(ctx, tc, hub, responseCallCount == 1)
+			audit := beginToolAudit(ctx, c.Name(), tc)
+			result := c.dispatchClarificationCall(ctx, tc, hub, responseCallCount == 1)
+			results[tc.ID] = result
+			audit.finish(ctx, result)
 			continue
 		}
 		if c.userInteractionsEnabled && tc.Function.Name == CiteSourcesTool {
-			results[tc.ID] = c.dispatchCiteSourcesCall(ctx, tc, hub)
+			audit := beginToolAudit(ctx, c.Name(), tc)
+			result := c.dispatchCiteSourcesCall(ctx, tc, hub)
+			results[tc.ID] = result
+			audit.finish(ctx, result)
 			continue
 		}
 		executionCalls = append(executionCalls, tc)
@@ -894,22 +914,26 @@ func (c *Confucius) dispatchUpdatePlanCalls(ctx context.Context, calls []ToolCal
 	if len(calls) > 1 {
 		msg := "update_plan: only one plan update is allowed per assistant round"
 		for _, tc := range calls {
-			results[tc.ID] = c.emitPreDispatchResult(ctx, hub, tc, toolResult{content: msg, isError: true})
+			audit := beginToolAudit(ctx, c.Name(), tc)
+			result := c.emitPreDispatchResult(ctx, hub, tc, toolResult{content: msg, isError: true, cause: errors.New(msg)})
+			results[tc.ID] = result
+			audit.finish(ctx, result)
 		}
 		return results
 	}
 
 	tc := calls[0]
+	audit := beginToolAudit(ctx, c.Name(), tc)
 	args, parseResult := parseUpdatePlanArgs(tc)
 	result := parseResult
 	if !result.isError {
 		snapshot, err := c.plan.update(args)
 		if err != nil {
-			result = toolResult{content: err.Error(), isError: true}
+			result = toolResult{content: err.Error(), isError: true, cause: err}
 		} else {
 			content, renderErr := snapshot.canonicalJSON()
 			if renderErr != nil {
-				result = toolResult{content: renderErr.Error(), isError: true}
+				result = toolResult{content: renderErr.Error(), isError: true, cause: renderErr}
 			} else {
 				result = toolResult{content: content, isError: false}
 				if !hub.SendCtx(ctx, stream.PlanUpdatedEvent(c.Name(), content, snapshot.Revision)) {
@@ -919,6 +943,7 @@ func (c *Confucius) dispatchUpdatePlanCalls(ctx context.Context, calls []ToolCal
 		}
 	}
 	results[tc.ID] = c.emitPreDispatchResult(ctx, hub, tc, result)
+	audit.finish(ctx, results[tc.ID])
 	return results
 }
 
@@ -988,6 +1013,10 @@ func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolC
 			ToolCallID: tc.ID,
 			Name:       tc.Function.Name,
 		})
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "tool_result", Action: "append", Content: result.content,
+			TargetStart: len(*round) - 1, TargetEnd: len(*round) - 1,
+		})
 	}
 	c.observeCiteSourcesRound(ctx, citeCalls, citeFailures)
 	return awaitingClarification
@@ -995,7 +1024,9 @@ func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolC
 
 // dispatchOne resolves a single tool_call. spawn_subagent is intercepted by the
 // turn-wide coordinator; all other names go through Confucius's registry.
-func (c *Confucius) dispatchOne(ctx context.Context, tc ToolCall, hub stream.EventHub, budget *retryBudget) toolResult {
+func (c *Confucius) dispatchOne(ctx context.Context, tc ToolCall, hub stream.EventHub, budget *retryBudget) (result toolResult) {
+	audit := beginToolAudit(ctx, c.Name(), tc)
+	defer func() { audit.finish(ctx, result) }()
 	if IsInvokeTool(tc.Function.Name) {
 		parent := spawnParent{agentName: c.Name(), registry: c.coordinator.rootRegistry, toolNames: c.coordinator.rootToolNames}
 		return c.coordinator.dispatch(ctx, tc, hub, budget, parent)
@@ -1050,7 +1081,7 @@ func (c *Confucius) dispatchRegistryTool(ctx context.Context, tc ToolCall, hub s
 	if c.toolRegistry == nil {
 		msg := fmt.Sprintf("tool %q not available: no tool registry", tc.Function.Name)
 		streamAgentError(hub, ctx, c.Name(), msg, "unknown_tool")
-		return toolResult{content: msg, isError: true}
+		return toolResult{content: msg, isError: true, cause: errors.New(msg)}
 	}
 	out, err := c.toolRegistry.Call(ctx, tc.Function.Name, json.RawMessage(tc.Function.Arguments))
 	// On a tool failure the status envelope (renderToolResult's
@@ -1061,7 +1092,7 @@ func (c *Confucius) dispatchRegistryTool(ctx context.Context, tc ToolCall, hub s
 	// double-display on reload (capability: tool-result-envelope).
 	rendered := renderToolResult(out, err)
 	c.sources.capture(tc, rendered)
-	return toolResult{content: rendered, isError: err != nil}
+	return toolResult{content: rendered, isError: err != nil, cause: err}
 }
 
 // withSystem prepends a system message to msgs iff prompt is non-empty.

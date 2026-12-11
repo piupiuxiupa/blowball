@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/lush/blowball/pkg/logger"
+	sessionmodel "github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/tool/websearch"
 )
 
@@ -57,26 +58,30 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 	var callID string
 	var seq int
 	start := time.Now()
-	if c.sink != nil {
-		callID, seq = newRawCall()
+	ctx, session := newSessionCapture(ctx, LLMRequest{Model: model, MaxCompletionTokens: 4096}, "responses", start, c.streamIdleTimeout)
+	if c.sink != nil || session != nil {
+		if c.sink != nil {
+			callID, seq = newRawCall()
+		}
 		raw, err := captureResponsesSearchRequestJSON(params)
 		if err != nil {
 			logger.FromContext(ctx).Warn("raw capture: render responses search request failed; skipping request row", zap.Error(err))
 		} else {
 			captureRaw(ctx, c.sink, callID, seq, 0, rawKindRequest, model, "", 0, 0, string(raw))
+			session.request(string(raw))
 		}
 	}
 
 	state := newResponsesStreamState(nil, nil)
 	captureError := func(callErr error) {
-		if c.sink == nil || callID == "" {
-			return
+		if c.sink != nil && callID != "" {
+			status, raw := rawCaptureErrorDetails(callErr)
+			captureRaw(ctx, c.sink, callID, seq, 1, rawKindError, model, "", status, time.Since(start), raw)
 		}
-		status, raw := rawCaptureErrorDetails(callErr)
-		captureRaw(ctx, c.sink, callID, seq, 1, rawKindError, model, "", status, time.Since(start), raw)
+		session.error(callErr, "", state.usage, state.usagePresent)
 	}
 	capturePartial := func() {
-		captureSearchResponse(ctx, c.sink, callID, seq, model, "incomplete", websearch.SearchResponse{}, state, time.Since(start), "", nil)
+		captureSearchResponse(ctx, c.sink, session, callID, seq, model, "incomplete", websearch.SearchResponse{}, state, time.Since(start), "", sessionmodel.SessionLogStatusCancelled, nil)
 	}
 	captureTerminalError := func(callErr error) {
 		response, err := aggregateResponsesSearch(state.terminal)
@@ -84,7 +89,7 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 			response = websearch.SearchResponse{SearchCount: completedResponsesSearchCount(state.terminal)}
 		}
 		status := strings.TrimPrefix(state.terminalIn, "response.")
-		captureSearchResponse(ctx, c.sink, callID, seq, model, status, response, state, time.Since(start), "", callErr)
+		captureSearchResponse(ctx, c.sink, session, callID, seq, model, status, response, state, time.Since(start), "", sessionmodel.SessionLogStatusFailed, callErr)
 	}
 
 	watchdog := newStreamIdleGuard(ctx, c.streamIdleTimeout)
@@ -100,7 +105,11 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 		}
 		frames++
 		watchdog.kick()
-		done, err := state.ingest(stream.Current())
+		current := stream.Current()
+		if responsesEventHasOutput(current) {
+			session.markOutput()
+		}
+		done, err := state.ingest(current)
 		if err != nil {
 			if state.terminalIn != "" {
 				captureTerminalError(err)
@@ -155,7 +164,7 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 		captureTerminalError(err)
 		return websearch.SearchResponse{}, err
 	}
-	captureSearchResponse(ctx, c.sink, callID, seq, model, "completed", response, state, time.Since(start), "stop", nil)
+	captureSearchResponse(ctx, c.sink, session, callID, seq, model, "completed", response, state, time.Since(start), "stop", sessionmodel.SessionLogStatusCompleted, nil)
 	return response, nil
 }
 
@@ -234,6 +243,7 @@ func aggregateResponsesSearch(terminal responses.Response) (websearch.SearchResp
 func captureSearchResponse(
 	ctx context.Context,
 	sink RawCaptureSink,
+	session *sessionCapture,
 	callID string,
 	seq int,
 	model, status string,
@@ -241,9 +251,10 @@ func captureSearchResponse(
 	state *responsesStreamState,
 	duration time.Duration,
 	finishReason string,
+	auditStatus sessionmodel.SessionLogRequestStatus,
 	captureErr error,
 ) {
-	if sink == nil || callID == "" {
+	if session == nil && (sink == nil || callID == "") {
 		return
 	}
 	raw := rawSearchResponse{
@@ -264,6 +275,13 @@ func captureSearchResponse(
 	encoded, err := json.Marshal(raw)
 	if err != nil {
 		return
+	}
+	if captureErr != nil {
+		session.error(captureErr, finishReason, state.usage, state.usagePresent)
+	} else {
+		session.response(LLMResponse{
+			FinishReason: finishReason, Content: response.Answer, Usage: state.usage,
+		}, string(encoded), auditStatus, state.usagePresent)
 	}
 	captureRaw(ctx, sink, callID, seq, 1, kind, model, finishReason, 0, duration, string(encoded))
 }

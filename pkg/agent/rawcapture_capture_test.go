@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/model"
-	"github.com/lush/blowball/pkg/trace"
 	"github.com/lush/blowball/pkg/tool/skill"
+	"github.com/lush/blowball/pkg/trace"
 )
 
 // fakeCaptureSink records every capture for assertions.
@@ -41,10 +41,13 @@ func (f *fakeCaptureSink) snapshot() []RawCaptureRecord {
 
 // newCapturingClient builds an OpenAIClient pointed at srv with sink attached.
 func newCapturingClient(sink *fakeCaptureSink, baseURL string) *OpenAIClient {
-	return &OpenAIClient{
+	client := &OpenAIClient{
 		client: openai.NewClient(option.WithAPIKey("test-key"), option.WithBaseURL(baseURL+"/v1")),
-		sink:   sink,
 	}
+	if sink != nil {
+		client.sink = sink
+	}
+	return client
 }
 
 // captureTestCtx returns a context decorated with the full attribution set.
