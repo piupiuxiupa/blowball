@@ -86,7 +86,7 @@ func (c *ResponsesClient) StreamChat(ctx context.Context, req LLMRequest, onToke
 			status, raw := rawCaptureErrorDetails(callErr)
 			captureRaw(ctx, c.sink, callID, seq, 1, rawKindError, req.Model, "", status, time.Since(start), raw)
 		}
-		session.error(callErr, "", state.usage, state.usagePresent)
+		session.error(callErr, "", state.usage, state.usagePresent, "")
 	}
 
 	watchdog := newStreamIdleGuard(ctx, c.streamIdleTimeout)

@@ -14,6 +14,7 @@ import (
 
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/tool"
 	"github.com/lush/blowball/pkg/tool/websearch"
 )
@@ -129,6 +130,9 @@ func TestResponsesSearchSessionCaptureWithoutLegacySink(t *testing.T) {
 		responsesSearchMessage("msg-final", "final answer"),
 	}))
 	ctx, sink := withSessionRecorder(t.Context())
+	ctx = sessionlog.WithScope(ctx, sessionlog.Scope{
+		Agent: "Confucius", AgentRunID: "root-run", ParentRunID: "parent-run",
+	})
 	client := newResponsesTestClient(gateway, nil, 0)
 
 	response, err := client.Search(ctx, "deepseek", "user query")
@@ -145,8 +149,11 @@ func TestResponsesSearchSessionCaptureWithoutLegacySink(t *testing.T) {
 	require.NotNil(t, request.CallSeq)
 	require.NotNil(t, terminal.CallSeq)
 	assert.Equal(t, *request.CallSeq, *terminal.CallSeq)
-	assert.Equal(t, websearch.Name, request.Agent)
-	assert.Equal(t, websearch.Name, terminal.Agent)
+	for _, event := range events {
+		assert.Equal(t, websearch.Name, event.Agent)
+		assert.Equal(t, "root-run", event.AgentRunID)
+		assert.Equal(t, "parent-run", event.ParentRunID)
+	}
 	assert.Equal(t, "responses", terminal.Protocol)
 	assert.Contains(t, request.RequestJSON, "user query")
 	assert.Equal(t, model.SessionLogStatusCompleted, terminal.RequestStatus)
@@ -228,6 +235,30 @@ func TestResponsesClient_SearchRejectsFailedSuccessConditions(t *testing.T) {
 			assert.Zero(t, response.SearchCount)
 		})
 	}
+}
+
+func TestResponsesSearchSessionCaptureFailureRetainsTerminalPayload(t *testing.T) {
+	gateway := newResponsesGateway(t, responsesTerminalEvent("failed", []any{
+		responsesSearchCall("ws-1", "completed", "actual query", "https://example.com/source"),
+	}))
+	ctx, sink := withSessionRecorder(t.Context())
+	client := newResponsesTestClient(gateway, nil, 0)
+
+	_, err := client.Search(ctx, "deepseek", "query")
+	require.ErrorContains(t, err, "provider failed")
+
+	events := sink.Events()
+	require.Len(t, events, 2)
+	terminal := events[1]
+	assert.Equal(t, model.SessionLogEventLLMError, terminal.EventType)
+	assert.Equal(t, model.SessionLogStatusFailed, terminal.RequestStatus)
+	var payload rawSearchResponse
+	require.NoError(t, json.Unmarshal([]byte(terminal.ResponseJSON), &payload))
+	assert.Equal(t, "failed", payload.Status)
+	assert.Equal(t, 1, payload.SearchCount)
+	assert.Contains(t, payload.Error, "provider failed")
+	require.NotNil(t, payload.Usage)
+	assert.Equal(t, 16, payload.Usage.TotalTokens)
 }
 
 func TestResponsesSearch_TerminalFailureCaptureRetainsUsageAndSearchCount(t *testing.T) {

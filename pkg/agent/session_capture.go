@@ -71,7 +71,7 @@ func (c *sessionCapture) response(resp LLMResponse, raw string, status model.Ses
 }
 
 // error records a provider/protocol/watchdog failure with its unabridged body.
-func (c *sessionCapture) error(callErr error, finishReason string, usage Usage, usagePresent bool) {
+func (c *sessionCapture) error(callErr error, finishReason string, usage Usage, usagePresent bool, responseJSON string) {
 	if c == nil {
 		return
 	}
@@ -85,6 +85,7 @@ func (c *sessionCapture) error(callErr error, finishReason string, usage Usage, 
 		event.RequestStatus = model.SessionLogStatusCancelled
 	}
 	event.FinishReason = finishReason
+	event.ResponseJSON = responseJSON
 	event.HTTPStatus = new(httpStatus)
 	event.ErrorMessage = raw
 	event.ToolCallCount = new(0)

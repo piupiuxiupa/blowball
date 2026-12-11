@@ -15,6 +15,7 @@ import (
 
 	"github.com/lush/blowball/pkg/logger"
 	sessionmodel "github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/sessionlog"
 	"github.com/lush/blowball/pkg/tool/websearch"
 )
 
@@ -39,6 +40,7 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 		return websearch.SearchResponse{}, fmt.Errorf("responses client: nil receiver")
 	}
 	ctx = WithAgentName(ctx, websearch.Name)
+	ctx = sessionlog.WithAgent(ctx, websearch.Name)
 	input := responses.ResponseInputItemParamOfInputMessage(
 		responses.ResponseInputMessageContentListParam{responses.ResponseInputContentParamOfInputText(query)},
 		"user",
@@ -78,7 +80,7 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 			status, raw := rawCaptureErrorDetails(callErr)
 			captureRaw(ctx, c.sink, callID, seq, 1, rawKindError, model, "", status, time.Since(start), raw)
 		}
-		session.error(callErr, "", state.usage, state.usagePresent)
+		session.error(callErr, "", state.usage, state.usagePresent, "")
 	}
 	capturePartial := func() {
 		captureSearchResponse(ctx, c.sink, session, callID, seq, model, "incomplete", websearch.SearchResponse{}, state, time.Since(start), "", sessionmodel.SessionLogStatusCancelled, nil)
@@ -277,7 +279,7 @@ func captureSearchResponse(
 		return
 	}
 	if captureErr != nil {
-		session.error(captureErr, finishReason, state.usage, state.usagePresent)
+		session.error(captureErr, finishReason, state.usage, state.usagePresent, string(encoded))
 	} else {
 		session.response(LLMResponse{
 			FinishReason: finishReason, Content: response.Answer, Usage: state.usage,

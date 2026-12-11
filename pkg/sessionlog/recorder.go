@@ -316,6 +316,14 @@ func WithScope(ctx context.Context, scope Scope) context.Context {
 	return context.WithValue(ctx, scopeContextKey{}, scope)
 }
 
+// WithAgent preserves the current execution scope while overriding agent
+// attribution for an internal call such as the web_search sidecar.
+func WithAgent(ctx context.Context, agent string) context.Context {
+	scope := scopeFromContext(ctx)
+	scope.Agent = agent
+	return WithScope(ctx, scope)
+}
+
 // WithPurpose preserves the current execution scope while classifying the next
 // LLM call. Protocol clients inherit this purpose when they begin a call.
 func WithPurpose(ctx context.Context, purpose model.SessionLogPurpose) context.Context {

@@ -354,7 +354,7 @@ func (c *OpenAIClient) StreamChat(ctx context.Context, req LLMRequest, onToken f
 			httpStatus, rawBody := rawCaptureErrorDetails(err)
 			c.capture(ctx, callID, seq, 1, rawKindError, req.Model, finish, httpStatus, time.Since(start), rawBody)
 		}
-		session.error(err, finish, resp.Usage, usagePresent)
+		session.error(err, finish, resp.Usage, usagePresent, "")
 	}
 
 	for stream.Next() {
