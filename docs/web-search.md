@@ -26,7 +26,7 @@ tools:
 
 The model uses its dedicated `base_url`/`api_key` pair when configured. Otherwise the existing user-token/global-key rules apply, without cross-connection fallback. `tools.timeouts.web_search`, turn cancellation, and shutdown cancel the provider stream.
 
-Publish the complete configuration through the normal local-file or Nacos path and restart every Agent replica. There is no hot reload, database migration, or new HTTP API. To roll back, remove `web_search` from `agents.*.tools` or set `tools.web_search.enabled: false`, then restart. Existing ordinary tool-call history remains readable.
+Publish the complete configuration through the normal local-file or Nacos path and restart every Agent replica. There is no hot reload, database migration, or new HTTP API. To roll back, first remove `web_search` from every `agents.*.tools` list, then set `tools.web_search.enabled: false`, publish the resulting complete configuration, and restart every Agent replica. Never disable the tool while an Agent still references it: disabling stops registration, and the remaining reference makes Agent construction fail with an unknown-tool error. Existing ordinary tool-call history remains readable.
 
 ## Request and result boundaries
 

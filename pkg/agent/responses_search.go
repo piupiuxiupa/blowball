@@ -28,6 +28,7 @@ type rawSearchResponse struct {
 	Searches    []websearch.Search `json:"searches,omitempty"`
 	SearchCount int                `json:"search_count,omitzero"`
 	Usage       *rawCaptureUsage   `json:"usage,omitempty"`
+	Error       string             `json:"error,omitempty"`
 }
 
 // Search performs one independent Responses-native web search. No main-session
@@ -75,7 +76,15 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 		captureRaw(ctx, c.sink, callID, seq, 1, rawKindError, model, "", status, time.Since(start), raw)
 	}
 	capturePartial := func() {
-		captureSearchResponse(ctx, c.sink, callID, seq, model, "incomplete", websearch.SearchResponse{}, state, time.Since(start), "")
+		captureSearchResponse(ctx, c.sink, callID, seq, model, "incomplete", websearch.SearchResponse{}, state, time.Since(start), "", nil)
+	}
+	captureTerminalError := func(callErr error) {
+		response, err := aggregateResponsesSearch(state.terminal)
+		if err != nil {
+			response = websearch.SearchResponse{SearchCount: completedResponsesSearchCount(state.terminal)}
+		}
+		status := strings.TrimPrefix(state.terminalIn, "response.")
+		captureSearchResponse(ctx, c.sink, callID, seq, model, status, response, state, time.Since(start), "", callErr)
 	}
 
 	watchdog := newStreamIdleGuard(ctx, c.streamIdleTimeout)
@@ -93,7 +102,11 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 		watchdog.kick()
 		done, err := state.ingest(stream.Current())
 		if err != nil {
-			captureError(err)
+			if state.terminalIn != "" {
+				captureTerminalError(err)
+			} else {
+				captureError(err)
+			}
 			return websearch.SearchResponse{}, err
 		}
 		if done {
@@ -133,16 +146,16 @@ func (c *ResponsesClient) Search(ctx context.Context, model, query string) (webs
 	}
 	if state.terminalIn != "response.completed" {
 		err := fmt.Errorf("responses client: search response %s", strings.TrimPrefix(state.terminalIn, "response."))
-		captureError(err)
+		captureTerminalError(err)
 		return websearch.SearchResponse{}, err
 	}
 
 	response, err := aggregateResponsesSearch(state.terminal)
 	if err != nil {
-		captureError(err)
+		captureTerminalError(err)
 		return websearch.SearchResponse{}, err
 	}
-	captureSearchResponse(ctx, c.sink, callID, seq, model, "completed", response, state, time.Since(start), "stop")
+	captureSearchResponse(ctx, c.sink, callID, seq, model, "completed", response, state, time.Since(start), "stop", nil)
 	return response, nil
 }
 
@@ -171,6 +184,16 @@ func responsesSearchQuery(action responses.ResponseOutputItemUnionAction) string
 		return strings.Join(queries, "\n")
 	}
 	return action.Query
+}
+
+func completedResponsesSearchCount(terminal responses.Response) int {
+	count := 0
+	for _, item := range terminal.Output {
+		if item.Type == "web_search_call" && item.Status == "completed" && item.Action.Type == "search" {
+			count++
+		}
+	}
+	return count
 }
 
 func aggregateResponsesSearch(terminal responses.Response) (websearch.SearchResponse, error) {
@@ -218,6 +241,7 @@ func captureSearchResponse(
 	state *responsesStreamState,
 	duration time.Duration,
 	finishReason string,
+	captureErr error,
 ) {
 	if sink == nil || callID == "" {
 		return
@@ -225,6 +249,11 @@ func captureSearchResponse(
 	raw := rawSearchResponse{
 		ID: state.responseID, Object: "response", Status: status, Model: model,
 		Answer: response.Answer, Searches: response.Searches, SearchCount: response.SearchCount,
+	}
+	kind := rawKindResponse
+	if captureErr != nil {
+		raw.Error = captureErr.Error()
+		kind = rawKindError
 	}
 	if state.usage.TotalTokens > 0 {
 		raw.Usage = &rawCaptureUsage{
@@ -236,5 +265,5 @@ func captureSearchResponse(
 	if err != nil {
 		return
 	}
-	captureRaw(ctx, sink, callID, seq, 1, rawKindResponse, model, finishReason, 0, duration, string(encoded))
+	captureRaw(ctx, sink, callID, seq, 1, kind, model, finishReason, 0, duration, string(encoded))
 }

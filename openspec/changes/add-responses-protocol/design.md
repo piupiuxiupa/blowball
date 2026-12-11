@@ -61,7 +61,7 @@ Resolver 为所有目录条目保存协议，而不仅仅为具有专属 `base_u
 - user 文本映射为 `input_text`，当前 turn 图片映射为 base64 `input_image`；raw capture 仍使用结构化图片脱敏占位。
 - assistant 正文映射为 assistant output message；其 `ToolCalls` 依次展开为 `function_call` items。
 - 内部 role=`tool` 消息映射为 `function_call_output`，`ToolCallID` 对应上一轮的 `call_id`，正文作为字符串 output。
-- Chat 形态的 `{"type":"function","function":{...}}` 工具定义转换为 Responses 平铺的 `{"type":"function","name":...,"description":...,"parameters":...}`；本变更的 `StreamChat` 不接受其他工具类型。
+- Chat 形态的 `{"type":"function","function":{...}}` 工具定义转换为 Responses 平铺的 `{"type":"function","name":...,"description":...,"parameters":...}`；源定义未声明 `strict` 时显式发送 `strict:false`，仅保留显式 `true` 的严格模式，避免 Responses 缺省严格校验改变普通工具的可选字段契约；本变更的 `StreamChat` 不接受其他工具类型。
 - `MaxCompletionTokens` 映射为 `max_output_tokens`；thinking 家族的 effort 映射为 Responses `reasoning.effort`，非 thinking 家族不发送 reasoning 参数。
 - 现有 `ResponseFormat` JSON Schema 映射为 Responses `text.format`；映射失败按现有参数错误路径返回，不静默降级为自由文本。
 

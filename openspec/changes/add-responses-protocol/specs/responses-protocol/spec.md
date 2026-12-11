@@ -4,7 +4,7 @@
 
 当实际模型解析为 `responses` 协议时，共享 LLM 调用 SHALL 通过 OpenAI Responses API 发起流式请求，并在 adapter 边界把内部请求转换为 Responses wire shape。首个 system/developer 提示 SHALL 映射为 `instructions`；user 文本与当前 turn 图片 SHALL 分别映射为 `input_text` 与 `input_image`；assistant 正文与工具调用 SHALL 保持原有顺序；内部逻辑输出配额 SHALL 映射为 `max_output_tokens`。
 
-Chat Completions 的嵌套 function tool 定义 SHALL 转换为 Responses 平铺的 `type=function`、`name`、`description`、`parameters` 结构。thinking 家族的解析 effort SHALL 映射为 Responses reasoning effort，非 thinking 家族 SHALL NOT 发送 reasoning 参数。已有结构化输出请求 SHALL 映射为 Responses `text.format`，映射失败 SHALL 显式报错且不得静默退化为自由文本。该 `StreamChat` 路径 SHALL 拒绝除 function 外的工具类型，不得把内部 Chat wire JSON 原样透传。
+Chat Completions 的嵌套 function tool 定义 SHALL 转换为 Responses 平铺的 `type=function`、`name`、`description`、`parameters` 结构。源定义未声明 `strict` 时 SHALL 显式发送 `strict:false`，显式 `true` SHALL 保留，避免 Responses 缺省严格校验改变普通工具的可选字段契约。thinking 家族的解析 effort SHALL 映射为 Responses reasoning effort，非 thinking 家族 SHALL NOT 发送 reasoning 参数。已有结构化输出请求 SHALL 映射为 Responses `text.format`，映射失败 SHALL 显式报错且不得静默退化为自由文本。该 `StreamChat` 路径 SHALL 拒绝除 function 外的工具类型，不得把内部 Chat wire JSON 原样透传。
 
 #### Scenario: 文本、图片和输出配额进入 Responses 请求
 

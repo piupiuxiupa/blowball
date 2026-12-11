@@ -170,10 +170,14 @@ func parseResponsesTools(raw []byte) ([]responses.ToolUnionParam, error) {
 		if definition.Name == "" {
 			return nil, fmt.Errorf("tool %d: function name is required", i)
 		}
+		strict := definition.Strict
+		if !strict.Valid() {
+			strict = openai.Bool(false)
+		}
 		tools = append(tools, responses.ToolUnionParam{OfFunction: &responses.FunctionToolParam{
 			Name:        definition.Name,
 			Description: definition.Description,
-			Strict:      definition.Strict,
+			Strict:      strict,
 			Parameters:  map[string]any(definition.Parameters),
 		}})
 	}

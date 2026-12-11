@@ -96,7 +96,7 @@ Sidecar 可以复用 Responses SSE transport 和 idle watchdog，但不向主 tu
 
 ### D6：沿用普通工具生命周期与观测，不扩大持久化面
 
-`web_search` 使用现有 tool_call/tool_result、标准 status envelope、并行工具执行、round cap 和历史工具对回放，不新增 SSE 或消息类型。Raw capture 以 `web_search` 作为 sidecar agent 标签记录实际 Responses 请求与终态，包含 search usage；API key、Authorization header 和 URL userinfo 不进入日志或工具结果。
+`web_search` 使用现有 tool_call/tool_result、标准 status envelope、并行工具执行、round cap 和历史工具对回放，不新增 SSE 或消息类型。Raw capture 以 `web_search` 作为 sidecar agent 标签记录实际 Responses 请求与终态，包含 search usage；failed/incomplete 仍按工具错误返回，但 `kind=error` 的结构化 raw payload 同时保留错误、供应商 status、usage 和实际 completed search_count，即使最终 answer 缺失也不丢弃已收到成本。API key、Authorization header 和 URL userinfo 不进入日志或工具结果。
 
 Sidecar usage 首版不并入主 turn 的 `done.usage` / `turn_usage`，因为 registry tools 当前没有 usage 回传通道；该 exclusion 必须在运行文档中明确，避免把 turn usage 误解为包含全部副驾成本。
 
@@ -127,7 +127,7 @@ Sidecar usage 首版不并入主 turn 的 `done.usage` / `turn_usage`，因为 r
 2. 在 Agent 配置启用 `tools.web_search` 并设置 model，在目标 agents 的 tools 中授权 `web_search`；建议同时配置 `tools.timeouts.web_search: 90s`。
 3. 按配置来源更新本地文件或 Nacos，并重启 Agent 副本；无需新增数据库 migration。
 4. 执行 fake 集成测试和一次真实搜索，检查普通工具事件、sources、raw capture 与 turn usage exclusion。
-5. 回滚时从 agents.tools 移除 `web_search` 或设置 enabled=false 并重启；主模型协议无需回滚，历史中的普通工具对仍可按现有规则读取。
+5. 回滚时先从所有 agents.tools 移除 `web_search`，再设置 enabled=false，发布完整配置并重启 Agent 副本；不得在仍有引用时单独禁用，否则工具不再注册并会按未知工具路径构建失败。主模型协议无需回滚，历史中的普通工具对仍可按现有规则读取。
 
 ## Open Questions
 

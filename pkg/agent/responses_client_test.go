@@ -164,6 +164,38 @@ func TestResponsesClient_RequestConversionAndTextStreaming(t *testing.T) {
 	}
 }
 
+func TestResponsesClient_ToolStrictMode(t *testing.T) {
+	tests := []struct {
+		name   string
+		strict string
+		want   bool
+	}{
+		{name: "unspecified defaults to non-strict", want: false},
+		{name: "explicit true is preserved", strict: `,"strict":true`, want: true},
+		{name: "explicit false is preserved", strict: `,"strict":false`, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gateway := newResponsesGateway(t, responsesTerminalEvent("completed", []any{}))
+			client := newResponsesTestClient(gateway, nil, 0)
+			tools := []byte(`[{"type":"function","function":{"name":"scheduled_task_update","description":"update only supplied fields"` + tt.strict + `,"parameters":{"type":"object","properties":{"status":{"type":"string"}},"required":[]}}}]`)
+
+			_, err := client.StreamChat(t.Context(), LLMRequest{Model: "deepseek", Tools: tools}, nil, nil)
+			require.NoError(t, err)
+
+			body := decodeResponsesRequest(t, gateway.nextRequest(t))
+			wireTools, ok := body["tools"].([]any)
+			require.True(t, ok)
+			require.Len(t, wireTools, 1)
+			function, ok := wireTools[0].(map[string]any)
+			require.True(t, ok)
+			strict, ok := function["strict"].(bool)
+			require.True(t, ok, "strict must be sent explicitly")
+			assert.Equal(t, tt.want, strict)
+		})
+	}
+}
+
 func TestResponsesClient_StatelessToolReplay(t *testing.T) {
 	gateway := newResponsesGateway(t, responsesTerminalEvent("completed", []any{}))
 	client := newResponsesTestClient(gateway, nil, 0)

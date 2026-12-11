@@ -187,6 +187,75 @@ func TestResponsesClient_SearchRejectsFailedSuccessConditions(t *testing.T) {
 	}
 }
 
+func TestResponsesSearch_TerminalFailureCaptureRetainsUsageAndSearchCount(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  string
+		output  []any
+		wantErr string
+	}{
+		{
+			name:   "incomplete",
+			status: "incomplete",
+			output: []any{
+				responsesSearchCall("ws-1", "completed", "actual query", "https://example.com/source"),
+				responsesSearchMessage("msg-partial", "partial answer"),
+			},
+			wantErr: "incomplete",
+		},
+		{
+			name:   "failed without final answer",
+			status: "failed",
+			output: []any{
+				responsesSearchCall("ws-1", "completed", "actual query", "https://example.com/source"),
+			},
+			wantErr: "provider failed",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gateway := newResponsesGateway(t, responsesTerminalEvent(tt.status, tt.output))
+			sink := &fakeCaptureSink{}
+			client := newResponsesTestClient(gateway, sink, 0)
+
+			response, err := client.Search(t.Context(), "deepseek", "query")
+			require.Error(t, err)
+			assert.ErrorContains(t, err, tt.wantErr)
+			assert.Empty(t, response.Answer)
+			assert.Nil(t, response.Searches)
+			assert.Zero(t, response.SearchCount)
+
+			records := sink.snapshot()
+			require.Len(t, records, 2)
+			assert.Equal(t, rawKindRequest, records[0].Kind)
+			assert.Equal(t, rawKindError, records[1].Kind)
+			assert.Equal(t, records[0].CallID, records[1].CallID)
+			assert.Equal(t, records[0].Seq, records[1].Seq)
+
+			var captured struct {
+				Status      string `json:"status"`
+				Error       string `json:"error"`
+				SearchCount int    `json:"search_count"`
+				Usage       *struct {
+					InputTokens     int `json:"prompt_tokens"`
+					OutputTokens    int `json:"completion_tokens"`
+					TotalTokens     int `json:"total_tokens"`
+					ReasoningTokens int `json:"reasoning_tokens"`
+				} `json:"usage"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(records[1].Raw), &captured))
+			assert.Equal(t, tt.status, captured.Status)
+			assert.Contains(t, captured.Error, tt.wantErr)
+			assert.Equal(t, 1, captured.SearchCount)
+			require.NotNil(t, captured.Usage)
+			assert.Equal(t, 11, captured.Usage.InputTokens)
+			assert.Equal(t, 5, captured.Usage.OutputTokens)
+			assert.Equal(t, 16, captured.Usage.TotalTokens)
+			assert.Equal(t, 3, captured.Usage.ReasoningTokens)
+		})
+	}
+}
+
 func callResponsesSearchWithGuard(t *testing.T, client *ResponsesClient, ctx context.Context) (websearch.SearchResponse, error) {
 	t.Helper()
 	type result struct {
