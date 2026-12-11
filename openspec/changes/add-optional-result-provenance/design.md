@@ -74,6 +74,8 @@ root Run 仅在该开关为 true 时创建 `sourceLedger`、初始化失败预�
 
 保留独立 `tool_call_id` 是因为 `anchor_mcp` 只编码 server/tool，无法区分同一工具在当前 Run 的多次成功调用。歧义错误继续列出候选真实 ID；模型不得把占位符、工具名或 cite_sources 自身调用 ID 当作来源 ID。
 
+候选目标必须是无歧义的规范身份。MCP server/tool 在 `url.PathEscape` 之后还把每个 `_` 编码为 `%5F`，因此原始 `__` 只可能是 server/tool 分隔符；解析器拒绝仍含多个或重叠双下划线的候选，再对两个组件做 `PathUnescape`。单下划线的非规范候选仍可理解，但模型必须使用成功结果中的规范链接。前端现有 `decodeURIComponent` 能直接还原 `%5F`。
+
 ### D5：来源匹配仍由真实台账决定，工具只做确定性证明
 
 解析候选目标得到引用身份：
@@ -81,6 +83,8 @@ root Run 仅在该开关为 true 时创建 `sourceLedger`、初始化失败预�
 - `anchor_mcp:mcp__<server>__<tool>` 解码为 MCP server 和 tools[] 中的完整注册工具名，包括 operator prefix。
 - http(s) 目标作为 internet 来源，允许匹配 webfetch 的请求 URL 或最终 URL；成功输出仍使用最终 URL。
 - 其他 scheme、空 server/tool、非法百分号编码、URL userinfo 和不存在的目标均拒绝。
+
+internet 身份比较前，候选 URL 与台账的请求/最终 URL 都经过同一个 `escapeMarkdownLinkTarget`，使原始括号与候选的 `%28`/`%29` 表达等价，同时保留已有百分号编码，不把 `%2F` 等有语义保留字解码成其他 URL。输出目标仍取匹配记录的最终 URL。
 
 随后复用当前 Run 台账：先按可选 `tool_call_id` 和来源身份筛选，再要求恰好一条成功记录的解码文本逐字包含解码后的 label。`web_search` 结果仍不进入台账；需要网页引用时必须先 `webfetch`。spill preview、webfetch digest/truncation 和失败结果的既有边界不变。
 

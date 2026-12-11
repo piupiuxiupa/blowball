@@ -376,13 +376,13 @@ func TestRenderCitationMarkdown(t *testing.T) {
 			name:    "user MCP",
 			request: citationRequest{content: "99.95%", kind: provenanceTypeMCP},
 			record:  provenanceSourceRecord{kind: provenanceTypeMCP, mcpServer: "gildata", mcpTool: "query_service"},
-			want:    "[99.95%](anchor_mcp:mcp__gildata__query_service)",
+			want:    "[99.95%](anchor_mcp:mcp__gildata__query%5Fservice)",
 		},
 		{
 			name:    "operator MCP keeps registered prefix",
 			request: citationRequest{content: "42", kind: provenanceTypeMCP},
 			record:  provenanceSourceRecord{kind: provenanceTypeMCP, mcpServer: "calc", mcpTool: "remote_add"},
-			want:    "[42](anchor_mcp:mcp__calc__remote_add)",
+			want:    "[42](anchor_mcp:mcp__calc__remote%5Fadd)",
 		},
 		{
 			name:    "internet uses final URL",
@@ -649,7 +649,7 @@ func TestConfucius_ResultProvenanceEndToEnd(t *testing.T) {
 				"content": []map[string]any{{"type": "text", "text": "sum is 42"}},
 			},
 			citationArgs: `{"citations":[{"markdown":"[42](anchor_mcp:mcp__calc__remote_add)"}]}`,
-			wantMarkdown: "[42](anchor_mcp:mcp__calc__remote_add)",
+			wantMarkdown: "[42](anchor_mcp:mcp__calc__remote%5Fadd)",
 		},
 		{
 			name:     "webfetch redirect",

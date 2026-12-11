@@ -264,6 +264,7 @@ func TestRenderSystemPrompt_SourceCitationsOptIn(t *testing.T) {
 	for _, rule := range []string{
 		"[exact source value](anchor_mcp:mcp__<server>__<tool>)",
 		"[exact source value](<fetched URL>)",
+		"percent-encode every underscore in server and tool as %5F",
 		"Copy each link label verbatim",
 		"rounded or converted values",
 		"tool_call_id",

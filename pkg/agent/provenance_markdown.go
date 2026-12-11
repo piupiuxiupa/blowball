@@ -8,6 +8,13 @@ import (
 
 const anchorMCPPrefix = "anchor_mcp:mcp__"
 
+// escapeMCPAnchorComponent makes the double-underscore separator unambiguous.
+// PathEscape deliberately leaves '_' alone, so encode it after path escaping;
+// the frontend's decodeURIComponent and our PathUnescape both restore it.
+func escapeMCPAnchorComponent(value string) string {
+	return strings.ReplaceAll(url.PathEscape(value), "_", "%5F")
+}
+
 // parseCitationMarkdown parses exactly one inline Markdown link. The decoded
 // label is the evidence value; the target supplies only a candidate identity,
 // which the current-Run ledger must still prove.
@@ -28,6 +35,9 @@ func parseCitationMarkdown(raw string) (citationRequest, error) {
 	}
 
 	if payload, ok := strings.CutPrefix(target, anchorMCPPrefix); ok {
+		if strings.Count(payload, "__") != 1 || strings.Contains(payload, "___") {
+			return citationRequest{}, errors.New("ambiguous anchor_mcp target: percent-encode every underscore in server and tool as %5F so __ is only the separator")
+		}
 		serverRaw, toolRaw, found := strings.Cut(payload, "__")
 		if !found {
 			return citationRequest{}, errors.New("anchor_mcp target must be anchor_mcp:mcp__<server>__<tool>")
@@ -105,4 +115,3 @@ func splitCitationMarkdownLink(raw string) (string, string, error) {
 func markdownEscapable(c byte) bool {
 	return c >= '!' && c <= '/' || c >= ':' && c <= '@' || c >= '[' && c <= '`' || c >= '{' && c <= '~'
 }
-

@@ -20,6 +20,7 @@ const (
 		"Before writing the final answer, submit citations as objects containing markdown and, only when needed to disambiguate repeated source calls, tool_call_id. " +
 		"Each markdown value must be exactly one link: [exact source value](anchor_mcp:mcp__<server>__<tool>) for MCP, or [exact source value](<fetched URL>) for a webpage. " +
 		"Copy the label verbatim from that source as one atomic number, date, name, term, or URL; never change digits, precision, units, spelling, or wording, and never submit your own prose, calculations, conversions, or rounded values. " +
+		"In anchor_mcp targets, percent-encode every underscore in server and tool as %5F so the __ separator is unambiguous. " +
 		"The tool only verifies link syntax, the real current-turn source, and exact containment of the decoded label. Do not cite historical turns, sub-agent-internal calls, or a source produced in the same assistant round. " +
 		"After successful validation, write the final answer yourself and insert each returned markdown value verbatim; never alter its link target or use a failed or unverified candidate. " +
 		"If a call fails, fix the reported problem and retry once; if it fails again, continue without that citation and never repeat a failed call unchanged."
@@ -266,7 +267,8 @@ func (r provenanceSourceRecord) matchesIdentity(request citationRequest) bool {
 	case provenanceTypeMCP:
 		return r.mcpServer == request.mcpServer && r.mcpTool == request.mcpTool
 	case provenanceTypeInternet:
-		return r.requestedURL == request.url || r.finalURL == request.url
+		candidate := escapeMarkdownLinkTarget(request.url)
+		return escapeMarkdownLinkTarget(r.requestedURL) == candidate || escapeMarkdownLinkTarget(r.finalURL) == candidate
 	default:
 		return false
 	}
@@ -327,7 +329,7 @@ func renderCitationMarkdown(
 	var target string
 	switch record.kind {
 	case provenanceTypeMCP:
-		target = "anchor_mcp:mcp__" + url.PathEscape(record.mcpServer) + "__" + url.PathEscape(record.mcpTool)
+		target = "anchor_mcp:mcp__" + escapeMCPAnchorComponent(record.mcpServer) + "__" + escapeMCPAnchorComponent(record.mcpTool)
 	case provenanceTypeInternet:
 		if err := validateInternetCitationURL(record.finalURL); err != nil {
 			return "", fmt.Errorf("invalid source final url: %w", err)

@@ -137,6 +137,18 @@
 - **WHEN** 一次 webfetch 从原 URL 跳转到最终 URL，模型使用其中任一 URL 生成候选链接
 - **THEN** 工具可以定位该次调用，但成功结果中的 Markdown 始终使用最终 URL
 
+候选与台账的 internet URL SHALL 在比较前使用同一个 Markdown 目标安全规范化，使台账原始 URL 中的括号与候选的 `%28`/`%29` 表达可以匹配，且已有百分号编码不得被二次编码。MCP 的规范目标 SHALL 将 server/tool 中每个 `_` 编码为 `%5F`，使原始 `__` 只作为分隔符；含多个或重叠原始双下划线的歧义候选 SHALL 被拒绝并提示编码方式，解码后的 server/tool 再与台账匹配。
+
+#### Scenario: 含括号的网页 URL 编码后可验证
+
+- **WHEN** 本轮 webfetch 的请求和最终 URL 均为 `https://example.com/report(2026)`，模型提交 `[原始值](https://example.com/report%282026%29)` 并可附带真实 tool_call_id
+- **THEN** 工具能匹配该来源，成功结果保留最终 URL 的 `%28`/`%29` 安全编码，不因原始/编码形式不同而拒绝
+
+#### Scenario: MCP 下划线与分隔符无损往返
+
+- **WHEN** 真实来源身份分别为 `data__prod/lookup`、`data_/lookup` 或 `data/remote__add`
+- **THEN** 规范目标分别使用 `data%5F%5Fprod__lookup`、`data%5F__lookup`、`data__remote%5F%5Fadd`，解析后恢复原始 server/tool 并能匹配台账
+
 ### Requirement: 解码后精确包含校验与单次调用原子性
 
 系统 SHALL 在候选 Markdown 解码后的 label 与工具 envelope、来源结构解码后的实际文本之间执行精确包含校验，SHALL NOT 直接对 JSON 或 Markdown 转义后的序列化整串匹配。系统 SHALL NOT 用模糊匹配、释义、翻译、单位换算、数值舍入、额外 LLM 调用或自然语言推理代替包含证明，也 SHALL NOT 为验证引用重新执行工具或发起网络请求。
@@ -186,7 +198,7 @@ MCP 的 `markdown` SHALL 为 `[原始值](anchor_mcp:mcp__<server>__<tool>)`，�
 #### Scenario: operator MCP 保留注册工具名
 
 - **WHEN** operator MCP server 为 calc、配置 prefix 为 remote_、实际 tools[] 名称为 remote_add
-- **THEN** 成功 anchor 使用 `anchor_mcp:mcp__calc__remote_add`，不擅自剥离 prefix 或猜测远端工具名
+- **THEN** 成功 anchor 使用 `anchor_mcp:mcp__calc__remote%5Fadd`，不擅自剥离 prefix 或猜测远端工具名
 
 #### Scenario: 特殊字符不破坏 Markdown
 

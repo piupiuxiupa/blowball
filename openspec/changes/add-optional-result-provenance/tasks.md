@@ -25,6 +25,8 @@
 - [x] 4.4 保留单次调用原子性和分类错误，成功后按输入顺序返回 `content` / `markdown` / `verified:true` / 实际 `tool_call_id`；用真实来源记录和统一 renderer 安全重建 Markdown，不改变原始值的显示形式。
 - [x] 4.5 更新 `CiteSourcesDescription` 和 operator MCP server 名附加说明，使模型能从工具描述直接得到两种候选链接格式及每个 operator 工具应使用的 server 名。
 
+- [x] 4.6 统一候选/台账网页 URL 的 Markdown 安全规范化；MCP server/tool 的 `_` 规范编码为 `%5F`，拒绝歧义目标并保证无损解析。
+
 ## 5. 测试代码
 
 - [x] 5.1 更新并新增 model/store/handler 测试，覆盖新旧会话默认 false、显式 true/false 镜像、未启动请求不改镜像、详情非空布尔字段、列表不携带、删除归档和 scheduled 转换副本默认关闭。
@@ -33,6 +35,8 @@
 - [x] 5.4 重写 provenance table-driven 测试，覆盖合法 MCP/网页候选链接、旧参数拒绝、严格格式、Markdown/JSON 解码、原值不改写、单位换算和舍入拒绝、特殊字符、URL userinfo、失败来源、spill/digest 边界、批次原子性、重复来源歧义和显式 ID。
 - [x] 5.5 更新 root loop、internal persistence、历史重放和集成测试，覆盖确认后使用返回 Markdown、同轮来源限制、连续失败撤回、撤回后固定错误、关闭不触发预算、新 Run 重新开启及旧历史工具对重放。
 - [x] 5.6 基于事故形态构造显式合成的最小回归 fixture，覆盖“同一来源工具多次调用的歧义”和“来源为 12345678901.23 元、候选为 123.46 亿元”的拒绝路径；不得复制本地数据库中的业务值、凭据或无关内容。
+
+- [x] 5.7 增加含括号 URL、MCP 双下划线/尾下划线/工具内双下划线的完整渲染-解析-台账回归测试，并同步提示词和规格。
 
 ## 6. 配置与运维文档
 
@@ -45,3 +49,4 @@
 - [x] 7.2 运行 `make test` 和 `make lint`；用一次性 `mysql:8.0` 容器及 `MYSQL_TEST_DSN`（`multiStatements=true&loc=UTC`）实际执行迁移和 MySQL-backed 会话测试，不指向开发库。
 - [x] 7.3 用真实模型或录制回放验证开启时的“候选链接 → 工具确认 → 最终回答”流程，以及关闭时无工具和无提示词；记录验证结果，不将提示词遵守宣称为后端硬保证。
 - [x] 7.4 检查最终 diff 仅包含本 change 所需改动，确认数据库迁移和部署顺序已写明，按仓库规范创建 scoped Conventional Commit；前端仓库配套修改单独提交。
+- [x] 7.5 对两项身份编码修复复跑定向测试、make test、make lint、OpenSpec 与 diff 检查，更新 verification.md 并创建独立 fix commit。
