@@ -48,6 +48,7 @@ var conversionSchemaFiles = []string{
 	conversionMigration,
 	"../../../migrations/034_conversion_attachment_archive.sql",
 	"../../../migrations/038_session_turn_selection.sql",
+	citeSourcesMigration,
 }
 
 var conversionTableNames = []string{

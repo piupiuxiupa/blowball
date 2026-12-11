@@ -23,15 +23,14 @@ func TestBuildConfuciusToolsJSON_RootSyntheticTools(t *testing.T) {
 		} `json:"function"`
 	}
 	require.NoError(t, json.Unmarshal(data, &tools))
-	require.Len(t, tools, 4)
+	require.Len(t, tools, 3)
 	assert.Equal(t, SpawnSubagentTool, tools[0].Function.Name)
 	assert.Equal(t, SpawnSubagentDescription, tools[0].Function.Description)
 	assert.Equal(t, UpdatePlanTool, tools[1].Function.Name)
 	assert.Equal(t, UpdatePlanDescription, tools[1].Function.Description)
 	assert.Equal(t, ClarificationTool, tools[2].Function.Name)
 	assert.Equal(t, ClarificationDescription, tools[2].Function.Description)
-	assert.Equal(t, CiteSourcesTool, tools[3].Function.Name)
-	assert.Equal(t, CiteSourcesDescription, tools[3].Function.Description)
+	assert.NotContains(t, string(data), CiteSourcesTool)
 	assert.NotContains(t, string(data), SuggestFollowUpsTool,
 		"suggest_follow_ups is offered by the end-of-turn pass, never by the main loop")
 }
@@ -52,7 +51,7 @@ func TestBuildFollowUpsToolsJSON_OffersOnlyTheFollowUpTool(t *testing.T) {
 func TestWithoutCiteSources_KeepsEveryOtherTool(t *testing.T) {
 	t.Parallel()
 
-	data, err := buildConfuciusToolsJSON(nil, nil, 0)
+	data, err := buildConfuciusToolsJSONForSource(nil, nil, 0, true, true)
 	require.NoError(t, err)
 
 	reduced, err := withoutCiteSources(data)
@@ -80,9 +79,9 @@ func operatorMCPToolsFixture(t *testing.T) (interactive, scheduled []byte, catal
 			Execute: func(context.Context, json.RawMessage) (any, error) { return nil, nil },
 		}))
 	}
-	interactive, err := buildConfuciusToolsJSON(registry, names, 0)
+	interactive, err := buildConfuciusToolsJSONForSource(registry, names, 0, true, true)
 	require.NoError(t, err)
-	scheduled, err = buildConfuciusToolsJSONForSource(registry, names, 0, false)
+	scheduled, err = buildConfuciusToolsJSONForSource(registry, names, 0, false, false)
 	require.NoError(t, err)
 	return interactive, scheduled, newProvenanceSourceCatalog(map[string][]string{
 		"docs":   {"remote_search"},
@@ -145,7 +144,7 @@ func TestWithNamedOperatorMCPServers_RejectsMalformedToolsJSON(t *testing.T) {
 }
 
 func TestBuildConfuciusToolsJSON_ScheduledExcludesUserInteractions(t *testing.T) {
-	data, err := buildConfuciusToolsJSONForSource(nil, nil, 0, false)
+	data, err := buildConfuciusToolsJSONForSource(nil, nil, 0, false, false)
 	require.NoError(t, err)
 	assert.Contains(t, string(data), SpawnSubagentTool)
 	assert.Contains(t, string(data), UpdatePlanTool)

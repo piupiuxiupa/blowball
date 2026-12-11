@@ -594,7 +594,7 @@ func TestOrchestrator_CiteSourcesNamesOperatorMCPServers(t *testing.T) {
 	require.NoError(t, err)
 
 	hub := stream.NewHub(0)
-	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	ctx, cancel := context.WithTimeout(WithCiteSources(t.Context(), true), 4*time.Second)
 	defer cancel()
 
 	require.NoError(t, o.Handle(ctx, t.TempDir(), "user-1", []Message{{Role: "user", Content: "hi"}}, hub, nil, ModelOverride{}))
@@ -610,6 +610,34 @@ func TestOrchestrator_CiteSourcesNamesOperatorMCPServers(t *testing.T) {
 	search := slices.IndexFunc(tools, func(entry openAITool) bool { return entry.Function.Name == "remote_search" })
 	require.GreaterOrEqual(t, search, 0)
 	assert.Equal(t, "a remote tool", tools[search].Function.Description, "the operator tool's own description stays untouched")
+	assert.Contains(t, client.lastRequest().Messages[0].Content, "## Source Citations")
+}
+
+func TestOrchestrator_CiteSourcesDefaultDisabled(t *testing.T) {
+	defer goleak.VerifyNone(t)
+
+	client := newFake(fakeResponse{content: "done", finishReason: "stop"})
+	o := newTestOrchestrator(t, client)
+	hub := stream.NewHub(0)
+	require.NoError(t, o.Handle(t.Context(), t.TempDir(), "user-1", []Message{{Role: "user", Content: "hi"}}, hub, nil, ModelOverride{}))
+	hub.Close()
+
+	request := client.lastRequest()
+	assert.NotContains(t, string(request.Tools), CiteSourcesTool)
+	assert.Contains(t, string(request.Tools), ClarificationTool)
+	assert.NotContains(t, request.Messages[0].Content, "## Source Citations")
+}
+
+func TestOrchestrator_SubagentPromptExcludesCiteSources(t *testing.T) {
+	factory := newTestOrchestrator(t, newFake()).factory.(*orchestratorFactory)
+	rendered, err := factory.renderSystemPrompt(
+		WithCiteSources(t.Context(), true),
+		config.AgentConfig{Name: "child", SystemPrompt: "you are a child"},
+		nil, t.TempDir(), "user-1", nil, nil,
+	)
+	require.NoError(t, err)
+	assert.NotContains(t, rendered, "## Source Citations")
+	assert.NotContains(t, rendered, "cite_sources")
 }
 
 func TestOrchestrator_SystemPromptIncludesSkills(t *testing.T) {

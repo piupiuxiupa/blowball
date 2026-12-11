@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: blowball Multi-Agent Backend API
-  version: "1.8.0"
+  version: "1.9.0"
   description: |
     HTTP API surface for the blowball multi-agent backend.
 
@@ -51,6 +51,12 @@ info:
     one request that offers only `suggest_follow_ups`. That exchange is never
     streamed or persisted, so `follow_ups` is a live-only event — suggestions
     are not part of the session history and are gone after a reload.
+
+    1.9.0 — optional per-turn result provenance (`cite_sources`, default
+    false). The session detail mirrors the most recently started turn's boolean
+    for selector restoration; it is never used as a server-side request default.
+    When enabled, only the interactive root receives the internal cite_sources
+    tool and its code-managed prompt; sub-agents and scheduled turns never do.
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -231,8 +237,8 @@ components:
       description: |
         Single-session read (GET /api/v1/sessions/{session_id}) — the
         SessionListEntry superset plus create_time, the session's
-        turn-selection mirror and the embedded context snapshot.
-      required: [session_id, title, create_time, update_time, generating, model, reasoning_effort, output_format]
+        turn-selection mirror, cite_sources boolean, and embedded context snapshot.
+      required: [session_id, title, create_time, update_time, generating, model, reasoning_effort, output_format, cite_sources]
       properties:
         session_id:
           type: string
@@ -292,6 +298,15 @@ components:
             The canonical `output_format` the most recently started turn asked
             for — same rules as `model`. `null` covers both an omitted
             parameter and `auto`.
+        cite_sources:
+          type: boolean
+          default: false
+          description: |
+            Whether the most recently started interactive turn enabled root-only
+            source verification. False covers an omitted parameter, a session
+            that has not started a turn, existing rows, and scheduled-session
+            copies. Display state only: later requests must send `cite_sources`
+            explicitly; the server never inherits this mirror.
         context_usage:
           description: |
             The same snapshot `GET /api/v1/sessions/{session_id}/context-usage`
@@ -804,6 +819,20 @@ components:
             memory, and subsequent history remain the unmodified `content`.
             Unsupported nonempty values return 400 `INVALID_OUTPUT_FORMAT`
             before queue writes, attachment claims, turn execution, or LLM calls.
+        cite_sources:
+          type: boolean
+          default: false
+          description: |
+            Enables result provenance for this turn only. Omitted and false
+            disable it. When true, only the interactive root receives the
+            internal `cite_sources` tool, its current-Run source ledger, and the
+            code-managed Source Citations prompt; sub-agents and scheduled turns
+            never do. The model submits candidate Markdown links whose labels
+            are copied verbatim from current-turn MCP/webfetch results; the tool
+            verifies syntax, source identity, and exact content before the model
+            writes the final answer. No unit conversion or semantic equivalence
+            is performed. The semantic value survives FIFO queue continuation;
+            old queue entries without it mean false.
         attachment_ids:
           type: array
           maxItems: 4
@@ -2415,7 +2444,8 @@ paths:
         create_time, the session's turn-selection mirror (`model`,
         `reasoning_effort`, `output_format`: the raw request parameters of the
         most recently started turn, null when unspecified, never a request
-        default) and the embedded `context_usage` snapshot, which has the same
+        default), its non-null `cite_sources` boolean mirror (false when no turn
+        has started), and the embedded `context_usage` snapshot, which has the same
         source as GET /api/v1/sessions/{session_id}/context-usage. A session
         that does not exist or belongs to another user returns 404 (existence
         is never disclosed). An active-run claim read failure degrades to
@@ -2445,6 +2475,7 @@ paths:
                     model: gpt-5
                     reasoning_effort: high
                     output_format: null
+                    cite_sources: true
                     context_usage:
                       available: true
                       run_id: "018f9b8a-7c1a-7e5a-8e6a-6c1a7c1a7c10"
@@ -2465,6 +2496,7 @@ paths:
                     model: null
                     reasoning_effort: null
                     output_format: null
+                    cite_sources: false
                     context_usage:
                       available: false
         '401':
@@ -2896,7 +2928,9 @@ paths:
         `output_format` is resolved independently for each turn and preserved
         through queue continuation. It chooses a format only when an artifact
         is otherwise needed; omitted/empty/`auto` leaves format selection to
-        the model rather than defaulting to HTML.
+        the model rather than defaulting to HTML. `cite_sources` is likewise a
+        per-turn boolean preserved through queues: omitted/false disables
+        provenance, while true enables it only for the interactive root.
       parameters:
         - name: session_id
           in: path

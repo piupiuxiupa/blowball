@@ -18,16 +18,16 @@ import (
 // maxCompletionTokens is the TURN-resolved catalog-entry quota
 // (per-model-completion-budget) behind the write-budget guidance number.
 func buildConfuciusToolsJSON(reg *tool.Registry, regularToolNames []string, maxCompletionTokens int) ([]byte, error) {
-	return buildConfuciusToolsJSONForSource(reg, regularToolNames, maxCompletionTokens, true)
+	return buildConfuciusToolsJSONForSource(reg, regularToolNames, maxCompletionTokens, true, false)
 }
 
-func buildConfuciusToolsJSONForSource(reg *tool.Registry, regularToolNames []string, maxCompletionTokens int, interactive bool) ([]byte, error) {
+func buildConfuciusToolsJSONForSource(reg *tool.Registry, regularToolNames []string, maxCompletionTokens int, interactive, citeSources bool) ([]byte, error) {
 	regularJSON, err := buildRegularToolsJSON(reg, regularToolNames, maxCompletionTokens)
 	if err != nil {
 		return nil, err
 	}
 
-	return combineRegularAndRootTools(regularJSON, interactive)
+	return combineRegularAndRootTools(regularJSON, interactive, citeSources)
 }
 
 // buildSubAgentToolsJSON renders a generic sub-agent's narrowed tools and adds
@@ -71,7 +71,7 @@ func combineRegularAndSpawnTools(regularJSON []byte, allowSpawn bool) ([]byte, e
 // combineRegularAndRootTools adds the two root-only orchestration tools. Plan
 // state is kept separate from spawn: children may recursively spawn when depth
 // allows, but they can never observe or mutate the root plan.
-func combineRegularAndRootTools(regularJSON []byte, interactive bool) ([]byte, error) {
+func combineRegularAndRootTools(regularJSON []byte, interactive, citeSources bool) ([]byte, error) {
 	spawnJSON, err := combineRegularAndSpawnTools(regularJSON, true)
 	if err != nil {
 		return nil, err
@@ -89,14 +89,14 @@ func combineRegularAndRootTools(regularJSON []byte, interactive bool) ([]byte, e
 		},
 	})
 	if interactive {
-		regular = append(regular,
-			openAITool{Type: "function", Function: openAIToolFunc{
-				Name: ClarificationTool, Description: ClarificationDescription, Parameters: clarificationArgsSchema,
-			}},
-			openAITool{Type: "function", Function: openAIToolFunc{
+		regular = append(regular, openAITool{Type: "function", Function: openAIToolFunc{
+			Name: ClarificationTool, Description: ClarificationDescription, Parameters: clarificationArgsSchema,
+		}})
+		if citeSources {
+			regular = append(regular, openAITool{Type: "function", Function: openAIToolFunc{
 				Name: CiteSourcesTool, Description: CiteSourcesDescription, Parameters: citeSourcesArgsSchema,
-			}},
-		)
+			}})
+		}
 	}
 	return json.Marshal(regular)
 }

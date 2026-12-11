@@ -15,6 +15,24 @@ import (
 	"github.com/lush/blowball/pkg/run"
 )
 
+func TestSendMessage_CiteSourcesDirect(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "omitted", body: `{"content":"hello"}`},
+		{name: "enabled", body: `{"content":"hello","cite_sources":true}`, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newAttachmentSendEnv(t)
+			w := env.post(t, tc.body)
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Equal(t, tc.want, env.stub.citeSources())
+		})
+	}
+}
+
 func TestQueueEntry_OutputFormatSnapshot(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -75,23 +93,57 @@ func TestQueueEntry_OutputFormatLegacyJSON(t *testing.T) {
 	req, err := env.stream.turnRequestFromQueueEntry(t.Context(), entry)
 	require.NoError(t, err)
 	assert.Empty(t, req.outputFormat, "old entries default to auto")
+	assert.False(t, req.citeSources, "old entries default to provenance disabled")
+}
+
+func TestQueueEntry_CiteSourcesSnapshot(t *testing.T) {
+	env := newAttachmentSendEnv(t)
+	env.stream.EnableMessageQueue(8)
+	env.stream.writeRunEvents = waitOutputFormatTurn
+	_, claimed, err := env.runs.Store.ClaimSession(t.Context(), "sess-1", "active")
+	require.NoError(t, err)
+	require.True(t, claimed)
+	w := env.post(t, `{"content":"verify this","cite_sources":true}`)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	entries, err := env.runs.Store.QueueEntries(t.Context(), "sess-1")
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.True(t, entries[0].CiteSources)
+	raw, err := json.Marshal(entries[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"cite_sources":true`)
+
+	var restored run.QueueEntry
+	require.NoError(t, json.Unmarshal(raw, &restored))
+	req, err := env.stream.turnRequestFromQueueEntry(t.Context(), restored)
+	require.NoError(t, err)
+	assert.True(t, req.citeSources)
+	roundTrip, err := json.Marshal(queueEntryFromRequest(req, restored.EnqueuedAt))
+	require.NoError(t, err)
+	assert.JSONEq(t, string(raw), string(roundTrip))
 }
 
 func TestQueuePump_OutputFormatRestored(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		reconciler bool
-		format     string
+		name        string
+		reconciler  bool
+		format      string
+		citeSources bool
 	}{
-		{name: "pump", format: "pptx"},
-		{name: "reconciler", format: "pptx", reconciler: true},
+		{name: "pump", format: "pptx", citeSources: true},
+		{name: "reconciler", format: "pptx", reconciler: true, citeSources: true},
 		{name: "legacy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newAttachmentSendEnv(t)
 			env.stream.EnableMessageQueue(8)
 			var entry run.QueueEntry
-			require.NoError(t, json.Unmarshal([]byte(`{"run_id":"restored","session_id":"sess-1","user_id":"user-1","content":"restored message","output_format":"`+tc.format+`"}`), &entry))
+			citeJSON := ""
+			if tc.citeSources {
+				citeJSON = `,"cite_sources":true`
+			}
+			require.NoError(t, json.Unmarshal([]byte(`{"run_id":"restored","session_id":"sess-1","user_id":"user-1","content":"restored message","output_format":"`+tc.format+`"`+citeJSON+`}`), &entry))
 			entry.Selection = selectionToQueue(modelSelection{Model: "test-model", MaxContextTokens: 128000})
 			entry.Model = "test-model"
 			entry.EnqueuedAt = time.Now()
@@ -123,6 +175,7 @@ func TestQueuePump_OutputFormatRestored(t *testing.T) {
 			} else {
 				assert.Equal(t, agent.ArtifactOutputPreference{Format: "pptx", Extension: ".pptx"}, preference)
 			}
+			assert.Equal(t, tc.citeSources, env.stub.citeSources())
 			depth, err := env.runs.Store.QueueLen(t.Context(), "sess-1")
 			require.NoError(t, err)
 			assert.Zero(t, depth)
@@ -270,7 +323,7 @@ func TestQueuePump_RecordsItsRawSelection(t *testing.T) {
 	env := newQueueEnv(t, newQueueStub(), 8)
 	entry := run.QueueEntry{
 		RunID: "trace-2", SessionID: "sess-1", UserID: "user-1", Content: "queued B",
-		OutputFormat: "pptx", Model: "test-model",
+		OutputFormat: "pptx", CiteSources: true, Model: "test-model",
 		// Raw axes carried by the entry, exactly as its request sent them.
 		RequestedModel:  new("test-model"),
 		RequestedEffort: new("none"),
@@ -293,7 +346,7 @@ func TestQueuePump_RecordsItsRawSelection(t *testing.T) {
 	}, 3*time.Second, time.Millisecond, "the pumped turn never updated the mirror")
 	_, sessionID, sel := recordedTurnSelection(env)
 	assert.Equal(t, "sess-1", sessionID)
-	assert.Equal(t, model.TurnSelection{Model: "test-model", ReasoningEffort: "none", OutputFormat: "pptx"}, sel)
+	assert.Equal(t, model.TurnSelection{Model: "test-model", ReasoningEffort: "none", OutputFormat: "pptx", CiteSources: true}, sel)
 
 	close(env.stub.release)
 	require.Eventually(t, func() bool {

@@ -467,7 +467,7 @@ func TestConfucius_FollowUpPassSkippedWithoutNaturalFinalAnswer(t *testing.T) {
 			reg := tool.NewRegistry()
 			c, err := newConfucius(config.AgentConfig{
 				Name: "Confucius", SystemPrompt: "test", Tools: []string{}, MaxRounds: tt.maxRounds,
-			}, client, reg, testSpawnCoordinator(reg, nil), testTurn(), tt.interactive)
+			}, client, reg, testSpawnCoordinator(reg, nil), testTurn(), tt.interactive, false)
 			require.NoError(t, err)
 
 			events, _, _, _, _ := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
@@ -623,7 +623,7 @@ func TestUserInteractionTools_ForgedCallsOutsideInteractiveRoot(t *testing.T) {
 			fakeResponse{content: "done", finishReason: "stop"},
 		)
 		reg := tool.NewRegistry()
-		c, err := newConfucius(testConfuciusConfig(), client, reg, testSpawnCoordinator(reg, nil), testTurn(), false)
+		c, err := newConfucius(testConfuciusConfig(), client, reg, testSpawnCoordinator(reg, nil), testTurn(), false, false)
 		require.NoError(t, err)
 		events, content, _, breakdown, err := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})
 		require.NoError(t, err)

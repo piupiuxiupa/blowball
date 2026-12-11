@@ -62,6 +62,9 @@ type RenderInput struct {
 	UserMCP []MCPServerInfo
 
 	SubagentDispatch *SubagentDispatchLimits
+	// SourceCitations adds the root-only citation workflow. It is set only for
+	// an interactive root whose current turn explicitly enabled cite_sources.
+	SourceCitations bool
 }
 
 // RenderSystemPrompt renders a complete system prompt from the provided input.
@@ -72,6 +75,10 @@ func RenderSystemPrompt(input RenderInput) (string, error) {
 
 	if input.BasePrompt != "" {
 		b.WriteString(strings.TrimSpace(input.BasePrompt))
+		b.WriteString("\n\n")
+	}
+	if input.SourceCitations {
+		b.WriteString(renderSourceCitationsPrompt())
 		b.WriteString("\n\n")
 	}
 

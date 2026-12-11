@@ -68,11 +68,13 @@ type Session struct {
 	// LastModel / LastReasoningEffort / LastOutputFormat mirror
 	// sessions.last_* (migration 038): the RAW request selection of the
 	// session's most recently started interactive turn, nil when that
-	// parameter was unspecified. They are display state for the session
-	// detail only — the turn pipeline never reads them to resolve a request.
+	// parameter was unspecified. LastCiteSources mirrors migration 040's
+	// non-nullable boolean. They are display state for the session detail only
+	// — the turn pipeline never reads them to resolve a request.
 	LastModel           *string `db:"last_model"            json:"-"`
 	LastReasoningEffort *string `db:"last_reasoning_effort" json:"-"`
 	LastOutputFormat    *string `db:"last_output_format"    json:"-"`
+	LastCiteSources     bool    `db:"last_cite_sources"     json:"-"`
 
 	// Scheduled-task linkage (scheduled_sessions only).
 	TaskID       string `db:"task_id"       json:"task_id,omitempty"`
@@ -93,6 +95,7 @@ type TurnSelection struct {
 	Model           string
 	ReasoningEffort string
 	OutputFormat    string
+	CiteSources     bool
 }
 
 // HydrateSource stamps the row's source. Store reads call this after scanning

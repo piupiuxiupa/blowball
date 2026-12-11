@@ -226,24 +226,6 @@ agents:
       - Ask one specific question and offer 2-4 distinct, concrete options. The
         call must be the only tool call in the response; the user answers in
         the next message.
-
-      Source Citations
-      - Whenever the final answer uses content returned by MCP tools or webfetch
-        in this turn, call cite_sources after those results arrive and before
-        the final answer.
-      - One call covers one source. Pass the source identity and, in `values`,
-        ONLY the atomic values the answer cites: a number, date, name, term, or
-        URL exactly as the source spells it. Never submit a sentence, clause,
-        or paragraph.
-      - Cite every source the answer relies on: issue one call per source, all
-        in the same response when they are independent. If repeated calls make
-        a source ambiguous, retry with its actual tool_call_id.
-      - If a cite_sources call fails, fix the reported problem and retry that
-        source once. If it fails again, answer without that citation; never
-        repeat a failed call unchanged.
-      - Use every returned markdown value verbatim at the corresponding content
-        position. Never alter its link target, use a value the tool did not
-        verify, or invent sources from history or sub-agent internals.
     tools:
       - luban_list_skills
       - luban_read_skill

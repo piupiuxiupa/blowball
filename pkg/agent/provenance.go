@@ -16,18 +16,15 @@ import (
 
 const (
 	CiteSourcesTool        = "cite_sources"
-	CiteSourcesDescription = "Verify and format citations for content returned by MCP tools or webfetch EARLIER in the CURRENT turn. " +
-		"Before the final answer, call this whenever the answer uses MCP or fetched-web content. " +
-		"Each call covers ONE source: give its identity and list in values only the atomic values the answer cites from it " +
-		"(a number, date, name, term, or URL, at most 80 characters, spelled exactly as the source spells it). " +
-		"Never submit a sentence or paragraph; call once per source, as many times as needed. " +
-		"For MCP provide mcp_server and the exact mcp_tool name visible to you; for internet provide the fetched url. " +
-		"Use optional tool_call_id when repeated calls make a source ambiguous. Do not cite historical turns, sub-agent-internal calls, or a source produced in the same assistant round. " +
-		"In the final answer, insert each returned markdown value verbatim at the corresponding position; never alter its link target or use a failed citation. " +
-		"If a call fails, fix the reported problem and retry that source once; if it fails again, continue without that citation and never repeat a failed call unchanged."
+	CiteSourcesDescription = "Validate candidate Markdown citation links for content returned by MCP tools or webfetch EARLIER in the CURRENT turn. " +
+		"Before writing the final answer, submit citations as objects containing markdown and, only when needed to disambiguate repeated source calls, tool_call_id. " +
+		"Each markdown value must be exactly one link: [exact source value](anchor_mcp:mcp__<server>__<tool>) for MCP, or [exact source value](<fetched URL>) for a webpage. " +
+		"Copy the label verbatim from that source as one atomic number, date, name, term, or URL; never change digits, precision, units, spelling, or wording, and never submit your own prose, calculations, conversions, or rounded values. " +
+		"The tool only verifies link syntax, the real current-turn source, and exact containment of the decoded label. Do not cite historical turns, sub-agent-internal calls, or a source produced in the same assistant round. " +
+		"After successful validation, write the final answer yourself and insert each returned markdown value verbatim; never alter its link target or use a failed or unverified candidate. " +
+		"If a call fails, fix the reported problem and retry once; if it fails again, continue without that citation and never repeat a failed call unchanged."
 
-	// maxCitationValues bounds the atomic values one cite_sources call may
-	// submit for its single source.
+	// maxCitationValues bounds the candidate links in one cite_sources call.
 	maxCitationValues = 20
 	// maxCitationValueRunes is the label budget for one atomic citation value:
 	// it admits long formal indicator and entity names, never a sentence.
@@ -47,6 +44,7 @@ const (
 	// later call to the withdrawn tool.
 	citeSourcesWithdrawnInstruction = "cite_sources failed repeatedly and has been withdrawn for the rest of this turn, so it is no longer among your tools. Do not call it again. Continue your task and write the final answer without new citation links; values that earlier successful cite_sources calls verified may still be used verbatim."
 	citeSourcesWithdrawnResult      = "cite_sources is withdrawn for the rest of this turn because its calls kept failing: do not call it again, and answer without new citation links"
+	citeSourcesDisabledResult       = "cite_sources is not enabled for this turn; continue without new verified citation links and do not call it again"
 
 	// citeSourcesOperatorServersFormat is appended to the cite_sources
 	// description when the agent's tools[] holds operator MCP tools. They
@@ -60,57 +58,44 @@ const (
 var citeSourcesArgsSchema = json.RawMessage(`{
   "type": "object",
   "properties": {
-    "type": {
-      "type": "string",
-      "enum": ["mcp", "internet"],
-      "description": "Kind of the ONE source this call cites."
-    },
-    "tool_call_id": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Optional exact current-turn tool call ID used to resolve repeated matching sources."
-    },
-    "mcp_server": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Required for type=mcp: the MCP server name, not the tool name."
-    },
-    "mcp_tool": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Required for type=mcp: remote tool for mcp_call, or full registered name for operator MCP including any prefix."
-    },
-    "url": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Required for type=internet: absolute http(s) URL actually fetched earlier; either requested or final redirect URL is accepted."
-    },
-    "values": {
+    "citations": {
       "type": "array",
       "minItems": 1,
       "maxItems": 20,
       "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 500,
-        "description": "One atomic value the final answer cites from this source: a number, date, name, term, or URL, at most 80 characters (a URL may be longer), spelled exactly as the source result spells it. Never a sentence or paragraph."
+        "type": "object",
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exactly one candidate link: [exact source value](anchor_mcp:mcp__<server>__<tool>) for MCP, or [exact source value](<fetched URL>) for a webpage. Copy the label verbatim; do not convert, round, translate, or compose it."
+          },
+          "tool_call_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional exact current-turn source call ID. Provide it when repeated calls of the same source tool make the intended result ambiguous."
+          }
+        },
+        "required": ["markdown"],
+        "additionalProperties": false
       },
-      "description": "The atomic values to verify and render for this one source, in answer order. Call once per source."
+      "description": "Candidate citation links to validate, in answer order. Any invalid item rejects the whole call."
     }
   },
-  "required": ["type", "values"],
+  "required": ["citations"],
   "additionalProperties": false
 }`)
 
-// citeSourcesArgs is one cite_sources call: the identity of a single
-// current-turn source plus the atomic values the final answer cites from it.
+// citeSourcesArgs is one atomic batch of model-generated candidate links.
+// Source identity and evidence stay inside each Markdown link instead of being
+// duplicated across separate model-facing fields.
 type citeSourcesArgs struct {
-	Type       string   `json:"type"`
-	Values     []string `json:"values"`
-	ToolCallID *string  `json:"tool_call_id"`
-	MCPServer  *string  `json:"mcp_server"`
-	MCPTool    *string  `json:"mcp_tool"`
-	URL        *string  `json:"url"`
+	Citations []citationCandidate `json:"citations"`
+}
+
+type citationCandidate struct {
+	Markdown   string  `json:"markdown"`
+	ToolCallID *string `json:"tool_call_id"`
 }
 
 type citationRequest struct {
@@ -122,78 +107,35 @@ type citationRequest struct {
 	url        string
 }
 
-// parseCiteSourcesArgs validates one cite_sources call and expands it into one
-// citationRequest per value. Every request carries the call's shared source
-// identity, so resolution and rendering stay per value.
+// parseCiteSourcesArgs strictly decodes and validates one candidate-link batch.
+// Every item becomes an independent request against the same current-Run ledger.
 func parseCiteSourcesArgs(raw string) ([]citationRequest, error) {
 	var args citeSourcesArgs
 	if err := decodeStrictInteractionArgs(raw, &args); err != nil {
 		return nil, fmt.Errorf("cite_sources: %w", err)
 	}
-	source, err := parseCiteSource(args)
-	if err != nil {
-		return nil, fmt.Errorf("cite_sources: %w", err)
+	if len(args.Citations) == 0 {
+		return nil, errors.New("cite_sources: citations must contain at least one item")
 	}
-	if len(args.Values) == 0 {
-		return nil, errors.New("cite_sources: values must contain at least one item")
-	}
-	if len(args.Values) > maxCitationValues {
-		return nil, fmt.Errorf("cite_sources: values must contain at most %d items", maxCitationValues)
+	if len(args.Citations) > maxCitationValues {
+		return nil, fmt.Errorf("cite_sources: citations must contain at most %d items", maxCitationValues)
 	}
 
-	requests := make([]citationRequest, 0, len(args.Values))
-	for i, rawValue := range args.Values {
-		value := strings.TrimSpace(rawValue)
-		if err := validateCitationValue(value); err != nil {
-			return nil, fmt.Errorf("cite_sources: value %d: %w", i+1, err)
+	requests := make([]citationRequest, 0, len(args.Citations))
+	for i, candidate := range args.Citations {
+		request, err := parseCitationMarkdown(candidate.Markdown)
+		if err != nil {
+			return nil, fmt.Errorf("cite_sources: citation %d: %w", i+1, err)
 		}
-		request := source
-		request.content = value
+		if candidate.ToolCallID != nil {
+			request.toolCallID = strings.TrimSpace(*candidate.ToolCallID)
+			if request.toolCallID == "" {
+				return nil, fmt.Errorf("cite_sources: citation %d: tool_call_id must not be empty when provided", i+1)
+			}
+		}
 		requests = append(requests, request)
 	}
 	return requests, nil
-}
-
-// parseCiteSource validates the source identity shared by every value of one
-// cite_sources call: the kind, its kind-specific fields, and the optional
-// exact call locator.
-func parseCiteSource(args citeSourcesArgs) (citationRequest, error) {
-	source := citationRequest{kind: strings.TrimSpace(args.Type)}
-	if args.ToolCallID != nil {
-		source.toolCallID = strings.TrimSpace(*args.ToolCallID)
-		if source.toolCallID == "" {
-			return citationRequest{}, errors.New("tool_call_id must not be empty when provided")
-		}
-	}
-
-	switch source.kind {
-	case provenanceTypeMCP:
-		if args.URL != nil {
-			return citationRequest{}, errors.New("url is forbidden for type mcp: omit it and send only type, mcp_server, mcp_tool and values")
-		}
-		if args.MCPServer == nil || args.MCPTool == nil {
-			return citationRequest{}, errors.New("mcp_server and mcp_tool are required for type mcp")
-		}
-		source.mcpServer = strings.TrimSpace(*args.MCPServer)
-		source.mcpTool = strings.TrimSpace(*args.MCPTool)
-		if source.mcpServer == "" || source.mcpTool == "" {
-			return citationRequest{}, errors.New("mcp_server and mcp_tool must not be empty")
-		}
-	case provenanceTypeInternet:
-		if args.MCPServer != nil || args.MCPTool != nil {
-			return citationRequest{}, errors.New("mcp_server and mcp_tool are forbidden for type internet: omit both and send only type, url and values")
-		}
-		if args.URL == nil {
-			return citationRequest{}, errors.New("url is required for type internet")
-		}
-		source.url = strings.TrimSpace(*args.URL)
-		if err := validateInternetCitationURL(source.url); err != nil {
-			return citationRequest{}, err
-		}
-	default:
-		return citationRequest{}, fmt.Errorf("unsupported type %q", source.kind)
-	}
-	return source, nil
 }
 
 // validateCitationValue enforces the atomic-value contract on one citation
@@ -292,7 +234,7 @@ func (l *sourceLedger) resolve(request citationRequest) (provenanceSourceRecord,
 	case identified == 0:
 		return provenanceSourceRecord{}, fmt.Errorf("no matching current-turn source: %s", request.identityMissHint())
 	case len(matches) == 0:
-		return provenanceSourceRecord{}, errors.New("no matching current-turn source contains the value: a matching source was returned this turn, but not with this exact spelling; copy the value verbatim from the source result")
+		return provenanceSourceRecord{}, errors.New("no matching current-turn source contains the link label: a matching source was returned this turn, but not with this exact spelling; copy the label verbatim from the source result without converting or rewriting it")
 	case len(matches) > 1:
 		ids := make([]string, 0, len(matches))
 		for _, record := range matches {
@@ -308,9 +250,9 @@ func (l *sourceLedger) resolve(request citationRequest) (provenanceSourceRecord,
 func (r citationRequest) identityMissHint() string {
 	switch r.kind {
 	case provenanceTypeInternet:
-		return "no successful webfetch this turn used this url; copy the url exactly as it was requested or returned"
+		return "no successful webfetch this turn used the link target url; regenerate the link with a url exactly as it was requested or returned"
 	case provenanceTypeMCP:
-		return "no successful MCP call this turn used this mcp_server and mcp_tool; copy both names exactly as the earlier successful call shows them"
+		return "no successful MCP call this turn used the link target server and tool; regenerate anchor_mcp with both names exactly as the earlier successful call shows them"
 	default:
 		return "no successful source call this turn has this type"
 	}
@@ -431,6 +373,9 @@ func (c *Confucius) dispatchCiteSourcesCall(
 	call ToolCall,
 	hub stream.EventHub,
 ) toolResult {
+	if !c.citeSourcesEnabled {
+		return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: citeSourcesDisabledResult, isError: true})
+	}
 	if c.citeSourcesWithdrawn {
 		// No longer offered: a model that calls it anyway gets the same
 		// instruction, without argument validation or a ledger lookup.
@@ -460,7 +405,7 @@ func (c *Confucius) dispatchCiteSourcesCall(
 // streak untouched. When the streak reaches the budget the tool is withdrawn
 // for the rest of the Run: later requests offer toolsJSONWithoutCite.
 func (c *Confucius) observeCiteSourcesRound(ctx context.Context, calls, failures int) {
-	if !c.userInteractionsEnabled || c.citeSourcesWithdrawn || calls == 0 {
+	if !c.citeSourcesEnabled || c.citeSourcesWithdrawn || calls == 0 {
 		return
 	}
 	if failures == 0 {

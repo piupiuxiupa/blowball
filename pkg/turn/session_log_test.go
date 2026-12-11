@@ -40,7 +40,7 @@ func TestExecutorSessionAuditTurnLifecycle(t *testing.T) {
 
 	started, err := executor.Start(t.Context(), &Request{
 		SessionID: "session-1", UserID: "user-1", RunID: "trace-1",
-		Content: "完整用户提问", OutputFormat: OutputFormat("markdown"),
+		Content: "完整用户提问", OutputFormat: OutputFormat("markdown"), CiteSources: true,
 		Selection: Selection{Model: "gpt-test", Effort: "high", MaxContextTokens: 200000, MaxCompletionTokens: 4096},
 	})
 	require.NoError(t, err)
@@ -73,6 +73,16 @@ func TestExecutorSessionAuditTurnLifecycle(t *testing.T) {
 	assert.Equal(t, float64(200000), config["max_context_tokens"])
 	assert.Equal(t, float64(4096), config["max_completion_tokens"])
 	assert.Equal(t, "markdown", config["output_format"])
+	assert.Equal(t, true, config["cite_sources"])
+}
+
+func TestSessionTurnConfigJSON_ScheduledCiteSourcesDisabled(t *testing.T) {
+	raw := sessionTurnConfigJSON(&Request{
+		Source: model.SessionSourceScheduled, CiteSources: true,
+	}, 128000, time.Hour)
+	var config map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &config))
+	assert.Equal(t, false, config["cite_sources"])
 }
 
 func TestExecutorSessionAuditUsagePresence(t *testing.T) {

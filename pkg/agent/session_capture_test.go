@@ -55,7 +55,7 @@ func TestOpenAISessionCaptureSuccess(t *testing.T) {
 	ctx, sink := withSessionRecorder(captureTestCtx())
 	ctx = sessionlog.WithScope(ctx, sessionlog.Scope{Purpose: model.SessionLogPurposeMain, RoundNo: 2, StepNo: 4})
 	ctx = sessionlog.WithTurnOptions(ctx, sessionlog.TurnOptions{
-		MaxContextTokens: 200000, OutputFormat: "markdown", MaxTurnDuration: 2 * time.Hour,
+		MaxContextTokens: 200000, OutputFormat: "markdown", CiteSources: true, MaxTurnDuration: 2 * time.Hour,
 		StreamIdleTimeout: 2 * time.Minute,
 		Retry: &sessionlog.RetryOptions{
 			Enabled: true, MaxAttempts: 3, InitialBackoff: 100 * time.Millisecond,
@@ -125,6 +125,7 @@ func TestOpenAISessionCaptureSuccess(t *testing.T) {
 	assert.Equal(t, "markdown", response.OutputFormat)
 	assert.Equal(t, float64(200000), config["max_context_tokens"])
 	assert.Equal(t, "markdown", config["output_format"])
+	assert.Equal(t, true, config["cite_sources"])
 	assert.Equal(t, float64(2*time.Hour/time.Millisecond), config["max_turn_duration_ms"])
 	assert.Equal(t, float64(2*time.Minute/time.Millisecond), config["stream_idle_timeout_ms"])
 	retry := config["retry"].(map[string]any)

@@ -129,6 +129,7 @@ type QueueEntry struct {
 	UserID       string `json:"user_id"`
 	Content      string `json:"content"`
 	OutputFormat string `json:"output_format,omitempty"`
+	CiteSources  bool   `json:"cite_sources,omitempty"`
 	Model        string `json:"model"`
 	// RequestedModel/RequestedEffort retain the two raw request axes so the
 	// pumping process validates them against its own fixed startup snapshot.

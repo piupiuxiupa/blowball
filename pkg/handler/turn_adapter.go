@@ -26,6 +26,7 @@ type turnRequest struct {
 	traceID          string
 	content          string
 	outputFormat     turnexec.OutputFormat
+	citeSources      bool
 	attachments      []model.MessageAttachmentRef
 	sel              modelSelection
 	requestedModel   string
@@ -47,6 +48,7 @@ func (h *MessageStreamHandler) startTurn(ctx context.Context, req *turnRequest) 
 		RunID:            req.traceID,
 		Content:          req.content,
 		OutputFormat:     req.outputFormat,
+		CiteSources:      req.citeSources,
 		Attachments:      req.attachments,
 		Selection:        req.sel.turnSelection(),
 		RawToken:         req.rawToken,
@@ -76,6 +78,7 @@ func (h *MessageStreamHandler) recordTurnSelection(ctx context.Context, req *tur
 		Model:           req.requestedModel,
 		ReasoningEffort: req.requestedEffort,
 		OutputFormat:    string(req.outputFormat),
+		CiteSources:     req.citeSources,
 	}); err != nil {
 		logger.FromContext(ctx).Warn("record turn selection failed; turn unaffected",
 			zap.String("op", "handler.start_turn"),

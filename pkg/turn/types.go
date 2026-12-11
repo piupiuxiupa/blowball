@@ -48,6 +48,7 @@ type Request struct {
 	RunID            string
 	Content          string
 	OutputFormat     OutputFormat
+	CiteSources      bool
 	Attachments      []model.MessageAttachmentRef
 	Selection        Selection
 	RawToken         string

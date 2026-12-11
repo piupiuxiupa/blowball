@@ -40,10 +40,14 @@ type Confucius struct {
 	// follow-up pass; followUpsTools is that pass's tools[] (nil when the pass
 	// is not available).
 	userInteractionsEnabled bool
-	followUps               []string
-	followUpsTools          []byte
-	// sources is reset for every interactive Run and records only root-dispatched
-	// successful MCP/webfetch results used by cite_sources.
+	// citeSourcesEnabled is independent of user interactions: only an
+	// interactive root whose current request explicitly opted in gets the tool,
+	// source ledger, and failure budget.
+	citeSourcesEnabled bool
+	followUps          []string
+	followUpsTools     []byte
+	// sources is created only for a provenance-enabled interactive Run and
+	// records root-dispatched successful MCP/webfetch results used by cite_sources.
 	sources       *sourceLedger
 	toolsJSON     []byte // pre-rendered OpenAI tools[] including synthetic tools
 	toolsIsNotNil bool
@@ -98,19 +102,20 @@ func (c *Confucius) SetBudgetedRoundHook(hook BudgetedRoundHook) { c.budgetedRou
 // including the write-budget number injected into the tools[] descriptions
 // and the turn's finish_reason=length continuation policy.
 func NewConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, coordinator *spawnCoordinator, turn ModelOverride) (*Confucius, error) {
-	return newConfucius(cfg, client, reg, coordinator, turn, true)
+	return newConfucius(cfg, client, reg, coordinator, turn, true, false)
 }
 
-func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, coordinator *spawnCoordinator, turn ModelOverride, interactive bool) (*Confucius, error) {
+func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, coordinator *spawnCoordinator, turn ModelOverride, interactive, citeSources bool) (*Confucius, error) {
 	if coordinator == nil {
 		return nil, fmt.Errorf("agent: confucius requires a spawn coordinator")
 	}
-	toolsJSON, err := buildConfuciusToolsJSONForSource(reg, cfg.Tools, turn.MaxCompletionTokens, interactive)
+	citeSources = interactive && citeSources
+	toolsJSON, err := buildConfuciusToolsJSONForSource(reg, cfg.Tools, turn.MaxCompletionTokens, interactive, citeSources)
 	if err != nil {
 		return nil, fmt.Errorf("agent: build confucius tools: %w", err)
 	}
 	var toolsJSONWithoutCite []byte
-	if interactive {
+	if citeSources {
 		if toolsJSONWithoutCite, err = withoutCiteSources(toolsJSON); err != nil {
 			return nil, fmt.Errorf("agent: build confucius tools without cite_sources: %w", err)
 		}
@@ -133,6 +138,7 @@ func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 		coordinator:             coordinator,
 		plan:                    &planLedger{},
 		userInteractionsEnabled: interactive,
+		citeSourcesEnabled:      citeSources,
 		followUpsTools:          followUpsTools,
 		toolsJSON:               toolsJSON,
 		toolsIsNotNil:           len(toolsJSON) > 0 && string(toolsJSON) != "null",
@@ -286,7 +292,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	c.plan = &planLedger{}
 	c.followUps = nil
 	c.sources = nil
-	if c.userInteractionsEnabled {
+	if c.citeSourcesEnabled {
 		c.sources = &sourceLedger{catalog: provenanceSourceCatalogFromContext(ctx)}
 	}
 	c.hitCapThisRun = false
@@ -972,7 +978,7 @@ func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolC
 		if !ok {
 			result = toolResult{content: "", isError: true}
 		}
-		if tc.Function.Name == CiteSourcesTool {
+		if c.citeSourcesEnabled && tc.Function.Name == CiteSourcesTool {
 			citeCalls++
 			if result.isError {
 				citeFailures++

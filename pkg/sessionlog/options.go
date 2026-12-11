@@ -19,6 +19,7 @@ type RetryOptions struct {
 type TurnOptions struct {
 	MaxContextTokens  int
 	OutputFormat      string
+	CiteSources       bool
 	MaxTurnDuration   time.Duration
 	StreamIdleTimeout time.Duration
 	Retry             *RetryOptions

@@ -54,7 +54,7 @@ var conversionIntegrationSchema = []string{
 	"025_context_compaction_tool_activity.sql", "026_scheduled_agent_tasks.sql", "027_scheduled_service_fields.sql",
 	"028_scheduled_session_store.sql", "031_scheduled_subagent_run_timestamps.sql", "032_scheduled_session_conversion.sql",
 	"034_conversion_attachment_archive.sql", "035_time_filtered_list_pagination.sql",
-	"038_session_turn_selection.sql",
+	"038_session_turn_selection.sql", "040_session_cite_sources.sql",
 }
 
 var conversionIntegrationTables = []string{
@@ -340,6 +340,10 @@ func TestScheduledSessionConversion_MySQLContinueAfterCompaction(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, uuid.Version(7), parsedID.Version())
 	assert.NotEqual(t, conversionIntegrationSourceID, targetID)
+	converted, err := env.store.GetSessionByID(context.Background(), targetID)
+	require.NoError(t, err)
+	require.NotNil(t, converted)
+	assert.False(t, converted.LastCiteSources, "a scheduled-session copy starts with provenance disabled")
 
 	token := authToken(t, conversionIntegrationUserID)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions/"+targetID+"/messages", bytes.NewBufferString(`{"content":"continue after conversion"}`))

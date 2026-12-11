@@ -407,13 +407,13 @@ type getSessionResponse struct {
 	// session's queue depth, present only when the feature is enabled and
 	// the depth is > 0.
 	QueuedCount int `json:"queued_count,omitempty"`
-	// Model / ReasoningEffort / OutputFormat are the session's read-only
-	// mirror of its most recently started turn's raw request parameters
-	// (session-turn-selection): null when that parameter was unspecified.
-	// Display state only — never a default for later requests.
+	// Model / ReasoningEffort / OutputFormat / CiteSources are the session's
+	// read-only mirror of its most recently started turn's request parameters
+	// (session-turn-selection). Display state only — never a request default.
 	Model           *string `json:"model"`
 	ReasoningEffort *string `json:"reasoning_effort"`
 	OutputFormat    *string `json:"output_format"`
+	CiteSources     bool    `json:"cite_sources"`
 	// ContextUsage embeds the snapshot GET .../context-usage returns
 	// (session-context-usage). It is omitted when that lookup failed (WARN),
 	// which is distinct from available:false (no complete snapshot).
@@ -481,6 +481,7 @@ func (h *SessionHandler) GetSession(c *gin.Context) {
 		Model:           detail.Session.LastModel,
 		ReasoningEffort: detail.Session.LastReasoningEffort,
 		OutputFormat:    detail.Session.LastOutputFormat,
+		CiteSources:     detail.Session.LastCiteSources,
 	}
 	if h.queueInfo && h.runStore != nil {
 		resp.QueuedCount = h.queuedCount(ctx, sessionID)

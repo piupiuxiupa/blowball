@@ -155,6 +155,7 @@ func sessionCallConfigJSON(req LLMRequest, options sessionlog.TurnOptions) strin
 	config := map[string]any{
 		"thinking":               req.Thinking,
 		"stream_idle_timeout_ms": options.StreamIdleTimeout.Milliseconds(),
+		"cite_sources":           options.CiteSources,
 	}
 	if options.MaxContextTokens > 0 {
 		config["max_context_tokens"] = options.MaxContextTokens

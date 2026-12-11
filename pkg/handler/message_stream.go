@@ -423,6 +423,9 @@ type sendMessageRequest struct {
 	// OutputFormat is a conditional, current-turn artifact preference; empty
 	// or auto leaves format selection to the model.
 	OutputFormat string `json:"output_format"`
+	// CiteSources enables root-only source verification for this turn. Its zero
+	// value deliberately disables the capability for omitted/legacy requests.
+	CiteSources bool `json:"cite_sources"`
 	// AttachmentIDs references images uploaded to the session's attachment
 	// endpoint (add-image-attachments). Each id must resolve against the
 	// attachments registry's (id, user, session) ownership triple, and the
@@ -681,6 +684,7 @@ func (h *MessageStreamHandler) SendMessage(c *gin.Context) {
 		traceID:          tid,
 		content:          req.Content,
 		outputFormat:     outputFormat,
+		citeSources:      req.CiteSources,
 		attachments:      userAttachments,
 		sel:              sel,
 		requestedModel:   req.Model,

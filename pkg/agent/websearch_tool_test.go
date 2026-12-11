@@ -135,10 +135,10 @@ func TestWebSearchSourcesDoNotEnterCitationLedger(t *testing.T) {
 	ledger.capture(testDispatchCall("search-1", websearch.Name, `{"query":"query"}`), renderToolResult(searchResult, nil))
 	assert.Empty(t, ledger.records)
 
-	confucius := &Confucius{cfg: config.AgentConfig{Name: "Confucius"}, sources: ledger}
+	confucius := &Confucius{cfg: config.AgentConfig{Name: "Confucius"}, citeSourcesEnabled: true, sources: ledger}
 	searchCitation := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall(
 		"cite-search", CiteSourcesTool,
-		`{"type":"internet","url":"https://example.com/search-only","values":["answer"]}`,
+		`{"citations":[{"markdown":"[answer](https://example.com/search-only)"}]}`,
 	), &recordingHub{})
 	assert.True(t, searchCitation.isError)
 	assert.Contains(t, searchCitation.content, "no matching current-turn source")
@@ -148,7 +148,7 @@ func TestWebSearchSourcesDoNotEnterCitationLedger(t *testing.T) {
 	}, nil))
 	webCitation := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall(
 		"cite-web", CiteSourcesTool,
-		`{"type":"internet","url":"https://example.com/final","values":["actual fetched evidence"]}`,
+		`{"citations":[{"markdown":"[actual fetched evidence](https://example.com/final)"}]}`,
 	), &recordingHub{})
 	assert.False(t, webCitation.isError)
 	assert.Contains(t, webCitation.content, `[actual fetched evidence](https://example.com/final)`)

@@ -19,8 +19,8 @@ func TestSessionService_RecordTurnSelection(t *testing.T) {
 	}{
 		{
 			name: "raw axes are trimmed and the format passes through",
-			in:   model.TurnSelection{Model: " glm-5.3\t", ReasoningEffort: " high ", OutputFormat: "docx"},
-			want: model.TurnSelection{Model: "glm-5.3", ReasoningEffort: "high", OutputFormat: "docx"},
+			in:   model.TurnSelection{Model: " glm-5.3\t", ReasoningEffort: " high ", OutputFormat: "docx", CiteSources: true},
+			want: model.TurnSelection{Model: "glm-5.3", ReasoningEffort: "high", OutputFormat: "docx", CiteSources: true},
 		},
 		{
 			name: "blank axes stay unspecified",

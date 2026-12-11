@@ -333,6 +333,12 @@ func (s *stubOrchestrator) preference() agent.ArtifactOutputPreference {
 	return s.gotPreference
 }
 
+func (s *stubOrchestrator) citeSources() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gotCiteSources
+}
+
 func (f *handlerFakeRedis) batches() [][]model.Message {
 	f.mu.Lock()
 	defer f.mu.Unlock()

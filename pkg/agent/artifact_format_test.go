@@ -354,7 +354,7 @@ func TestConfucius_ArtifactIntentIgnoresCiteSourcesWithdrawal(t *testing.T) {
 	)
 	cfg := testConfuciusConfig()
 	cfg.Tools = []string{webfetch.Name}
-	confucius, err := NewConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+	confucius, err := newCitingConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
 	require.NoError(t, err)
 	validator := &fakeArtifactValidator{results: []artifactValidatorResult{{inspection: ArtifactInspection{ExpectedExtension: ".docx"}}}}
 

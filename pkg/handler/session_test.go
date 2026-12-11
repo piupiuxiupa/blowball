@@ -24,6 +24,7 @@ import (
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/sessionlog"
 	mysqlstore "github.com/lush/blowball/pkg/store/mysql"
 	"github.com/lush/blowball/pkg/stream"
 )
@@ -37,6 +38,7 @@ type stubOrchestrator struct {
 	gotWorkspace     string
 	gotMessages      []agent.Message
 	gotPreference    agent.ArtifactOutputPreference
+	gotCiteSources   bool
 	gotModelOverride agent.ModelOverride
 	eventsToEmit     []stream.StreamEvent
 	returnErr        error
@@ -51,6 +53,7 @@ func (s *stubOrchestrator) Handle(ctx context.Context, workspaceRoot, userID str
 	s.gotWorkspace = workspaceRoot
 	s.gotMessages = messages
 	s.gotPreference = agent.ArtifactOutputPreferenceFromContext(ctx)
+	s.gotCiteSources = sessionlog.TurnOptionsFromContext(ctx).CiteSources
 	s.gotModelOverride = override
 	s.mu.Unlock()
 
@@ -1403,20 +1406,21 @@ func TestGetSession_ReturnsTurnSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
 		lastModel, lastEffort *string
+		lastCiteSources       bool
 		wantModel, wantEffort *string
 	}{
 		{
 			name:      "recorded selection is returned verbatim",
-			lastModel: new("retired-model"), lastEffort: new("high"),
+			lastModel: new("retired-model"), lastEffort: new("high"), lastCiteSources: true,
 			wantModel: new("retired-model"), wantEffort: new("high"),
 		},
-		{name: "no started turn leaves all three null"},
+		{name: "no started turn leaves selections null and provenance false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newSessionHandlerEnv(t, nil)
 			env.mysql.getSessionByIDFound = &model.Session{
 				SessionID: "sess-1", UserID: "user-1",
-				LastModel: tc.lastModel, LastReasoningEffort: tc.lastEffort,
+				LastModel: tc.lastModel, LastReasoningEffort: tc.lastEffort, LastCiteSources: tc.lastCiteSources,
 			}
 
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/sess-1", nil)
@@ -1428,13 +1432,16 @@ func TestGetSession_ReturnsTurnSelection(t *testing.T) {
 				Model           *string `json:"model"`
 				ReasoningEffort *string `json:"reasoning_effort"`
 				OutputFormat    *string `json:"output_format"`
+				CiteSources     bool    `json:"cite_sources"`
 			}
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 			assert.Equal(t, tc.wantModel, resp.Model)
 			assert.Equal(t, tc.wantEffort, resp.ReasoningEffort)
 			assert.Nil(t, resp.OutputFormat)
-			// An unspecified parameter is an explicit null, never an absent key.
+			assert.Equal(t, tc.lastCiteSources, resp.CiteSources)
+			// Unspecified strings are null; the boolean is always present.
 			assert.Contains(t, w.Body.String(), `"output_format":null`)
+			assert.Contains(t, w.Body.String(), `"cite_sources":`)
 		})
 	}
 }
@@ -1523,7 +1530,7 @@ func TestListSessions_EntryOmitsDetailOnlyFields(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	require.Len(t, resp.Sessions, 1)
-	for _, key := range []string{"model", "reasoning_effort", "output_format", "context_usage"} {
+	for _, key := range []string{"model", "reasoning_effort", "output_format", "cite_sources", "context_usage"} {
 		assert.NotContains(t, resp.Sessions[0], key)
 	}
 	assert.Zero(t, env.mysql.latestTurnUsageCalls, "the list never reads usage")

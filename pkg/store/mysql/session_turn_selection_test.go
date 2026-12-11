@@ -14,10 +14,11 @@ import (
 )
 
 const turnSelectionMigration = "../../../migrations/038_session_turn_selection.sql"
+const citeSourcesMigration = "../../../migrations/040_session_cite_sources.sql"
 
-// TestSessionTurnSelectionMigration applies 038 to a fresh and to a populated
-// pre-038 schema: both tables gain the three nullable columns, and rows that
-// predate the mirror read back as unspecified.
+// TestSessionTurnSelectionMigration applies 038 and 040 to fresh and populated
+// pre-038 schemas: both tables gain the nullable string columns plus a
+// non-nullable cite_sources flag, and pre-existing rows keep their defaults.
 func TestSessionTurnSelectionMigration(t *testing.T) {
 	if _, err := os.Stat(turnSelectionMigration); err != nil {
 		t.Fatalf("turn-selection migration is missing: %v", err)
@@ -76,6 +77,7 @@ func TestSessionTurnSelectionMigration(t *testing.T) {
 			}
 
 			execSQLFile(t, store, turnSelectionMigration)
+			execSQLFile(t, store, citeSourcesMigration)
 
 			for _, table := range []string{"sessions", "sessions_deleted"} {
 				for _, column := range []string{"last_model", "last_reasoning_effort", "last_output_format"} {
@@ -84,6 +86,11 @@ func TestSessionTurnSelectionMigration(t *testing.T) {
 						WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ? AND IS_NULLABLE = 'YES'`, table, column))
 					assert.Equal(t, 1, nullable, "%s.%s must exist and stay nullable", table, column)
 				}
+				var citeDefault int
+				require.NoError(t, store.db.GetContext(ctx, &citeDefault, `SELECT COUNT(*) FROM information_schema.COLUMNS
+					WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'last_cite_sources'
+					AND IS_NULLABLE = 'NO' AND COLUMN_DEFAULT = '0'`, table))
+				assert.Equal(t, 1, citeDefault, "%s.last_cite_sources must be non-nullable and default to false", table)
 			}
 
 			if tc.existing {
@@ -92,12 +99,14 @@ func TestSessionTurnSelectionMigration(t *testing.T) {
 						Model           sql.NullString `db:"last_model"`
 						ReasoningEffort sql.NullString `db:"last_reasoning_effort"`
 						OutputFormat    sql.NullString `db:"last_output_format"`
+						CiteSources     bool           `db:"last_cite_sources"`
 					}
 					require.NoError(t, store.db.GetContext(ctx, &selection,
-						"SELECT last_model, last_reasoning_effort, last_output_format FROM "+row.table+" WHERE session_id = ?", row.id))
+						"SELECT last_model, last_reasoning_effort, last_output_format, last_cite_sources FROM "+row.table+" WHERE session_id = ?", row.id))
 					assert.False(t, selection.Model.Valid, row.table)
 					assert.False(t, selection.ReasoningEffort.Valid, row.table)
 					assert.False(t, selection.OutputFormat.Valid, row.table)
+					assert.False(t, selection.CiteSources, row.table)
 				}
 			}
 		})
@@ -128,7 +137,7 @@ func TestUpdateSessionTurnSelection(t *testing.T) {
 	}
 
 	// A row with no recorded turn reads back as unspecified.
-	assertTurnSelection(t, read(), nil, nil, nil)
+	assertTurnSelection(t, read(), nil, nil, nil, false)
 
 	// Park update_time in the past so a mirror-induced refresh would be visible.
 	_, err := store.db.ExecContext(ctx, "UPDATE sessions SET update_time = '2020-01-01 00:00:00' WHERE session_id = ?", sessionID)
@@ -137,16 +146,16 @@ func TestUpdateSessionTurnSelection(t *testing.T) {
 	require.True(t, before.UpdateTime.Before(time.Now().Add(-24*time.Hour)), "update_time fixture did not take: %s", before.UpdateTime)
 
 	require.NoError(t, store.UpdateSessionTurnSelection(ctx, sessionID, model.TurnSelection{
-		Model: "glm-5.3", ReasoningEffort: "high", OutputFormat: "docx",
+		Model: "glm-5.3", ReasoningEffort: "high", OutputFormat: "docx", CiteSources: true,
 	}))
 	after := read()
-	assertTurnSelection(t, after, new("glm-5.3"), new("high"), new("docx"))
+	assertTurnSelection(t, after, new("glm-5.3"), new("high"), new("docx"), true)
 	assert.Equal(t, before.UpdateTime, after.UpdateTime, "the mirror write must not refresh update_time")
 
 	// The scheduled view rejects the write without touching the ordinary row.
 	err = store.ForSource(model.SessionSourceScheduled).UpdateSessionTurnSelection(ctx, sessionID, model.TurnSelection{Model: "other-model"})
 	require.Error(t, err)
-	assertTurnSelection(t, read(), new("glm-5.3"), new("high"), new("docx"))
+	assertTurnSelection(t, read(), new("glm-5.3"), new("high"), new("docx"), true)
 
 	// The ordinary path does refresh update_time, and the mirror then leaves that value alone.
 	require.NoError(t, store.UpdateSessionTime(ctx, sessionID))
@@ -155,11 +164,15 @@ func TestUpdateSessionTurnSelection(t *testing.T) {
 
 	require.NoError(t, store.UpdateSessionTurnSelection(ctx, sessionID, model.TurnSelection{OutputFormat: "pptx"}))
 	cleared := read()
-	assertTurnSelection(t, cleared, nil, nil, new("pptx"))
+	assertTurnSelection(t, cleared, nil, nil, new("pptx"), false)
 	assert.Equal(t, touched.UpdateTime, cleared.UpdateTime, "clearing axes must not refresh update_time either")
 
 	// A vanished session is not an error: there is simply nothing to mirror.
 	require.NoError(t, store.UpdateSessionTurnSelection(ctx, "dddddddd-0000-7000-8000-0000000000ff", model.TurnSelection{Model: "glm-5.3"}))
+
+	// Re-enable before deletion so the archive proves true survives, not only false.
+	require.NoError(t, store.UpdateSessionTurnSelection(ctx, sessionID, model.TurnSelection{OutputFormat: "pptx", CiteSources: true}))
+	assertTurnSelection(t, read(), nil, nil, new("pptx"), true)
 
 	// The deletion archive carries the mirror.
 	require.NoError(t, store.DeleteSession(ctx, sessionID))
@@ -167,18 +180,21 @@ func TestUpdateSessionTurnSelection(t *testing.T) {
 		Model           sql.NullString `db:"last_model"`
 		ReasoningEffort sql.NullString `db:"last_reasoning_effort"`
 		OutputFormat    sql.NullString `db:"last_output_format"`
+		CiteSources     bool           `db:"last_cite_sources"`
 	}
 	require.NoError(t, store.db.GetContext(ctx, &archived,
-		`SELECT last_model, last_reasoning_effort, last_output_format FROM sessions_deleted WHERE session_id = ?`, sessionID))
+		`SELECT last_model, last_reasoning_effort, last_output_format, last_cite_sources FROM sessions_deleted WHERE session_id = ?`, sessionID))
 	assert.False(t, archived.Model.Valid)
 	assert.False(t, archived.ReasoningEffort.Valid)
 	require.True(t, archived.OutputFormat.Valid)
 	assert.Equal(t, "pptx", archived.OutputFormat.String)
+	assert.True(t, archived.CiteSources)
 }
 
-func assertTurnSelection(t *testing.T, sess *model.Session, wantModel, wantEffort, wantFormat *string) {
+func assertTurnSelection(t *testing.T, sess *model.Session, wantModel, wantEffort, wantFormat *string, wantCite bool) {
 	t.Helper()
 	assert.Equal(t, wantModel, sess.LastModel)
 	assert.Equal(t, wantEffort, sess.LastReasoningEffort)
 	assert.Equal(t, wantFormat, sess.LastOutputFormat)
+	assert.Equal(t, wantCite, sess.LastCiteSources)
 }

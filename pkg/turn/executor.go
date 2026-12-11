@@ -80,6 +80,8 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	ctx = agent.WithArtifactOutputPreference(ctx, agent.ArtifactOutputPreference{
 		Format: string(req.OutputFormat), Extension: req.OutputFormat.Extension(),
 	})
+	citeSources := req.CiteSources && req.Source.Normalized() != model.SessionSourceScheduled
+	ctx = agent.WithCiteSources(ctx, citeSources)
 
 	sel := req.Selection
 	turnModel := sel.Model
@@ -93,6 +95,7 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	ctx = sessionlog.WithTurnOptions(ctx, sessionlog.TurnOptions{
 		MaxContextTokens: turnLimit,
 		OutputFormat:     string(req.OutputFormat),
+		CiteSources:      citeSources,
 		MaxTurnDuration:  e.maxTurnDuration,
 	})
 	recorder := sessionlog.FromContext(ctx)
@@ -893,6 +896,7 @@ func sessionTurnConfigJSON(req *Request, maxContextTokens int, maxTurnDuration t
 		"max_context_tokens":    maxContextTokens,
 		"max_completion_tokens": selection.MaxCompletionTokens,
 		"output_format":         string(req.OutputFormat),
+		"cite_sources":          req.CiteSources && req.Source.Normalized() != model.SessionSourceScheduled,
 		"max_turn_duration_ms":  maxTurnDuration.Milliseconds(),
 	}
 	raw, err := json.Marshal(config)

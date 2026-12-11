@@ -53,7 +53,7 @@ func Register(registry *tool.Registry, cfg config.WebSearchConfig, client Search
 		Description: "Search the internet for a natural-language question and return `{answer, searches, search_count}`. " +
 			"`answer` is the synthesized final answer; each `searches` entry contains the provider's actual query and returned source URLs, " +
 			"and `search_count` reports actual completed searches. Sources are discovered but not independently verified. " +
-			"When you need a verified webpage citation, call webfetch on the selected URL in the current turn before using cite_sources.",
+			"If cite_sources is available and you need a verified webpage citation, call webfetch on the selected URL in the current turn before using it.",
 		ParametersJSON: searchSchema,
 		Execute: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			args, err := parseSearchArgs(raw)

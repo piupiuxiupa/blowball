@@ -63,7 +63,7 @@ func newTestConfucius(t *testing.T, client LLMClient, subAgents map[string]Agent
 		}
 		return nil, errors.New("no fake sub-agent configured")
 	}
-	c, err := NewConfucius(testConfuciusConfig(), client, reg, testSpawnCoordinator(reg, factory), testTurn())
+	c, err := newCitingConfucius(testConfuciusConfig(), client, reg, testSpawnCoordinator(reg, factory), testTurn())
 	require.NoError(t, err)
 	return c
 }

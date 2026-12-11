@@ -154,7 +154,7 @@ func (f *orchestratorFactory) Build(ctx context.Context, workspaceRoot, userID s
 	coordinator := newSpawnCoordinator(subCfg, factory, snapshots, nil)
 	coordinator.rootRegistry = spawnScope
 	coordinator.rootToolNames = unionToolNames(rootCfg.Tools, subCfg.Tools)
-	confucius, err := newConfucius(rootCfg, f.client, rootReg, coordinator, override, userInteractionToolsEnabled(ctx))
+	confucius, err := newConfucius(rootCfg, f.client, rootReg, coordinator, override, userInteractionToolsEnabled(ctx), citeSourcesEnabled(ctx))
 	if err != nil {
 		closeTurn(closer)
 		return nil, nil, fmt.Errorf("agent factory: build confucius: %w", err)
@@ -330,6 +330,7 @@ func (f *orchestratorFactory) renderSystemPrompt(ctx context.Context, cfg config
 		Tools:            tools,
 		Skills:           f.collectSkills(cfg),
 		SubagentDispatch: subagentLimits,
+		SourceCitations:  subagentLimits != nil && citeSourcesEnabled(ctx),
 	}
 	// Advertise the caller's per-user MCP servers (server-level name +
 	// description only) when the family is active. Credentials are never loaded

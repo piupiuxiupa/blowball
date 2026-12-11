@@ -48,6 +48,46 @@ func TestQueueEntry_OutputFormatJSON(t *testing.T) {
 	}
 }
 
+func TestQueueEntry_CiteSourcesJSON(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{name: "enabled", raw: `{"content":"report","cite_sources":true}`, want: true},
+		{name: "disabled", raw: `{"content":"report","cite_sources":false}`},
+		{name: "legacy", raw: `{"content":"report"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var entry QueueEntry
+			if err := json.Unmarshal([]byte(tc.raw), &entry); err != nil {
+				t.Fatal(err)
+			}
+			if entry.CiteSources != tc.want {
+				t.Fatalf("cite_sources = %v, want %v", entry.CiteSources, tc.want)
+			}
+			raw, err := json.Marshal(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(raw, &fields); err != nil {
+				t.Fatal(err)
+			}
+			value, present := fields["cite_sources"]
+			if tc.want {
+				if !present || value != true {
+					t.Fatalf("enabled cite_sources was not serialized: %s", raw)
+				}
+			} else if present {
+				t.Fatal("disabled cite_sources must be omitted")
+			}
+		})
+	}
+}
+
 func TestRegistry_RegisterCancelUnregister(t *testing.T) {
 	reg := NewRegistry()
 	ctx, cancel := context.WithCancel(context.Background())

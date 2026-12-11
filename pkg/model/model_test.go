@@ -18,7 +18,7 @@ var expectedDBTags = map[string][]string{
 	"Session": {
 		"session_id", "user_id", "trace_id",
 		"update_time", "create_time", "context_compacted", "converted_from_scheduled_session_id",
-		"last_model", "last_reasoning_effort", "last_output_format",
+		"last_model", "last_reasoning_effort", "last_output_format", "last_cite_sources",
 		"task_id", "occurrence_id", "run_id", "-",
 	},
 	"Title": {

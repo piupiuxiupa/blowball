@@ -84,7 +84,7 @@ func TestConfucius_RunFlagsInternalToolEvents(t *testing.T) {
 				fakeResponse{content: "done", finishReason: "stop"},
 			)
 			reg := tool.NewRegistry()
-			c, err := newConfucius(testConfuciusConfig(), client, reg, testSpawnCoordinator(reg, nil), testTurn(), tt.interactive)
+			c, err := newConfucius(testConfuciusConfig(), client, reg, testSpawnCoordinator(reg, nil), testTurn(), tt.interactive, false)
 			require.NoError(t, err)
 
 			events, _, _, _, err := runConfuciusAndCollect(t, c, []Message{{Role: "user", Content: "work"}})

@@ -51,7 +51,9 @@ Failures use the existing `{"status":1,"error":"..."}` tool envelope and do not 
 
 ## Citations and usage
 
-Search sources are provider-returned discoveries, not verified webpage citations. They do not enter the `cite_sources` ledger. For verified internet Markdown, fetch the selected URL with `webfetch` in the current turn, then follow the existing `cite_sources` contract using the fetched final URL and body.
+Search sources are provider-returned discoveries, not verified webpage citations. They do not enter the `cite_sources` ledger. For verified internet Markdown, the message request must explicitly set `cite_sources: true` (default false), and the interactive root must fetch the selected URL with `webfetch` in the current turn. The root then submits candidate `[exact source value](<fetched URL>)` links; `cite_sources` validates the link shape, actual current-Run source, and verbatim label before the model writes the final answer. Labels are never unit-converted, rounded, translated, or semantically inferred. Sub-agents and scheduled turns do not provide provenance.
+
+The Source Citations prompt is code-managed and injected only when the current interactive root enables the feature. Deployments whose root `system_prompt` still contains the former fixed Source Citations section (including Nacos-managed configuration) must remove that old section; otherwise a disabled turn could still instruct the model to call an unavailable tool. Clients may restore the toggle from the session detail's `cite_sources` boolean, but must send it explicitly on each message; the server never resolves a request from the stored mirror.
 
 Sidecar tokens are **excluded** from `done.usage`, `turn_usage`, and registry-tool usage aggregation. Observe them through raw capture instead: request and terminal response/error rows use `agent = "web_search"`, share the usual `call_id`/`seq`, and retain usage plus actual `search_count`. No new chunk rows are written; credentials, Authorization headers, and rejected URL userinfo are not captured.
 

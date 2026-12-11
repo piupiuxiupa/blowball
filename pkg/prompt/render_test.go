@@ -248,6 +248,33 @@ func TestRenderSystemPrompt_Skills(t *testing.T) {
 	assert.NotContains(t, out, "call read_skill")
 }
 
+func TestRenderSystemPrompt_SourceCitationsOptIn(t *testing.T) {
+	t.Parallel()
+
+	base := RenderInput{BasePrompt: "answer the user", UserID: "u-1"}
+	disabled, err := RenderSystemPrompt(base)
+	require.NoError(t, err)
+	assert.NotContains(t, disabled, "## Source Citations")
+	assert.NotContains(t, disabled, "cite_sources")
+
+	base.SourceCitations = true
+	enabled, err := RenderSystemPrompt(base)
+	require.NoError(t, err)
+	assert.Equal(t, 1, strings.Count(enabled, "## Source Citations"))
+	for _, rule := range []string{
+		"[exact source value](anchor_mcp:mcp__<server>__<tool>)",
+		"[exact source value](<fetched URL>)",
+		"Copy each link label verbatim",
+		"rounded or converted values",
+		"tool_call_id",
+		"After receiving successful results, write your own answer",
+		"Sub-agent-internal results cannot be verified or cited",
+		"retry once",
+	} {
+		assert.Contains(t, enabled, rule)
+	}
+}
+
 func TestRenderSystemPrompt_OmitsEmptySections(t *testing.T) {
 	out, err := RenderSystemPrompt(RenderInput{
 		Workspace: "/data/u-1/workspace",

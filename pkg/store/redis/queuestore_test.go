@@ -13,11 +13,12 @@ import (
 // LIST is exercised (selection, attachments, token, timestamps).
 func redisQueueEntry(runID string) run.QueueEntry {
 	return run.QueueEntry{
-		RunID:     runID,
-		SessionID: "sess-1",
-		UserID:    "u1",
-		Content:   "msg " + runID,
-		Model:     "gpt-test",
+		RunID:       runID,
+		SessionID:   "sess-1",
+		UserID:      "u1",
+		Content:     "msg " + runID,
+		Model:       "gpt-test",
+		CiteSources: true,
 		Selection: run.QueueSelection{
 			Model: "gpt-test", Thinking: true, Vision: true, Effort: "low",
 			MaxContextTokens: 128000, MaxCompletionTokens: 8192,
@@ -101,7 +102,7 @@ func TestRunStore_PumpHeadClaimTransfer(t *testing.T) {
 		if err != nil || !ok || e.RunID != want {
 			t.Fatalf("pump = (%q,%v,%v), want (%q,true)", e.RunID, ok, err, want)
 		}
-		if e.SessionID != "sess-1" || e.Content != "msg "+want || e.Model != "gpt-test" || e.Selection.MaxContextTokens != 128000 {
+		if e.SessionID != "sess-1" || e.Content != "msg "+want || e.Model != "gpt-test" || !e.CiteSources || e.Selection.MaxContextTokens != 128000 {
 			t.Fatalf("pumped entry did not round-trip: %+v", e)
 		}
 		if got, _ := mr.Get("session:sess-1:run"); got != want {
