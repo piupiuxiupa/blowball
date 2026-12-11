@@ -22,6 +22,8 @@ const (
 	streamLoadResponseLimit = 1 << 20
 )
 
+var sessionLogLocation = time.FixedZone("UTC+8", 8*60*60)
+
 // Config contains only the Doris FE connection and writer credentials.
 type Config struct {
 	Endpoint string
@@ -196,7 +198,7 @@ func sessionLogRow(event model.SessionLogEvent) (map[string]any, error) {
 		if err != nil {
 			return nil, fmt.Errorf("session log %s: %w", key, err)
 		}
-		row[key] = parsed.UTC().Format("2006-01-02 15:04:05.000")
+		row[key] = parsed.In(sessionLogLocation).Format("2006-01-02 15:04:05.000")
 	}
 	return row, nil
 }

@@ -6,7 +6,7 @@
 CREATE TABLE IF NOT EXISTS `session_event_log` (
     -- Unique-key columns must be first. Redelivery of the same event is idempotent.
     `session_id`          VARCHAR(64)  NOT NULL COMMENT 'Owning session UUID',
-    `event_time`          DATETIME(3)  NOT NULL COMMENT 'Event occurrence time, UTC milliseconds',
+    `event_time`          DATETIME(3)  NOT NULL COMMENT 'Event occurrence time, UTC+8 milliseconds',
     `event_id`            VARCHAR(64)  NOT NULL COMMENT 'Event UUID; stable across Stream Load retries',
 
     `schema_version`      INT          NOT NULL COMMENT 'Canonical event schema version',
@@ -36,9 +36,9 @@ CREATE TABLE IF NOT EXISTS `session_event_log` (
     `output_format`       VARCHAR(32)  NULL COMMENT 'Effective turn output format',
     `config_json`         STRING       NULL COMMENT 'Allowlisted non-secret effective configuration JSON',
 
-    `start_time`          DATETIME(3)  NULL COMMENT 'Call/tool start time',
-    `first_output_time`   DATETIME(3)  NULL COMMENT 'First non-empty content/reasoning/tool delta',
-    `end_time`            DATETIME(3)  NULL COMMENT 'Terminal outcome time',
+    `start_time`          DATETIME(3)  NULL COMMENT 'Call/tool start time, UTC+8',
+    `first_output_time`   DATETIME(3)  NULL COMMENT 'First non-empty content/reasoning/tool delta, UTC+8',
+    `end_time`            DATETIME(3)  NULL COMMENT 'Terminal outcome time, UTC+8',
     `duration_ms`         BIGINT       NULL COMMENT 'End-to-start duration in milliseconds',
     `ttft_ms`             BIGINT       NULL COMMENT 'First-output-to-start latency in milliseconds',
     `generation_ms`       BIGINT       NULL COMMENT 'End-to-first-output duration in milliseconds',

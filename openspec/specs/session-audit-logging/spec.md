@@ -122,7 +122,7 @@
 
 系统 SHALL 为每次 LLM 调用记录 `start_time`、`end_time`、`duration_ms`，并在出现有效输出时记录 `first_output_time`、`ttft_ms`、`generation_ms` 和 `tokens_per_second`。
 
-首个有效输出 SHALL 指首个非空 content、reasoning 或 tool-call delta，不得使用 keepalive、空帧或 role-only 帧。指标 SHALL 按以下口径计算：`duration_ms=end-start`、`ttft_ms=first_output-start`、`generation_ms=end-first_output`、`tokens_per_second=output_tokens/(generation_ms/1000)`。耗时计算 SHALL 使用单调时钟差，序列化时间使用 UTC 毫秒。
+首个有效输出 SHALL 指首个非空 content、reasoning 或 tool-call delta，不得使用 keepalive、空帧或 role-only 帧。指标 SHALL 按以下口径计算：`duration_ms=end-start`、`ttft_ms=first_output-start`、`generation_ms=end-first_output`、`tokens_per_second=output_tokens/(generation_ms/1000)`。耗时计算 SHALL 使用单调时钟差，事件内部与 local JSONL 的序列化时间使用 UTC 毫秒；Doris `DATETIME` 字段 SHALL 写入同一时刻的固定 UTC+8 墙钟时间。
 
 没有有效输出、provider 未提供输出 token 或生成分母为零时，对应不可计算字段 SHALL 为 `NULL`，不得写零冒充观测值。Chat Completions 与 Responses SHALL 使用相同口径。
 
@@ -220,7 +220,7 @@ local 后端 SHALL 将每个 turn 写入 `<data-dir>/logs/sessions/<user_id>/<se
 
 系统 SHALL 提供面向 Doris 4.1.0 的 `session_event_log` 建表 SQL 和手工执行 runbook，应用 MUST NOT 自动建表或改表。该表 SHALL 使用 Unique Key merge-on-write 对 `(session_id, event_time, event_id)` 做幂等，按 `event_time` 自动创建日级 RANGE 分区，并按 `session_id` HASH 分桶；同一事件重投 MUST 最终仅保留一个逻辑行。
 
-表 SHALL 将常用关联、状态、配置、时间、吞吐、token 和工具次数据物化为可空列，并以 `STRING` 保存完整正文及 JSON 载荷。时间精度 SHALL 为毫秒，耗时/token 使用 64 位整数，吞吐量使用浮点列。首版 MUST NOT 依赖任意工具 JSON 的 VARIANT 子列进行查询。
+表 SHALL 将常用关联、状态、配置、时间、吞吐、token 和工具次数据物化为可空列，并以 `STRING` 保存完整正文及 JSON 载荷。时间精度 SHALL 为毫秒，耗时/token 使用 64 位整数，吞吐量使用浮点列。Doris 的四个时间列 SHALL 使用固定 UTC+8 墙钟时间，不依赖写入进程或容器的本地时区；这只是存储编码转换，不改变事件代表的绝对时刻。首版 MUST NOT 依赖任意工具 JSON 的 VARIANT 子列进行查询。
 
 Doris DDL MUST NOT 配置历史分区自动 drop、TTL 或正式日志清理任务，不得建立会话外键。DDL MUST NOT 混入现有 MySQL sequential migrations。
 

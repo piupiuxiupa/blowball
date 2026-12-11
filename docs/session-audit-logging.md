@@ -35,6 +35,8 @@ session_logging:
 
 表名固定为 `session_event_log`。Agent 不自动建表、改表或在启动时 ping Doris。事件先 `XADD` 到 Redis Streams `session_log:events`，consumer group `session-log-doris-writers` 以 5 秒、500 条或 32 MiB 先到者组批，再经 Stream Load 写入。单条超批事件单独发送且不截断。
 
+事件内部及 local JSONL 使用 UTC；Doris 的 `event_time`、`start_time`、`first_output_time`、`end_time` 在 Stream Load 编码时转换为固定 UTC+8 墙钟时间，不依赖容器本地时区。
+
 Doris 4.1.2 的 BE 默认 `string_type_length_soft_limit_bytes=10485760`（10 MiB），且该配置不可在线修改。要支持 32 MiB 批次及更大的单条全文，应在启用前为每个 BE 设置更高的上限并重启，例如 `be.conf` 中 `string_type_length_soft_limit_bytes=67108864`（64 MiB）。上限不足时 Doris 会拒绝该批次，记录按永久错误保持 pending，不会被截断或静默跳过。
 
 ## 事件内容

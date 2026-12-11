@@ -54,7 +54,7 @@ func TestStreamLoadWritesNDJSONWithAuth(t *testing.T) {
 		}
 		require.NoError(t, scanner.Err())
 		require.Len(t, rows, 2)
-		assert.Equal(t, "2026-12-10 08:00:00.123", rows[0]["event_time"])
+		assert.Equal(t, "2026-12-10 16:00:00.123", rows[0]["event_time"])
 		assert.Equal(t, longText, rows[0]["content"])
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"Status":"Success","Label":"batch-1","NumberLoadedRows":2}`)

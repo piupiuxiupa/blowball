@@ -167,7 +167,7 @@ func TestRealDorisSessionLogSchema(t *testing.T) {
 	var gotContent sql.NullString
 	var duration, output, cache sql.NullInt64
 	require.NoError(t, rows.Scan(&gotTime, &gotContent, &duration, &output, &cache))
-	assert.Equal(t, time.Date(2026, time.December, 10, 8, 0, 0, 123_000_000, time.UTC), gotTime)
+	assert.Equal(t, time.Date(2026, time.December, 10, 16, 0, 0, 123_000_000, time.UTC), gotTime)
 	assert.True(t, gotContent.Valid)
 	assert.Equal(t, longText, gotContent.String)
 	assert.False(t, duration.Valid)
@@ -176,7 +176,7 @@ func TestRealDorisSessionLogSchema(t *testing.T) {
 	assert.False(t, cache.Valid)
 	require.True(t, rows.Next())
 	require.NoError(t, rows.Scan(&gotTime, &gotContent, &duration, &output, &cache))
-	assert.Equal(t, time.Date(2026, time.December, 11, 8, 0, 0, 123_000_000, time.UTC), gotTime)
+	assert.Equal(t, time.Date(2026, time.December, 11, 16, 0, 0, 123_000_000, time.UTC), gotTime)
 	assert.False(t, gotContent.Valid)
 	assert.False(t, duration.Valid)
 	assert.False(t, output.Valid)
