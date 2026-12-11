@@ -18,12 +18,13 @@ const (
 	CiteSourcesTool        = "cite_sources"
 	CiteSourcesDescription = "Validate candidate Markdown citation links for content returned by MCP tools or webfetch EARLIER in the CURRENT turn. " +
 		"Before writing the final answer, submit citations as objects containing markdown and, only when needed to disambiguate repeated source calls, tool_call_id. " +
+		"Aim to cover every source-derived number used in the final answer, not only selected or important figures. Enumerate all such values before validation. Each call accepts at most 20 candidates, which limits only one batch, not total calls or citations. Split the complete list into as many batches as necessary and issue independent batches in parallel. Never stop after one call or a full batch, and never selectively skip source-derived numeric table cells. " +
 		"Each markdown value must be exactly one link: [exact source value](anchor_mcp:mcp__<server>__<tool>) for MCP, or [exact source value](<fetched URL>) for a webpage. " +
 		"Copy the label verbatim from that source as one atomic number, date, name, term, or URL; never change digits, precision, units, spelling, or wording, and never submit your own prose, calculations, conversions, or rounded values. " +
 		"In anchor_mcp targets, percent-encode every underscore in server and tool as %5F so the __ separator is unambiguous. " +
-		"The tool only verifies link syntax, the real current-turn source, and exact containment of the decoded label. Do not cite historical turns, sub-agent-internal calls, or a source produced in the same assistant round. " +
-		"After successful validation, write the final answer yourself and insert each returned markdown value verbatim; never alter its link target or use a failed or unverified candidate. " +
-		"If a call fails, fix the reported problem and retry once; if it fails again, continue without that citation and never repeat a failed call unchanged."
+		"The tool validates each candidate independently and returns successful citations plus errors with 1-based input indexes. Do not cite historical turns, sub-agent-internal calls, or a source produced in the same assistant round. " +
+		"After successful or partial validation, write a COMPLETE answer yourself and insert every applicable returned markdown value verbatim. Never omit requested data because validation failed or the tool was withdrawn; unverified values may remain plain text, but never alter a returned target, use a failed candidate, or invent links. " +
+		"If errors are present, fix only those items and retry once; do not resubmit successful candidates. If an item fails again, leave that value unlinked and never repeat a failed call unchanged."
 
 	// maxCitationValues bounds the candidate links in one cite_sources call.
 	maxCitationValues = 20
@@ -40,12 +41,10 @@ const (
 	// spend; without it the only limit is max_rounds.
 	maxCiteSourcesFailRounds = 3
 
-	// citeSourcesWithdrawnInstruction is the hidden user message that ends the
-	// round exhausting the budget; citeSourcesWithdrawnResult answers any
-	// later call to the withdrawn tool.
-	citeSourcesWithdrawnInstruction = "cite_sources failed repeatedly and has been withdrawn for the rest of this turn, so it is no longer among your tools. Do not call it again. Continue your task and write the final answer without new citation links; values that earlier successful cite_sources calls verified may still be used verbatim."
-	citeSourcesWithdrawnResult      = "cite_sources is withdrawn for the rest of this turn because its calls kept failing: do not call it again, and answer without new citation links"
-	citeSourcesDisabledResult       = "cite_sources is not enabled for this turn; continue without new verified citation links and do not call it again"
+	// citeSourcesWithdrawnResult answers any later call to the withdrawn tool.
+	// The hidden instruction renderer lives in provenance_feedback.go.
+	citeSourcesWithdrawnResult = "cite_sources is withdrawn for the rest of this turn because its calls kept failing: do not call it again. Continue with a COMPLETE answer and do not omit requested data. Reuse every applicable previously verified markdown value verbatim; unverified values may remain plain text, but never invent new citation links"
+	citeSourcesDisabledResult  = "cite_sources is not enabled for this turn; continue without new verified citation links and do not call it again"
 
 	// citeSourcesOperatorServersFormat is appended to the cite_sources
 	// description when the agent's tools[] holds operator MCP tools. They
@@ -80,14 +79,14 @@ var citeSourcesArgsSchema = json.RawMessage(`{
         "required": ["markdown"],
         "additionalProperties": false
       },
-      "description": "Candidate citation links to validate, in answer order. Any invalid item rejects the whole call."
+      "description": "Candidate citation links to validate, in answer order. At most 20 items per call; split the complete list into parallel batches as needed. Each candidate is validated independently: successful items appear in citations and failed items appear in errors with their 1-based input index. Retry only failed items once; do not resubmit successful candidates."
     }
   },
   "required": ["citations"],
   "additionalProperties": false
 }`)
 
-// citeSourcesArgs is one atomic batch of model-generated candidate links.
+// citeSourcesArgs is one batch of model-generated candidate links.
 // Source identity and evidence stay inside each Markdown link instead of being
 // duplicated across separate model-facing fields.
 type citeSourcesArgs struct {
@@ -100,6 +99,8 @@ type citationCandidate struct {
 }
 
 type citationRequest struct {
+	index      int
+	err        error
 	content    string
 	kind       string
 	toolCallID string
@@ -108,8 +109,8 @@ type citationRequest struct {
 	url        string
 }
 
-// parseCiteSourcesArgs strictly decodes and validates one candidate-link batch.
-// Every item becomes an independent request against the same current-Run ledger.
+// parseCiteSourcesArgs strictly decodes the batch envelope, then preserves each
+// candidate's input position and any item-local error for independent validation.
 func parseCiteSourcesArgs(raw string) ([]citationRequest, error) {
 	var args citeSourcesArgs
 	if err := decodeStrictInteractionArgs(raw, &args); err != nil {
@@ -126,12 +127,14 @@ func parseCiteSourcesArgs(raw string) ([]citationRequest, error) {
 	for i, candidate := range args.Citations {
 		request, err := parseCitationMarkdown(candidate.Markdown)
 		if err != nil {
-			return nil, fmt.Errorf("cite_sources: citation %d: %w", i+1, err)
+			requests = append(requests, citationRequest{index: i + 1, err: err})
+			continue
 		}
+		request.index = i + 1
 		if candidate.ToolCallID != nil {
 			request.toolCallID = strings.TrimSpace(*candidate.ToolCallID)
 			if request.toolCallID == "" {
-				return nil, fmt.Errorf("cite_sources: citation %d: tool_call_id must not be empty when provided", i+1)
+				request.err = errors.New("tool_call_id must not be empty when provided")
 			}
 		}
 		requests = append(requests, request)
@@ -182,21 +185,6 @@ func validateInternetCitationURL(raw string) error {
 		return errors.New("url must not contain userinfo")
 	}
 	return nil
-}
-
-func (l *sourceLedger) resolveAll(requests []citationRequest) ([]provenanceSourceRecord, error) {
-	if l == nil {
-		return nil, errors.New("cite_sources: no current-turn source ledger is available")
-	}
-	resolved := make([]provenanceSourceRecord, 0, len(requests))
-	for i, request := range requests {
-		record, err := l.resolve(request)
-		if err != nil {
-			return nil, fmt.Errorf("cite_sources: citation %d: %w", i+1, err)
-		}
-		resolved = append(resolved, record)
-	}
-	return resolved, nil
 }
 
 // resolve locates the one current-turn source a value cites. Each failed
@@ -290,33 +278,53 @@ type provenanceCitationResult struct {
 	ToolCallID string `json:"tool_call_id"`
 }
 
+type citationItemError struct {
+	Index int    `json:"index"`
+	Error string `json:"error"`
+}
+
+type citationBatchResult struct {
+	Citations []provenanceCitationResult `json:"citations"`
+	Errors    []citationItemError        `json:"errors,omitempty"`
+}
+
+// buildCiteSourcesResult validates each candidate independently against the
+// current-Run ledger. Item failures never discard other successful citations.
 func buildCiteSourcesResult(
 	requests []citationRequest,
-	records []provenanceSourceRecord,
-) (string, error) {
-	if len(requests) != len(records) {
-		return "", errors.New("cite_sources: internal citation/result length mismatch")
+	ledger *sourceLedger,
+) (citationBatchResult, error) {
+	if ledger == nil {
+		return citationBatchResult{}, errors.New("cite_sources: no current-turn source ledger is available")
 	}
-	citations := make([]provenanceCitationResult, 0, len(requests))
+	result := citationBatchResult{Citations: make([]provenanceCitationResult, 0, len(requests))}
 	for i, request := range requests {
-		markdown, err := renderCitationMarkdown(request, records[i])
-		if err != nil {
-			return "", fmt.Errorf("cite_sources: citation %d: %w", i+1, err)
+		index := request.index
+		if index == 0 {
+			index = i + 1
 		}
-		citations = append(citations, provenanceCitationResult{
+		if request.err != nil {
+			result.Errors = append(result.Errors, citationItemError{Index: index, Error: request.err.Error()})
+			continue
+		}
+		record, err := ledger.resolve(request)
+		if err != nil {
+			result.Errors = append(result.Errors, citationItemError{Index: index, Error: err.Error()})
+			continue
+		}
+		markdown, err := renderCitationMarkdown(request, record)
+		if err != nil {
+			result.Errors = append(result.Errors, citationItemError{Index: index, Error: err.Error()})
+			continue
+		}
+		result.Citations = append(result.Citations, provenanceCitationResult{
 			Content:    request.content,
 			Markdown:   markdown,
 			Verified:   true,
-			ToolCallID: records[i].toolCallID,
+			ToolCallID: record.toolCallID,
 		})
 	}
-	content, err := json.Marshal(struct {
-		Citations []provenanceCitationResult `json:"citations"`
-	}{Citations: citations})
-	if err != nil {
-		return "", fmt.Errorf("cite_sources: encode result: %w", err)
-	}
-	return string(content), nil
+	return result, nil
 }
 
 func renderCitationMarkdown(
@@ -384,18 +392,19 @@ func (c *Confucius) dispatchCiteSourcesCall(
 		return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: citeSourcesWithdrawnResult, isError: true})
 	}
 	requests, err := parseCiteSourcesArgs(call.Function.Arguments)
-	if err == nil {
-		var records []provenanceSourceRecord
-		records, err = c.sources.resolveAll(requests)
-		if err == nil {
-			var content string
-			content, err = buildCiteSourcesResult(requests, records)
-			if err == nil {
-				return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: content})
-			}
-		}
+	if err != nil {
+		return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: err.Error(), isError: true})
 	}
-	return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: err.Error(), isError: true})
+	batch, err := buildCiteSourcesResult(requests, c.sources)
+	if err != nil {
+		return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: err.Error(), isError: true})
+	}
+	c.recordVerifiedCitations(batch.Citations)
+	content, err := json.Marshal(batch)
+	if err != nil {
+		return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: fmt.Sprintf("cite_sources: encode result: %v", err), isError: true})
+	}
+	return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: string(content), isError: len(batch.Errors) > 0})
 }
 
 // observeCiteSourcesRound updates the turn's failure streak once an assistant

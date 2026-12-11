@@ -61,6 +61,11 @@ type Confucius struct {
 	toolsJSONWithoutCite []byte
 	citeFailRounds       int
 	citeSourcesWithdrawn bool
+	// verifiedCitations stores canonical results from all successful and partial
+	// cite_sources calls for withdrawal reuse and one terminal adoption correction.
+	verifiedCitationsMu    sync.Mutex
+	verifiedCitations      []provenanceCitationResult
+	citationCorrectionUsed bool
 	// maxRounds bounds the tool-calling loop; resolved from cfg.MaxRounds
 	// (default config.DefaultAgentMaxRounds) at construction.
 	maxRounds int
@@ -258,7 +263,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			return
 		}
 		citeWithdrawalNoted = true
-		notice := Message{Role: "user", Content: citeSourcesWithdrawnInstruction}
+		notice := Message{Role: "user", Content: c.citationWithdrawalInstruction()}
 		round = append(round, notice)
 		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
 			Source: "hidden_instruction", Action: "append", Content: notice.Content,
@@ -271,6 +276,27 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	var total Usage
 	var finalContent string
 	awaitingClarification := false
+
+	// appendCitationAdoptionCorrection asks for one complete revised answer when
+	// verified values appear as plain text. It never rewrites finalContent itself.
+	appendCitationAdoptionCorrection := func(roundIndex int) bool {
+		if !c.citeSourcesEnabled || c.citationCorrectionUsed || roundIndex+1 >= c.maxRounds {
+			return false
+		}
+		correction, ok := c.citationAdoptionCorrection(finalContent)
+		if !ok {
+			return false
+		}
+		c.citationCorrectionUsed = true
+		notice := Message{Role: "user", Content: correction}
+		round = append(round, notice)
+		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
+			Source: "hidden_instruction", Action: "append", Content: notice.Content,
+			TargetStart: len(round) - 1, TargetEnd: len(round) - 1,
+		})
+		liveMessages = append(liveMessages, notice)
+		return true
+	}
 
 	// byAgent carries per-agent usage; Confucius accumulates its own usage
 	// under the "Confucius" key, and each dispatched sub-agent under its own
@@ -291,6 +317,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	c.coordinator.meta = tmeta
 	c.plan = &planLedger{}
 	c.followUps = nil
+	c.resetCitationFeedback()
 	c.sources = nil
 	if c.citeSourcesEnabled {
 		c.sources = &sourceLedger{catalog: provenanceSourceCatalogFromContext(ctx)}
@@ -563,6 +590,9 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		if assistantMsg.Content == "" && assistantMsg.ReasoningContent == "" && len(resp.ToolCalls) == 0 {
 			// Nothing to do; treat as terminal after the selected-format gate.
 			finalContent = assistantText
+			if appendCitationAdoptionCorrection(i) {
+				continue
+			}
 			correct, gateErr := enforceArtifactFormat(i)
 			if gateErr != nil {
 				return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
@@ -582,6 +612,9 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			finalContent = result.Content
 			if finalContent == "" {
 				finalContent = assistantText
+			}
+			if appendCitationAdoptionCorrection(i) {
+				continue
 			}
 			correct, gateErr := enforceArtifactFormat(i)
 			if gateErr != nil {

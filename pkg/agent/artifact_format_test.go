@@ -366,7 +366,7 @@ func TestConfucius_ArtifactIntentIgnoresCiteSourcesWithdrawal(t *testing.T) {
 	intent := client.lastRequest()
 	assert.Equal(t, artifactIntentCompletionTokens, intent.MaxCompletionTokens)
 	assert.Contains(t, intent.Messages[1].Content, "Current user/live request:\nwrite a quarterly report")
-	assert.NotContains(t, intent.Messages[1].Content, citeSourcesWithdrawnInstruction)
+	assert.NotContains(t, intent.Messages[1].Content, confucius.citationWithdrawalInstruction())
 }
 
 func TestConfucius_ArtifactIntentAndCorrectionUseModelConnection(t *testing.T) {

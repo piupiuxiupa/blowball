@@ -268,7 +268,11 @@ func TestRenderSystemPrompt_SourceCitationsOptIn(t *testing.T) {
 		"Copy each link label verbatim",
 		"rounded or converted values",
 		"tool_call_id",
-		"After receiving successful results, write your own answer",
+		"After receiving successful or partial results, write a COMPLETE answer",
+		"1-based input index",
+		"do not resubmit successful candidates",
+		"Never omit requested data",
+		"Unverified values may remain plain text",
 		"Sub-agent-internal results cannot be verified or cited",
 		"retry once",
 	} {

@@ -74,9 +74,10 @@ func TestCiteSourcesSchema_CandidateMarkdownLinks(t *testing.T) {
 	assert.Len(t, schema.Properties, 1)
 
 	var citations struct {
-		MinItems int `json:"minItems"`
-		MaxItems int `json:"maxItems"`
-		Items    struct {
+		Description string `json:"description"`
+		MinItems    int    `json:"minItems"`
+		MaxItems    int    `json:"maxItems"`
+		Items       struct {
 			AdditionalProperties bool                       `json:"additionalProperties"`
 			Required             []string                   `json:"required"`
 			Properties           map[string]json.RawMessage `json:"properties"`
@@ -85,6 +86,7 @@ func TestCiteSourcesSchema_CandidateMarkdownLinks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(schema.Properties["citations"], &citations))
 	assert.Equal(t, 1, citations.MinItems)
 	assert.Equal(t, maxCitationValues, citations.MaxItems)
+	assert.Contains(t, citations.Description, "1-based input index")
 	assert.False(t, citations.Items.AdditionalProperties)
 	assert.Equal(t, []string{"markdown"}, citations.Items.Required)
 	assert.Len(t, citations.Items.Properties, 2)
@@ -115,22 +117,22 @@ func TestParseCiteSourcesArgs_CandidateMarkdown(t *testing.T) {
 				{"markdown":"[2024-06-30](anchor_mcp:mcp__gildata__query_service)","tool_call_id":" call_2 "}
 			]}`,
 			want: []citationRequest{
-				{content: "99.95%", kind: provenanceTypeMCP, toolCallID: "call_2", mcpServer: "gildata", mcpTool: "query_service"},
-				{content: "2024-06-30", kind: provenanceTypeMCP, toolCallID: "call_2", mcpServer: "gildata", mcpTool: "query_service"},
+				{index: 1, content: "99.95%", kind: provenanceTypeMCP, toolCallID: "call_2", mcpServer: "gildata", mcpTool: "query_service"},
+				{index: 2, content: "2024-06-30", kind: provenanceTypeMCP, toolCallID: "call_2", mcpServer: "gildata", mcpTool: "query_service"},
 			},
 		},
 		{
 			name: "internet link",
 			raw:  `{"citations":[{"markdown":"[官方公告](https://example.com/notice)"}]}`,
 			want: []citationRequest{
-				{content: "官方公告", kind: provenanceTypeInternet, url: "https://example.com/notice"},
+				{index: 1, content: "官方公告", kind: provenanceTypeInternet, url: "https://example.com/notice"},
 			},
 		},
 		{
 			name: "Markdown label and MCP target are decoded",
 			raw:  `{"citations":[{"markdown":"[value \\| 99\\.95%](anchor_mcp:mcp__server%20name__tool%3F%28v1%29)"}]}`,
 			want: []citationRequest{
-				{content: "value | 99.95%", kind: provenanceTypeMCP, mcpServer: "server name", mcpTool: "tool?(v1)"},
+				{index: 1, content: "value | 99.95%", kind: provenanceTypeMCP, mcpServer: "server name", mcpTool: "tool?(v1)"},
 			},
 		},
 	}
@@ -196,7 +198,10 @@ func TestParseCiteSourcesArgs_RejectsInvalidInput(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := parseCiteSourcesArgs(tt.raw)
+			requests, err := parseCiteSourcesArgs(tt.raw)
+			if err == nil && len(requests) == 1 {
+				err = requests[0].err
+			}
 			assert.Error(t, err)
 			if tt.wantError != "" {
 				assert.ErrorContains(t, err, tt.wantError)
@@ -211,29 +216,89 @@ func TestCiteSourcesDescription_LimitsRetries(t *testing.T) {
 	assert.Contains(t, CiteSourcesDescription, "retry once")
 	assert.Contains(t, CiteSourcesDescription, "never repeat a failed call unchanged")
 	assert.Contains(t, CiteSourcesDescription, "[exact source value](anchor_mcp:mcp__<server>__<tool>)")
-	assert.Contains(t, CiteSourcesDescription, "After successful validation, write the final answer yourself")
+	assert.Contains(t, CiteSourcesDescription, "successful citations plus errors")
+	assert.Contains(t, CiteSourcesDescription, "write a COMPLETE answer yourself")
+	assert.Contains(t, CiteSourcesDescription, "do not resubmit successful candidates")
 }
 
 func TestCiteSources_URLUserinfoNeverLeaks(t *testing.T) {
 	t.Parallel()
 
-	_, err := parseCiteSourcesArgs(`{"citations":[{"markdown":"[evidence](https://alice:secret@example.com/a)"}]}`)
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "alice")
-	assert.NotContains(t, err.Error(), "secret")
+	requests, err := parseCiteSourcesArgs(`{"citations":[{"markdown":"[evidence](https://alice:secret@example.com/a)"}]}`)
+	require.NoError(t, err)
+	require.Len(t, requests, 1)
+	require.Error(t, requests[0].err)
+	assert.NotContains(t, requests[0].err.Error(), "alice")
+	assert.NotContains(t, requests[0].err.Error(), "secret")
 
-	content, err := buildCiteSourcesResult(
-		[]citationRequest{{content: "evidence", kind: provenanceTypeInternet}},
-		[]provenanceSourceRecord{{
+	result, err := buildCiteSourcesResult(
+		[]citationRequest{{index: 1, content: "evidence", kind: provenanceTypeInternet}},
+		&sourceLedger{records: []provenanceSourceRecord{{
 			toolCallID: "call_web",
 			kind:       provenanceTypeInternet,
 			finalURL:   "https://alice:secret@example.com/a",
-		}},
+		}}},
 	)
-	require.Error(t, err)
-	assert.Empty(t, content)
-	assert.NotContains(t, err.Error(), "alice")
-	assert.NotContains(t, err.Error(), "secret")
+	require.NoError(t, err)
+	assert.Empty(t, result.Citations)
+	require.Len(t, result.Errors, 1)
+	content, err := json.Marshal(result)
+	require.NoError(t, err)
+	assert.NotContains(t, string(content), "alice")
+	assert.NotContains(t, string(content), "secret")
+}
+
+func TestDispatchCiteSources_PartialSuccess(t *testing.T) {
+	t.Parallel()
+
+	confucius := &Confucius{citeSourcesEnabled: true, sources: &sourceLedger{records: []provenanceSourceRecord{
+		{toolCallID: "call_first", kind: provenanceTypeMCP, mcpServer: "ExampleData", mcpTool: "ExampleQuery", texts: []string{"示例|2030-01-02|1234.56"}},
+		{toolCallID: "call_second", kind: provenanceTypeMCP, mcpServer: "ExampleData", mcpTool: "ExampleQuery", texts: []string{"示例|2030-01-02|567.89"}},
+	}}}
+	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite_mixed", CiteSourcesTool, `{"citations":[
+		{"markdown":"[1234.56](anchor_mcp:mcp__ExampleData__ExampleQuery)"},
+		{"markdown":"[2030-01-02](anchor_mcp:mcp__ExampleData__ExampleQuery)"},
+		{"markdown":"[9999.99](anchor_mcp:mcp__ExampleData__ExampleQuery)"}
+	]}`), &recordingHub{})
+	assert.True(t, result.isError)
+
+	var batch citationBatchResult
+	require.NoError(t, json.Unmarshal([]byte(result.content), &batch))
+	require.Len(t, batch.Citations, 1)
+	assert.Equal(t, "1234.56", batch.Citations[0].Content)
+	assert.Equal(t, "call_first", batch.Citations[0].ToolCallID)
+	require.Len(t, batch.Errors, 2)
+	assert.Equal(t, 2, batch.Errors[0].Index)
+	assert.Contains(t, batch.Errors[0].Error, "multiple current-turn sources match")
+	assert.Equal(t, 3, batch.Errors[1].Index)
+	assert.Contains(t, batch.Errors[1].Error, "not with this exact spelling")
+}
+
+func TestDispatchCiteSources_AllCandidatesInvalid(t *testing.T) {
+	t.Parallel()
+
+	confucius := &Confucius{citeSourcesEnabled: true, sources: &sourceLedger{records: []provenanceSourceRecord{{
+		toolCallID: "call_web", kind: provenanceTypeInternet, finalURL: "https://example.com/final", texts: []string{"returned evidence"},
+	}}}}
+	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite_bad", CiteSourcesTool, citeArgsMissing), &recordingHub{})
+	assert.True(t, result.isError)
+
+	var batch citationBatchResult
+	require.NoError(t, json.Unmarshal([]byte(result.content), &batch))
+	assert.NotNil(t, batch.Citations)
+	assert.Empty(t, batch.Citations)
+	require.Len(t, batch.Errors, 1)
+	assert.Equal(t, 1, batch.Errors[0].Index)
+}
+
+func TestDispatchCiteSources_TopLevelErrorRemainsAtomic(t *testing.T) {
+	t.Parallel()
+
+	confucius := &Confucius{citeSourcesEnabled: true}
+	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite_bad", CiteSourcesTool, `{"citations":[],"draft":"no"}`), &recordingHub{})
+	assert.True(t, result.isError)
+	assert.False(t, json.Valid([]byte(result.content)))
+	assert.Contains(t, result.content, "unknown field")
 }
 
 func TestSourceLedger_ResolveSource(t *testing.T) {
@@ -345,7 +410,7 @@ func TestSourceLedger_ResolveSource(t *testing.T) {
 	}
 }
 
-func TestSourceLedger_ResolveAllIsAtomic(t *testing.T) {
+func TestBuildCiteSourcesResult_ItemFailureDoesNotDiscardSuccess(t *testing.T) {
 	t.Parallel()
 
 	ledger := &sourceLedger{records: []provenanceSourceRecord{{
@@ -354,12 +419,15 @@ func TestSourceLedger_ResolveAllIsAtomic(t *testing.T) {
 		finalURL:   "https://example.com/final",
 		texts:      []string{"valid evidence"},
 	}}}
-	results, err := ledger.resolveAll([]citationRequest{
-		{content: "valid evidence", kind: provenanceTypeInternet, url: "https://example.com/final"},
-		{content: "unfetched", kind: provenanceTypeInternet, url: "https://never.example.com"},
-	})
-	assert.Error(t, err)
-	assert.Nil(t, results)
+	result, err := buildCiteSourcesResult([]citationRequest{
+		{index: 1, content: "valid evidence", kind: provenanceTypeInternet, url: "https://example.com/final"},
+		{index: 2, content: "unfetched", kind: provenanceTypeInternet, url: "https://never.example.com"},
+	}, ledger)
+	require.NoError(t, err)
+	require.Len(t, result.Citations, 1)
+	assert.Equal(t, "valid evidence", result.Citations[0].Content)
+	require.Len(t, result.Errors, 1)
+	assert.Equal(t, 2, result.Errors[0].Index)
 }
 
 func TestRenderCitationMarkdown(t *testing.T) {
@@ -490,21 +558,18 @@ func TestBuildCiteSourcesResult_PreservesOrderAndIdentity(t *testing.T) {
 	t.Parallel()
 
 	requests := []citationRequest{
-		{content: "first", kind: provenanceTypeMCP},
-		{content: "second", kind: provenanceTypeInternet},
+		{content: "first", kind: provenanceTypeMCP, mcpServer: "s", mcpTool: "t"},
+		{content: "second", kind: provenanceTypeInternet, url: "https://example.com"},
 	}
-	records := []provenanceSourceRecord{
-		{toolCallID: "call_mcp", kind: provenanceTypeMCP, mcpServer: "s", mcpTool: "t"},
-		{toolCallID: "call_web", kind: provenanceTypeInternet, finalURL: "https://example.com"},
-	}
-	content, err := buildCiteSourcesResult(requests, records)
+	ledger := &sourceLedger{records: []provenanceSourceRecord{
+		{toolCallID: "call_mcp", kind: provenanceTypeMCP, mcpServer: "s", mcpTool: "t", texts: []string{"first"}},
+		{toolCallID: "call_web", kind: provenanceTypeInternet, finalURL: "https://example.com", texts: []string{"second"}},
+	}}
+	result, err := buildCiteSourcesResult(requests, ledger)
 	require.NoError(t, err)
 
-	var result struct {
-		Citations []provenanceCitationResult `json:"citations"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(content), &result))
 	require.Len(t, result.Citations, 2)
+	assert.Empty(t, result.Errors)
 	assert.Equal(t, provenanceCitationResult{
 		Content: "first", Markdown: "[first](anchor_mcp:mcp__s__t)", Verified: true, ToolCallID: "call_mcp",
 	}, result.Citations[0])
@@ -790,6 +855,97 @@ func TestConfucius_CiteSourcesRejectsPreviousRunCallID(t *testing.T) {
 	assert.Empty(t, confucius.sources.records)
 }
 
+func TestConfucius_CiteSourcesWithdrawalReusesVerifiedCitations(t *testing.T) {
+	t.Parallel()
+
+	registry := newCiteSourcesRegistry(t)
+	client := newFake(
+		webfetchRound("web_1", "https://example.com/start"),
+		citeSourcesRound("cite_ok", citeArgsVerified),
+		citeSourcesRound("cite_1", citeArgsMissing),
+		citeSourcesRound("cite_2", citeArgsMissing),
+		citeSourcesRound("cite_3", citeArgsMissing),
+		fakeResponse{tokens: []string{"answer"}, content: "answer", finishReason: "stop"},
+	)
+	cfg := testConfuciusConfig()
+	cfg.Tools = []string{webfetch.Name}
+	confucius, err := newCitingConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+	require.NoError(t, err)
+
+	_, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, "answer", content)
+	assert.Equal(t, maxCiteSourcesFailRounds+3, client.requestCount())
+	assert.Len(t, confucius.verifiedCitationSnapshot(), 1)
+
+	messages := client.lastRequest().Messages
+	instruction := confucius.citationWithdrawalInstruction()
+	assert.Equal(t, instruction, messages[len(messages)-1].Content)
+	assert.Contains(t, instruction, "COMPLETE answer")
+	assert.Contains(t, instruction, `[returned evidence](https://example.com/final)`)
+	assert.NotContains(t, instruction, "without new citation links")
+}
+
+func TestConfucius_CitationAdoptionCorrection(t *testing.T) {
+	t.Parallel()
+
+	const linked = "[returned evidence](https://example.com/final)"
+	for _, tc := range []struct {
+		name string
+		resp fakeResponse
+	}{
+		{name: "aggregated content", resp: fakeResponse{tokens: []string{"returned evidence"}, content: "returned evidence", finishReason: "stop"}},
+		{name: "stream only content", resp: fakeResponse{tokens: []string{"returned evidence"}, finishReason: "stop"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			registry := newCiteSourcesRegistry(t)
+			client := newFake(
+				webfetchRound("web_1", "https://example.com/start"),
+				citeSourcesRound("cite_ok", citeArgsVerified),
+				tc.resp,
+				fakeResponse{tokens: []string{linked}, content: linked, finishReason: "stop"},
+			)
+			cfg := testConfuciusConfig()
+			cfg.Tools = []string{webfetch.Name}
+			confucius, err := newCitingConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+			require.NoError(t, err)
+
+			_, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+			require.NoError(t, err)
+			assert.Equal(t, linked, content)
+			assert.Equal(t, 4, client.requestCount())
+			messages := client.lastRequest().Messages
+			correction := messages[len(messages)-1].Content
+			assert.Contains(t, correction, "Missed verified citations")
+			assert.Contains(t, correction, linked)
+			assert.Contains(t, correction, "without omitting any requested data")
+		})
+	}
+}
+
+func TestConfucius_CitationAdoptionCorrectionIsBounded(t *testing.T) {
+	t.Parallel()
+
+	registry := newCiteSourcesRegistry(t)
+	plain := fakeResponse{tokens: []string{"returned evidence"}, content: "returned evidence", finishReason: "stop"}
+	client := newFake(
+		webfetchRound("web_1", "https://example.com/start"),
+		citeSourcesRound("cite_ok", citeArgsVerified),
+		plain,
+		plain,
+	)
+	cfg := testConfuciusConfig()
+	cfg.Tools = []string{webfetch.Name}
+	confucius, err := newCitingConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
+	require.NoError(t, err)
+
+	_, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, "returned evidence", content)
+	assert.Equal(t, 4, client.requestCount(), "one correction and no further retry")
+}
+
 // citeSourcesRound scripts an assistant round whose only tool call is
 // cite_sources with the given arguments.
 func citeSourcesRound(id, args string) fakeResponse {
@@ -883,12 +1039,12 @@ func TestConfucius_CiteSourcesWithdrawnAfterConsecutiveFailedRounds(t *testing.T
 	// message right after the round's status; it never becomes an event.
 	messages := client.request(maxCiteSourcesFailRounds + 1).Messages
 	assert.Equal(t, RuntimeStatusToolBudget, messages[len(messages)-2].RuntimeStatus)
-	assert.Equal(t, citeSourcesWithdrawnInstruction, messages[len(messages)-1].Content)
+	assert.Equal(t, confucius.citationWithdrawalInstruction(), messages[len(messages)-1].Content)
 	for i := maxCiteSourcesFailRounds + 1; i < client.requestCount(); i++ {
-		assert.Equal(t, 1, countMessageContent(client.request(i).Messages, citeSourcesWithdrawnInstruction), "request %d", i)
+		assert.Equal(t, 1, countMessageContent(client.request(i).Messages, confucius.citationWithdrawalInstruction()), "request %d", i)
 	}
 	for _, event := range events {
-		assert.NotContains(t, event.Content, citeSourcesWithdrawnInstruction)
+		assert.NotContains(t, event.Content, confucius.citationWithdrawalInstruction())
 	}
 
 	results := eventsContent(events, stream.EventToolResult)
@@ -930,7 +1086,7 @@ func TestConfucius_CiteSourcesWithdrawalRefreshesLengthContinuation(t *testing.T
 	assert.NotContains(t, string(continuation.Tools), CiteSourcesTool)
 	assert.Contains(t, string(continuation.Tools), ClarificationTool)
 	assert.Contains(t, string(continuation.Tools), webfetch.Name)
-	assert.Equal(t, 1, countMessageContent(continuation.Messages, citeSourcesWithdrawnInstruction))
+	assert.Equal(t, 1, countMessageContent(continuation.Messages, confucius.citationWithdrawalInstruction()))
 }
 
 // TestConfucius_CiteSourcesFailureStreak: the budget counts consecutive
@@ -1001,7 +1157,7 @@ func TestConfucius_CiteSourcesFailureStreak(t *testing.T) {
 			if tt.withdrawn {
 				wantNotices = 1
 			}
-			assert.Equal(t, wantNotices, countMessageContent(client.lastRequest().Messages, citeSourcesWithdrawnInstruction))
+			assert.Equal(t, wantNotices, countMessageContent(client.lastRequest().Messages, confucius.citationWithdrawalInstruction()))
 		})
 	}
 }
@@ -1041,7 +1197,7 @@ func TestConfucius_CiteSourcesWithdrawalIsPerRun(t *testing.T) {
 	assert.Contains(t, eventsContent(events, stream.EventToolResult), `"verified":true`)
 	for i := firstRunRequests; i < client.requestCount(); i++ {
 		assert.Contains(t, string(client.request(i).Tools), CiteSourcesTool, "request %d", i)
-		assert.Zero(t, countMessageContent(client.request(i).Messages, citeSourcesWithdrawnInstruction), "request %d", i)
+		assert.Zero(t, countMessageContent(client.request(i).Messages, confucius.citationWithdrawalInstruction()), "request %d", i)
 	}
 }
 
@@ -1075,7 +1231,7 @@ func TestConfucius_CiteSourcesWithdrawalSurvivesOverflowCompaction(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, "answer", content)
 	assert.Equal(t, maxCiteSourcesFailRounds+3, client.requestCount())
-	assert.Equal(t, 1, countMessageContent(compactionLive, citeSourcesWithdrawnInstruction),
+	assert.Equal(t, 1, countMessageContent(compactionLive, confucius.citationWithdrawalInstruction()),
 		"compaction must receive the hidden instruction in its live overlay")
 	assert.NotContains(t, string(client.lastRequest().Tools), CiteSourcesTool, "the withdrawal outlives the rewritten round")
 }
@@ -1099,6 +1255,6 @@ func TestConfucius_ForgedCiteSourcesNeverWithdrawsInScheduledTurns(t *testing.T)
 	assert.Equal(t, "answer", content)
 	assert.False(t, confucius.citeSourcesWithdrawn)
 	for i := range client.requestCount() {
-		assert.Zero(t, countMessageContent(client.request(i).Messages, citeSourcesWithdrawnInstruction), "request %d", i)
+		assert.Zero(t, countMessageContent(client.request(i).Messages, confucius.citationWithdrawalInstruction()), "request %d", i)
 	}
 }

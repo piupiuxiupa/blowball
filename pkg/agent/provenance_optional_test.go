@@ -34,7 +34,7 @@ func TestConfucius_CiteSourcesDisabledByDefault(t *testing.T) {
 		request := client.request(i)
 		assert.NotContains(t, string(request.Tools), CiteSourcesTool)
 		assert.Contains(t, string(request.Tools), ClarificationTool)
-		assert.Zero(t, countMessageContent(request.Messages, citeSourcesWithdrawnInstruction))
+		assert.Zero(t, countMessageContent(request.Messages, confucius.citationWithdrawalInstruction()))
 	}
 }
 
@@ -104,9 +104,10 @@ func TestCiteSources_InternetTargetParenthesesRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, callID, record.toolCallID)
 
-	result, err := buildCiteSourcesResult(requests, []provenanceSourceRecord{record})
+	result, err := buildCiteSourcesResult(requests, &sourceLedger{records: []provenanceSourceRecord{record}})
 	require.NoError(t, err)
-	assert.Contains(t, result, `[synthetic report evidence](https://example.com/report%282026%29)`)
+	require.Len(t, result.Citations, 1)
+	assert.Equal(t, `[synthetic report evidence](https://example.com/report%282026%29)`, result.Citations[0].Markdown)
 }
 
 func TestCiteSources_MCPUnderscoresRoundTrip(t *testing.T) {
