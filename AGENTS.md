@@ -91,7 +91,44 @@ Use Conventional Commits with imperative, lowercase subjects, such as `feat(agen
 
 Pull requests should explain the change and rationale, list verification performed, call out API/schema/config migrations, and link related issues. Include logs or screenshots when runtime behavior changes.
 
-Limit review to three rounds. Follow-up reviews cover only the new diff; do not repeat previously reported issues, and group related findings in one pass. If important issues remain after three rounds, stop iterating and require reconsideration of the implementation approach.
+## Code Review Rules
+
+### 1. Track Issues Independently
+
+- Give each independent issue a stable identifier; track its status and rounds per implementation approach.
+- Identify the same issue by its specific defect, root cause, and remediation objective—not wording, location, names, or symptoms.
+- Issues sharing a category are not necessarily the same issue and must retain independent counters.
+
+### 2. Count Rounds Consistently
+
+- First discovery and report counts as round 1. Each subsequent formal review of a new developer version that evaluates the issue and reaches a conclusion adds one round.
+- Confirming and reporting an issue as unresolved counts even if the developer changed only other code.
+- Supplemental explanations, discussions, or reminders within the same version and review pass add no rounds. Count per issue, not by overall reviews, replies, or commits.
+
+### 3. Stop After Three Rounds per Approach
+
+- Allow at most three rounds per issue under the same implementation approach.
+- If unresolved at the end of round 3, or recurring afterward, report its status and explicitly require the developer to reconsider the approach. Stop further patch-and-re-review iterations for that issue; do not relabel it to restart counting.
+- Continue reviewing other issues under their own counters.
+
+### 4. Reset Only After a Genuine Redesign
+
+- A substantive change in implementation strategy or core mechanism addressing the root cause may start a new cycle. Its first formal review counts as round 1.
+- Preserve the issue identifier and history, explicitly record the new cycle, and reset only genuinely affected issues.
+- Judge redesign by the changed approach, not diff size. Ordinary patches, cosmetic changes, moving or renaming code, rewording findings, resubmissions, or new PRs do not by themselves justify a reset.
+
+### 5. Review Incrementally, with Minimal Necessary Context
+
+- Initially review the complete proposed diff against its base. Subsequently review the complete increment since the last version whose review was completed, including additions, modifications, and deletions from all intervening commits—not just the latest commit.
+- Do not rescan the project or re-review unchanged, previously reviewed portions of a cumulative diff.
+- Inspect only the necessary unchanged context, call relationships, logic, and tests to understand new changes or verify known issues; this does not authorize unrelated old-code review.
+- Do not assume an issue is resolved because the diff does not directly address it. Use review history and localized checks to determine its status.
+
+### 6. Report Completely Without Duplication
+
+- Re-report unresolved issues in formal follow-up reviews using their existing identifiers and counters, subject to the three-round limit. Omit confirmed-resolved issues unless they recur under the same approach, in which case retain their records and counts.
+- List each issue once per pass, combining related locations or manifestations.
+- Whenever possible, report all already-discovered issues of the same category together within the current scope. Do not deliberately spread them across rounds or expand the scope to search unrelated old code.
 
 ## Security and Configuration Hygiene
 
