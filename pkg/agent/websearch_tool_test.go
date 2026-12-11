@@ -105,7 +105,7 @@ func TestWebSearchFailureEnvelopeParallelToolAndUsageIsolation(t *testing.T) {
 	byAgent := map[string]Usage{"Confucius": {PromptTokens: 10, CompletionTokens: 2, TotalTokens: 12}}
 	wantTotal, wantByAgent := total, map[string]Usage{"Confucius": byAgent["Confucius"]}
 	var round []Message
-	awaiting := confucius.executeAndRecordToolCalls(t.Context(), []ToolCall{
+	awaiting, _ := confucius.executeAndRecordToolCalls(t.Context(), []ToolCall{
 		testDispatchCall("search-1", websearch.Name, `{"query":"current events"}`),
 		testDispatchCall("echo-1", "echo", `{}`),
 	}, &recordingHub{}, newRetryBudget(0), newTurnMeta(), &total, byAgent, &round, 2)
@@ -135,21 +135,22 @@ func TestWebSearchSourcesDoNotEnterCitationLedger(t *testing.T) {
 	ledger.capture(testDispatchCall("search-1", websearch.Name, `{"query":"query"}`), renderToolResult(searchResult, nil))
 	assert.Empty(t, ledger.records)
 
-	confucius := &Confucius{cfg: config.AgentConfig{Name: "Confucius"}, citeSourcesEnabled: true, sources: ledger}
+	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
+		Pass: false, Issues: []CitationReviewIssue{{Excerpt: "answer", Kind: "missing_source", Reason: "web_search is not review evidence"}},
+	}}}
+	confucius := &Confucius{cfg: config.AgentConfig{Name: "Confucius"}, citeSourcesEnabled: true, citationReviewer: reviewer, sources: ledger}
 	searchCitation := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall(
-		"cite-search", CiteSourcesTool,
-		`{"citations":[{"markdown":"[answer](https://example.com/search-only)"}]}`,
-	), &recordingHub{})
+		"cite-search", CiteSourcesTool, `{"content":"[answer](https://example.com/search-only)"}`,
+	), &recordingHub{}, true)
 	assert.True(t, searchCitation.isError)
-	assert.Contains(t, searchCitation.content, "no matching current-turn source")
+	assert.Contains(t, searchCitation.content, "web_search is not review evidence")
 
 	ledger.capture(testDispatchCall("web-1", webfetch.Name, `{"url":"https://example.com"}`), renderToolResult(map[string]any{
 		"url": "https://example.com/final", "body": "actual fetched evidence",
 	}, nil))
 	webCitation := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall(
-		"cite-web", CiteSourcesTool,
-		`{"citations":[{"markdown":"[actual fetched evidence](https://example.com/final)"}]}`,
-	), &recordingHub{})
+		"cite-web", CiteSourcesTool, `{"content":"[actual fetched evidence](https://example.com/final)"}`,
+	), &recordingHub{}, true)
 	assert.False(t, webCitation.isError)
-	assert.Contains(t, webCitation.content, `[actual fetched evidence](https://example.com/final)`)
+	assert.Equal(t, `[actual fetched evidence](https://example.com/final)`, webCitation.terminalContent)
 }

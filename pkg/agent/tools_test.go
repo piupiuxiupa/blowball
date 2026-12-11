@@ -48,22 +48,6 @@ func TestBuildFollowUpsToolsJSON_OffersOnlyTheFollowUpTool(t *testing.T) {
 	assert.JSONEq(t, suggestFollowUpsArgsSchemaJSON, string(tools[0].Function.Parameters))
 }
 
-func TestWithoutCiteSources_KeepsEveryOtherTool(t *testing.T) {
-	t.Parallel()
-
-	data, err := buildConfuciusToolsJSONForSource(nil, nil, 0, true, true)
-	require.NoError(t, err)
-
-	reduced, err := withoutCiteSources(data)
-	require.NoError(t, err)
-
-	var full, kept openAIToolList
-	require.NoError(t, json.Unmarshal(data, &full))
-	require.NoError(t, json.Unmarshal(reduced, &kept))
-	assert.Equal(t, []string{SpawnSubagentTool, UpdatePlanTool, ClarificationTool}, openAIToolNames(kept))
-	assert.Equal(t, full[:len(kept)], kept, "the remaining entries stay in order and unchanged")
-}
-
 // operatorMCPToolsFixture renders the root tools[] of an agent holding two
 // operator MCP tools (remote_search on server docs, remote_fetch on server
 // remote) beside the non-operator webfetch and mcp_call. The catalog also owns

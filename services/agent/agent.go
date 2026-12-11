@@ -298,11 +298,16 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService, internalSrv *grpc.S
 	wsFn := func(userID string) string {
 		return fsStore.UserWorkspace(userID)
 	}
+	citationReviewer, err := agent.NewCitationReviewer(llmClient, rt.ModelCatalog, cfg.Tools.CiteSourcesReview)
+	if err != nil {
+		log.Fatal("citation review model resolution failed", zap.Error(err))
+	}
 	orch, err := agent.NewOrchestrator(llmClient, cfg, reg, serverTools, skillLoader, wsFn, rt.MySQLStore)
 	if err != nil {
 		log.Fatal("orchestrator init failed", zap.Error(err))
 	}
 	orch.WithModelCatalog(rt.ModelCatalog)
+	orch.WithCitationReviewer(citationReviewer)
 	orch.WithMCPMarket(rt.MCPMarket)
 	orch.SetResourceGuard(rt.ResourceGuard)
 	if rt.SchedulerClient != nil {

@@ -275,7 +275,7 @@ func TestConfucius_ArtifactFormatMismatchWithoutRemainingRoundFailsImmediately(t
 	assert.NotContains(t, mismatches[0].Meta, stream.MetaRetry)
 }
 
-func TestConfucius_ArtifactCorrectionPrecedesCitationCorrectionAtRoundLimit(t *testing.T) {
+func TestConfucius_ArtifactCorrectionPrecedesCitationPublication(t *testing.T) {
 	const wrong = "returned evidence\n[report](blowball://workspace/reports/report.html)"
 	const corrected = "[returned evidence](https://example.com/final)\n[report](blowball://workspace/reports/report.docx)"
 
@@ -288,15 +288,14 @@ func TestConfucius_ArtifactCorrectionPrecedesCitationCorrectionAtRoundLimit(t *t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry := newCiteSourcesRegistry(t)
-			first := fakeResponse{tokens: []string{wrong}, content: wrong, finishReason: "stop"}
+			correctedResponse := fakeResponse{tokens: []string{corrected}, content: corrected, finishReason: "stop"}
 			if tc.streamOnly {
-				first.content = ""
+				correctedResponse.content = ""
 			}
 			client := newFake(
 				webfetchRound("web_1", "https://example.com/start"),
-				citeSourcesRound("cite_ok", citeArgsVerified),
-				first,
-				fakeResponse{tokens: []string{corrected}, content: corrected, finishReason: "stop"},
+				citeSourcesRound("cite_ok", `{"content":`+strconvQuote(wrong)+`}`),
+				correctedResponse,
 			)
 			validator := &fakeArtifactValidator{results: []artifactValidatorResult{
 				{inspection: mismatchArtifactInspection("docx")},
@@ -307,13 +306,14 @@ func TestConfucius_ArtifactCorrectionPrecedesCitationCorrectionAtRoundLimit(t *t
 			cfg.MaxRounds = 4
 			confucius, err := newCitingConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
 			require.NoError(t, err)
+			confucius.citationReviewer = &fakeCitationReviewer{}
 
 			events, content, _, _, err := runConfuciusAndCollectContext(t, confucius,
 				[]Message{{Role: "user", Content: "report"}}, artifactTurnContext("docx", validator))
 			require.NoError(t, err)
 			assert.Equal(t, corrected, content)
 			assert.Equal(t, corrected+"\n", eventsContent(events, stream.EventToken))
-			assert.Equal(t, 4, client.requestCount())
+			assert.Equal(t, 3, client.requestCount())
 			assert.Len(t, validator.texts, 2)
 			for _, event := range events {
 				if event.Meta[stream.MetaCode] == ArtifactFormatMismatchCode {
@@ -387,11 +387,9 @@ func TestConfucius_ArtifactIntentTrueCorrectsWithoutReclassification(t *testing.
 	assert.Contains(t, client.lastRequest().Messages[len(client.lastRequest().Messages)-1].Content, ".docx")
 }
 
-// TestConfucius_ArtifactIntentIgnoresCiteSourcesWithdrawal: the instruction
-// that withdraws cite_sources is appended to the turn's live messages, but it
-// is not the user's request. The intent classifier must still see the
-// question, or a selected output format would go unenforced.
-func TestConfucius_ArtifactIntentIgnoresCiteSourcesWithdrawal(t *testing.T) {
+// Citation retry results must not displace the original request seen by the
+// artifact intent classifier.
+func TestConfucius_ArtifactIntentUsesOriginalRequestAfterCitationRetries(t *testing.T) {
 	t.Parallel()
 
 	registry := newCiteSourcesRegistry(t)
@@ -405,6 +403,11 @@ func TestConfucius_ArtifactIntentIgnoresCiteSourcesWithdrawal(t *testing.T) {
 	cfg.Tools = []string{webfetch.Name}
 	confucius, err := newCitingConfucius(cfg, client, registry, testSpawnCoordinator(registry, nil), testTurn())
 	require.NoError(t, err)
+	confucius.citationReviewer = &fakeCitationReviewer{results: []CitationReviewResult{
+		citationReviewFailAll(CitationReviewRequest{Links: []citationLink{{ID: "link-1", Citation: true}}}),
+		citationReviewFailAll(CitationReviewRequest{Links: []citationLink{{ID: "link-1", Citation: true}}}),
+		citationReviewFailAll(CitationReviewRequest{Links: []citationLink{{ID: "link-1", Citation: true}}}),
+	}}
 	validator := &fakeArtifactValidator{results: []artifactValidatorResult{{inspection: ArtifactInspection{ExpectedExtension: ".docx"}}}}
 
 	_, content, _, _, err := runConfuciusAndCollectContext(t, confucius,
@@ -415,7 +418,7 @@ func TestConfucius_ArtifactIntentIgnoresCiteSourcesWithdrawal(t *testing.T) {
 	intent := client.lastRequest()
 	assert.Equal(t, artifactIntentCompletionTokens, intent.MaxCompletionTokens)
 	assert.Contains(t, intent.Messages[1].Content, "Current user/live request:\nwrite a quarterly report")
-	assert.NotContains(t, intent.Messages[1].Content, confucius.citationWithdrawalInstruction())
+	assert.NotContains(t, intent.Messages[1].Content, "citation review unavailable")
 }
 
 func TestConfucius_ArtifactIntentAndCorrectionUseModelConnection(t *testing.T) {

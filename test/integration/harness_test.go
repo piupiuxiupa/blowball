@@ -1283,6 +1283,9 @@ func newTestEnvWithRegistry(t *testing.T, llm agent.LLMClient, baseReg *tool.Reg
 	orch, err := agent.NewOrchestrator(llm, cfg, baseReg, nil, skill.NewLoader("", nil), nil, mysqlFake)
 	require.NoError(t, err)
 	orch.WithModelCatalog(snapshot)
+	citationReviewer, err := agent.NewCitationReviewer(llm, snapshot, cfg.Tools.CiteSourcesReview)
+	require.NoError(t, err)
+	orch.WithCitationReviewer(citationReviewer)
 
 	sessH := handler.NewSessionHandler(sessSvc, titleSvc, redisSvc.RunStore())
 	runMgr := run.NewManager(redisSvc.RunStore(), run.NewRegistry())

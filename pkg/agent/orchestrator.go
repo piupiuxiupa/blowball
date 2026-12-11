@@ -56,16 +56,17 @@ type TurnCloser func()
 // orchestratorFactory is the production AgentFactory. It clones the base
 // config and rebuilds the per-agent tool registry and system prompt per request.
 type orchestratorFactory struct {
-	cfg           *config.Config
-	modelCatalog  modelcatalog.Snapshot
-	client        LLMClient
-	baseRegistry  *tool.Registry       // holds process-wide tools (webfetch, MCP proxies, luban skill tools)
-	serverTools   map[string][]string  // server name -> prefixed tool names
-	skillLoader   *skill.Loader        // discovers global and per-user skills
-	userMCP       config.UserMCPConfig // per-user MCP tool timeouts/enabled flag
-	mcpMarket     *mcpmarket.Client    // optional MCP-market client (mcp-market capability; nil = off)
-	snapshots     SubAgentSnapshotStore
-	resourceGuard xizhi.PathGuard // optional `.cron` write guard
+	cfg              *config.Config
+	modelCatalog     modelcatalog.Snapshot
+	client           LLMClient
+	baseRegistry     *tool.Registry       // holds process-wide tools (webfetch, MCP proxies, luban skill tools)
+	serverTools      map[string][]string  // server name -> prefixed tool names
+	skillLoader      *skill.Loader        // discovers global and per-user skills
+	userMCP          config.UserMCPConfig // per-user MCP tool timeouts/enabled flag
+	mcpMarket        *mcpmarket.Client    // optional MCP-market client (mcp-market capability; nil = off)
+	snapshots        SubAgentSnapshotStore
+	resourceGuard    xizhi.PathGuard // optional `.cron` write guard
+	citationReviewer *CitationReviewer
 	// scheduledTaskTools are the Scheduler-backed management tool names made
 	// visible to every agent when the standalone Scheduler is configured.
 	scheduledTaskTools []string
@@ -159,6 +160,8 @@ func (f *orchestratorFactory) Build(ctx context.Context, workspaceRoot, userID s
 		closeTurn(closer)
 		return nil, nil, fmt.Errorf("agent factory: build confucius: %w", err)
 	}
+	confucius.citationReviewer = f.citationReviewer
+	confucius.citationReviewCfg = f.cfg.Tools.CiteSourcesReview.Resolve()
 	// The catalog rides the turn context (design D2); the Run-scoped ledger
 	// reads the same one, so the description and the lookup agree.
 	if err := confucius.nameOperatorMCPServers(provenanceSourceCatalogFromContext(ctx)); err != nil {
@@ -553,6 +556,14 @@ func NewOrchestrator(client LLMClient, cfg *config.Config, baseRegistry *tool.Re
 		snapshots:    snapshots,
 	}
 	return &Orchestrator{factory: factory, workspaceRootForUser: workspaceRootForUser}, nil
+}
+
+// WithCitationReviewer installs the startup-resolved full-draft reviewer.
+func (o *Orchestrator) WithCitationReviewer(reviewer *CitationReviewer) *Orchestrator {
+	if f, ok := o.factory.(*orchestratorFactory); ok {
+		f.citationReviewer = reviewer
+	}
+	return o
 }
 
 // WithModelCatalog attaches the fixed startup snapshot used by catalog-aware

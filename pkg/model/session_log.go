@@ -38,6 +38,7 @@ const (
 	SessionLogPurposeArtifactIntent     SessionLogPurpose = "artifact_intent"
 	SessionLogPurposeFollowUps          SessionLogPurpose = "follow_ups"
 	SessionLogPurposeWebfetchDigest     SessionLogPurpose = "webfetch_digest"
+	SessionLogPurposeCitationReview     SessionLogPurpose = "citation_review"
 	SessionLogPurposeUnspecified        SessionLogPurpose = "unspecified"
 )
 

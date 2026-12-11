@@ -288,17 +288,10 @@ func TestSourceLedger_OperatorMCPCanUseBuiltInToolName(t *testing.T) {
 	assert.Equal(t, "docs", record.mcpServer)
 	assert.Equal(t, webfetch.Name, record.mcpTool)
 
-	resolved, err := ledger.resolve(citationRequest{
-		content:   "42",
-		kind:      provenanceTypeMCP,
-		mcpServer: "docs",
-		mcpTool:   webfetch.Name,
-	})
+	evidence, err := ledger.reviewEvidence(4096)
 	require.NoError(t, err)
-	markdown, err := renderCitationMarkdown(
-		citationRequest{content: "42", kind: provenanceTypeMCP},
-		resolved,
-	)
-	require.NoError(t, err)
-	assert.Equal(t, "[42](anchor_mcp:mcp__docs__webfetch)", markdown)
+	require.Len(t, evidence, 1)
+	assert.Equal(t, "docs", evidence[0].MCPServer)
+	assert.Equal(t, webfetch.Name, evidence[0].MCPTool)
+	assert.Equal(t, []string{"MCP evidence 42"}, evidence[0].Texts)
 }

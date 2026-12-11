@@ -8,6 +8,7 @@ import (
 	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lush/blowball/pkg/config"
@@ -44,28 +45,18 @@ type Confucius struct {
 	// interactive root whose current request explicitly opted in gets the tool,
 	// source ledger, and failure budget.
 	citeSourcesEnabled bool
+	citationReviewer   citationDraftReviewer
+	citationReviewCfg  config.CitationReviewConfig
 	followUps          []string
 	followUpsTools     []byte
 	// sources is created only for a provenance-enabled interactive Run and
 	// records root-dispatched successful MCP/webfetch results used by cite_sources.
-	sources       *sourceLedger
-	toolsJSON     []byte // pre-rendered OpenAI tools[] including synthetic tools
-	toolsIsNotNil bool
-	// citeFailRounds counts consecutive assistant rounds with a failed
-	// cite_sources call. When it reaches maxCiteSourcesFailRounds the Run
-	// withdraws the tool: toolsJSON, the list every later request offers, is
-	// replaced by toolsJSONWithoutCite until toolsJSONFull restores it at the
-	// next Run start. The two lists differ only for interactive agents, which
-	// alone carry the tool.
-	toolsJSONFull        []byte
-	toolsJSONWithoutCite []byte
-	citeFailRounds       int
-	citeSourcesWithdrawn bool
-	// verifiedCitations stores canonical results from all successful and partial
-	// cite_sources calls for withdrawal reuse and one terminal adoption correction.
-	verifiedCitationsMu    sync.Mutex
-	verifiedCitations      []provenanceCitationResult
-	citationCorrectionUsed bool
+	sources               *sourceLedger
+	toolsJSON             []byte // pre-rendered OpenAI tools[] including synthetic tools
+	toolsIsNotNil         bool
+	toolsJSONFull         []byte
+	citationAttempts      atomic.Int64
+	citationValidateDraft func(citationDraftIndex) citationFormatOutcome
 	// maxRounds bounds the tool-calling loop; resolved from cfg.MaxRounds
 	// (default config.DefaultAgentMaxRounds) at construction.
 	maxRounds int
@@ -119,12 +110,6 @@ func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 	if err != nil {
 		return nil, fmt.Errorf("agent: build confucius tools: %w", err)
 	}
-	var toolsJSONWithoutCite []byte
-	if citeSources {
-		if toolsJSONWithoutCite, err = withoutCiteSources(toolsJSON); err != nil {
-			return nil, fmt.Errorf("agent: build confucius tools without cite_sources: %w", err)
-		}
-	}
 	var followUpsTools []byte
 	if interactive {
 		if followUpsTools, err = buildFollowUpsToolsJSON(); err != nil {
@@ -144,11 +129,11 @@ func newConfucius(cfg config.AgentConfig, client LLMClient, reg *tool.Registry, 
 		plan:                    &planLedger{},
 		userInteractionsEnabled: interactive,
 		citeSourcesEnabled:      citeSources,
+		citationReviewCfg:       config.CitationReviewConfig{}.Resolve(),
 		followUpsTools:          followUpsTools,
 		toolsJSON:               toolsJSON,
 		toolsIsNotNil:           len(toolsJSON) > 0 && string(toolsJSON) != "null",
 		toolsJSONFull:           toolsJSON,
-		toolsJSONWithoutCite:    toolsJSONWithoutCite,
 		maxRounds:               maxRounds,
 	}, nil
 }
@@ -225,7 +210,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	// A previous Run of this agent may have withdrawn cite_sources. Every Run
 	// offers the full tools[] and starts with a fresh failure streak.
 	c.toolsJSON = c.toolsJSONFull
-	c.citeFailRounds, c.citeSourcesWithdrawn = 0, false
+	c.citationAttempts.Store(0)
 
 	requestBudget := NewRequestBudget(c.turn.MaxContextTokens, c.turn.MaxCompletionTokens)
 	statusTimestamp := time.Now()
@@ -253,50 +238,9 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	// read as the user's request, so the artifact intent classifier keeps the
 	// live messages as captured here.
 	liveRequestMessages := liveMessages
-	// appendCiteSourcesWithdrawal ends the round that exhausted the
-	// cite_sources failure budget with a hidden instruction, after the round's
-	// status so it stays the model's latest instruction. Like the artifact
-	// correction it lives only in this turn's context: no row, no event.
-	citeWithdrawalNoted := false
-	appendCiteSourcesWithdrawal := func() {
-		if !c.citeSourcesWithdrawn || citeWithdrawalNoted {
-			return
-		}
-		citeWithdrawalNoted = true
-		notice := Message{Role: "user", Content: c.citationWithdrawalInstruction()}
-		round = append(round, notice)
-		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
-			Source: "hidden_instruction", Action: "append", Content: notice.Content,
-			TargetStart: len(round) - 1, TargetEnd: len(round) - 1,
-		})
-		// The live overlay carries the notice across mid-turn compaction,
-		// which rebuilds the round from durable rows alone.
-		liveMessages = append(liveMessages, notice)
-	}
 	var total Usage
 	var finalContent string
 	awaitingClarification := false
-
-	// appendCitationAdoptionCorrection asks for one complete revised answer when
-	// verified values appear as plain text. It never rewrites finalContent itself.
-	appendCitationAdoptionCorrection := func(roundIndex int, output *citationRoundStream) bool {
-		if !c.citeSourcesEnabled || c.citationCorrectionUsed || roundIndex+1 >= c.maxRounds || !output.canCorrect() {
-			return false
-		}
-		correction, ok := c.citationAdoptionCorrection(finalContent)
-		if !ok {
-			return false
-		}
-		c.citationCorrectionUsed = true
-		notice := Message{Role: "user", Content: correction}
-		round = append(round, notice)
-		sessionlog.RecordContext(ctx, model.SessionLogEventContextInjected, sessionlog.ContextChange{
-			Source: "hidden_instruction", Action: "append", Content: notice.Content,
-			TargetStart: len(round) - 1, TargetEnd: len(round) - 1,
-		})
-		liveMessages = append(liveMessages, notice)
-		return true
-	}
 
 	// byAgent carries per-agent usage; Confucius accumulates its own usage
 	// under the "Confucius" key, and each dispatched sub-agent under its own
@@ -317,7 +261,6 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	c.coordinator.meta = tmeta
 	c.plan = &planLedger{}
 	c.followUps = nil
-	c.resetCitationFeedback()
 	c.sources = nil
 	if c.citeSourcesEnabled {
 		c.sources = &sourceLedger{catalog: provenanceSourceCatalogFromContext(ctx)}
@@ -423,6 +366,29 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 	}
 
 	var capped bool // set when the loop exits by hitting the round cap (not via a natural break)
+	var citationTerminalContent string
+	// handleCitationTerminal publishes exactly the accepted/degraded draft after
+	// the existing artifact hard gate. A correction keeps the model loop alive.
+	handleCitationTerminal := func(roundIndex int, output *citationRoundStream) (done, corrected bool, err error) {
+		if citationTerminalContent == "" {
+			return false, false, nil
+		}
+		finalContent = citationTerminalContent
+		citationTerminalContent = ""
+		correct, gateErr := enforceArtifactFormat(roundIndex, output.validationText(trackedHub.Text(), finalContent))
+		if gateErr != nil {
+			return true, false, gateErr
+		}
+		if correct {
+			output.discardPending()
+			return false, true, nil
+		}
+		output.discardPending()
+		if !hub.SendCtx(ctx, stream.TokenEvent(c.Name(), finalContent)) {
+			return true, false, ctx.Err()
+		}
+		return true, false, nil
+	}
 
 	for i := 0; i < c.maxRounds; i++ {
 		ctx = sessionlog.WithScope(ctx, sessionlog.Scope{
@@ -486,8 +452,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 		// seamless, so the fallback accumulates too).
 		var assistantText string
 		boundary := len(round)
-		citationOutput := newCitationRoundStream(hub,
-			c.citeSourcesEnabled && !c.citationCorrectionUsed && i+1 < c.maxRounds && len(c.verifiedCitationSnapshot()) > 0)
+		citationOutput := newCitationRoundStream(hub, c.citeSourcesEnabled)
 		result, err := runLLMRoundControlled(ctx, c.client, citationOutput, c.Name(), req, &round, c.turn.LengthContinue, c.cfg.Retry,
 			func(r []Message) []Message { return withSystemAudit(ctx, c.cfg.SystemPrompt, r) },
 			// Intermediate tool dispatch can withdraw cite_sources; continuation
@@ -498,12 +463,13 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			// dispatch-and-record block so sub-agent usage folding, cap
 			// propagation, and spawn tracking apply unchanged.
 			func(gctx context.Context, calls []ToolCall, responseCallCount int) {
-				if c.executeAndRecordToolCalls(gctx, calls, hub, budget, tmeta, &total, byAgent, &round, responseCallCount) {
+				clarification, terminal := c.executeAndRecordToolCalls(gctx, calls, hub, budget, tmeta, &total, byAgent, &round, responseCallCount)
+				if clarification {
 					awaitingClarification = true
 					return
 				}
+				citationTerminalContent = terminal
 				appendToolBudget(calls, i+1)
-				appendCiteSourcesWithdrawal()
 			},
 			func(delta string) error {
 				assistantText += delta
@@ -573,6 +539,17 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 			// normalized result. Do not append them again or report length exhaustion.
 			break
 		}
+		done, corrected, gateErr := handleCitationTerminal(i, citationOutput)
+		if gateErr != nil {
+			citationOutput.discardPending()
+			return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
+		}
+		if corrected {
+			continue
+		}
+		if done {
+			break
+		}
 
 		// llm-length-continuation exhaustion: every attempt ended length. The
 		// turn fails loudly (agent_error + done.error) but keeps the
@@ -604,10 +581,6 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 				citationOutput.discardPending()
 				continue
 			}
-			if appendCitationAdoptionCorrection(i, citationOutput) {
-				citationOutput.discardPending()
-				continue
-			}
 			citationOutput.flush(ctx)
 			break
 		}
@@ -631,27 +604,41 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 				citationOutput.discardPending()
 				continue
 			}
-			if appendCitationAdoptionCorrection(i, citationOutput) {
-				citationOutput.discardPending()
-				continue
-			}
 			citationOutput.flush(ctx)
 			break
 		}
 
 		// Track parallelism: a round with >=2 tool_calls counts as parallel.
 		tmeta.observeRound(resp.ToolCalls)
-		citationOutput.flush(ctx)
+		hasCitationCall := containsCiteSourcesCall(resp.ToolCalls)
+		if !hasCitationCall {
+			citationOutput.flush(ctx)
+		}
 
 		// Dispatch all tool_calls in parallel. Sub-agent invocations are
 		// intercepted before the registry; regular tools go through it.
-		if c.executeAndRecordToolCalls(ctx, resp.ToolCalls, hub, budget, tmeta, &total, byAgent, &round, len(resp.ToolCalls)) {
+		clarification, terminal := c.executeAndRecordToolCalls(ctx, resp.ToolCalls, hub, budget, tmeta, &total, byAgent, &round, len(resp.ToolCalls))
+		citationTerminalContent = terminal
+		if hasCitationCall && terminal == "" {
+			citationOutput.discardPending()
+		}
+		if clarification {
 			awaitingClarification = true
 			break
 		}
 
 		appendToolBudget(resp.ToolCalls, i+1)
-		appendCiteSourcesWithdrawal()
+		done, corrected, gateErr = handleCitationTerminal(i, citationOutput)
+		if gateErr != nil {
+			citationOutput.discardPending()
+			return finalContent, total, buildBreakdown(byAgent, tmeta), gateErr
+		}
+		if corrected {
+			continue
+		}
+		if done {
+			break
+		}
 
 		// Between-rounds context-pressure seam (context-compaction, mid-turn
 		// trigger): after this round's tool results are appended and before
@@ -854,16 +841,17 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 // non-nil when this result came from a sub-agent run; subAgentName then names
 // that sub-agent so the parent can attribute cost to its per-agent key.
 type toolResult struct {
-	content      string
-	isError      bool
-	cause        error  // audit-only original failure; content remains unchanged
-	subUsage     *Usage // non-nil when this result came from a sub-agent run
-	subOwnUsage  *Usage // instance-direct usage for by_agent (differs from subUsage for subtrees)
-	subAgentName string // stable dynamic label ("" for registry tools)
-	subAgentID   string
-	subParentID  string
-	subCapped    bool
-	subStatus    string
+	content         string
+	terminalContent string
+	isError         bool
+	cause           error  // audit-only original failure; content remains unchanged
+	subUsage        *Usage // non-nil when this result came from a sub-agent run
+	subOwnUsage     *Usage // instance-direct usage for by_agent (differs from subUsage for subtrees)
+	subAgentName    string // stable dynamic label ("" for registry tools)
+	subAgentID      string
+	subParentID     string
+	subCapped       bool
+	subStatus       string
 	// resultEventSent marks a synthetic control-plane result whose ToolResultEvent
 	// was already emitted before parallel execution (update_plan ordering).
 	resultEventSent bool
@@ -917,7 +905,7 @@ func (c *Confucius) dispatchToolCalls(ctx context.Context, calls []ToolCall, hub
 		}
 		if c.userInteractionsEnabled && tc.Function.Name == CiteSourcesTool {
 			audit := beginToolAudit(ctx, c.Name(), tc)
-			result := c.dispatchCiteSourcesCall(ctx, tc, hub)
+			result := c.dispatchCiteSourcesCall(ctx, tc, hub, responseCallCount == 1)
 			results[tc.ID] = result
 			audit.finish(ctx, result)
 			continue
@@ -1016,20 +1004,17 @@ func (c *Confucius) emitPreDispatchResult(ctx context.Context, hub stream.EventH
 // order OpenAI expects). Shared by the main loop and the length-continuation
 // path — the latter dispatches the parseable calls of an intermediate length
 // response before the continuation request (llm-length-continuation, D5).
-func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolCall, hub stream.EventHub, budget *retryBudget, tmeta *turnMeta, total *Usage, byAgent map[string]Usage, round *[]Message, responseCallCount int) bool {
+func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolCall, hub stream.EventHub, budget *retryBudget, tmeta *turnMeta, total *Usage, byAgent map[string]Usage, round *[]Message, responseCallCount int) (bool, string) {
 	toolResults := c.dispatchToolCalls(ctx, calls, hub, budget, responseCallCount)
 	awaitingClarification := false
-	citeCalls, citeFailures := 0, 0
+	var terminalContent string
 	for _, tc := range calls {
 		result, ok := toolResults[tc.ID]
 		if !ok {
 			result = toolResult{content: "", isError: true}
 		}
-		if c.citeSourcesEnabled && tc.Function.Name == CiteSourcesTool {
-			citeCalls++
-			if result.isError {
-				citeFailures++
-			}
+		if result.terminalContent != "" {
+			terminalContent = result.terminalContent
 		}
 		// Fold sub-agent token usage into the turn total so the done
 		// event reports the full cost including dispatched sub-agents.
@@ -1071,8 +1056,7 @@ func (c *Confucius) executeAndRecordToolCalls(ctx context.Context, calls []ToolC
 			TargetStart: len(*round) - 1, TargetEnd: len(*round) - 1,
 		})
 	}
-	c.observeCiteSourcesRound(ctx, citeCalls, citeFailures)
-	return awaitingClarification
+	return awaitingClarification, terminalContent
 }
 
 // dispatchOne resolves a single tool_call. spawn_subagent is intercepted by the

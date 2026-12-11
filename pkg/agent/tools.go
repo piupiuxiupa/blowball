@@ -110,23 +110,6 @@ func buildFollowUpsToolsJSON() ([]byte, error) {
 	}}})
 }
 
-// withoutCiteSources returns tools with the cite_sources entry removed and
-// every other entry unchanged: the tools[] the root agent offers once a Run's
-// cite_sources failure budget is spent.
-func withoutCiteSources(toolsJSON []byte) ([]byte, error) {
-	var tools openAIToolList
-	if err := json.Unmarshal(toolsJSON, &tools); err != nil {
-		return nil, fmt.Errorf("agent: unmarshal root tools: %w", err)
-	}
-	kept := make(openAIToolList, 0, len(tools))
-	for _, entry := range tools {
-		if entry.Function.Name != CiteSourcesTool {
-			kept = append(kept, entry)
-		}
-	}
-	return json.Marshal(kept)
-}
-
 // withNamedOperatorMCPServers returns tools with the mcp_server of every
 // operator MCP tool appended to the cite_sources description
 // (citeSourcesOperatorServersFormat). Only tools present in the list are

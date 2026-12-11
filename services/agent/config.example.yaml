@@ -310,6 +310,15 @@ tools:
     #   timeout: 120s
     #   chunk_output_tokens: 1200
     #   final_output_tokens: 4000
+  # Independent model review for complete cite_sources drafts. The per-message
+  # cite_sources flag controls use; an empty model uses the catalog default.
+  # Content approval is model-assisted; code checks only syntax and URL safety.
+  # cite_sources_review:
+  #   model: ""
+  #   timeout: 120s
+  #   max_output_tokens: 4000
+  #   max_draft_bytes: 262144
+  #   max_evidence_bytes: 524288
   # Internet search through a separate Responses-native catalog model.
   # See docs/web-search.md for lifecycle, citation, usage, and rollback boundaries.
   # Enabling registers web_search; each agent still needs web_search in tools:.

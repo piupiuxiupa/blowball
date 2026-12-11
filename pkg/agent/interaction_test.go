@@ -160,7 +160,7 @@ func TestConfucius_ClarificationMustBeExclusive(t *testing.T) {
 		var round []Message
 		total := Usage{}
 		byAgent := map[string]Usage{}
-		accepted := c.executeAndRecordToolCalls(context.Background(), []ToolCall{
+		accepted, _ := c.executeAndRecordToolCalls(context.Background(), []ToolCall{
 			testDispatchCall("clarify", ClarificationTool, `{"question":"Pick","options":["A","B"]}`),
 			testDispatchCall("write", write.name, `{"path":"out.txt"}`),
 		}, hub, newRetryBudget(0), newTurnMeta(), &total, byAgent, &round, 2)
@@ -178,7 +178,7 @@ func TestConfucius_ClarificationMustBeExclusive(t *testing.T) {
 		var round []Message
 		total := Usage{}
 		byAgent := map[string]Usage{}
-		accepted := c.executeAndRecordToolCalls(context.Background(), []ToolCall{
+		accepted, _ := c.executeAndRecordToolCalls(context.Background(), []ToolCall{
 			testDispatchCall("clarify-1", ClarificationTool, `{"question":"First","options":["A","B"]}`),
 			testDispatchCall("clarify-2", ClarificationTool, `{"question":"Second","options":["C","D"]}`),
 		}, hub, newRetryBudget(0), newTurnMeta(), &total, byAgent, &round, 2)

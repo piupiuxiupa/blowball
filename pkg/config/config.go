@@ -1639,11 +1639,12 @@ func (e ExecutorToolConfig) validate() error {
 
 // ToolsConfig groups all tool configuration.
 type ToolsConfig struct {
-	Xizhi     XizhiConfig     `yaml:"xizhi"`
-	Webfetch  WebfetchConfig  `yaml:"webfetch"`
-	WebSearch WebSearchConfig `yaml:"web_search"`
-	Executor  ExecutorConfig  `yaml:"executor"`
-	UserMCP   UserMCPConfig   `yaml:"user_mcp"`
+	Xizhi             XizhiConfig          `yaml:"xizhi"`
+	Webfetch          WebfetchConfig       `yaml:"webfetch"`
+	WebSearch         WebSearchConfig      `yaml:"web_search"`
+	Executor          ExecutorConfig       `yaml:"executor"`
+	UserMCP           UserMCPConfig        `yaml:"user_mcp"`
+	CiteSourcesReview CitationReviewConfig `yaml:"cite_sources_review"`
 	// Timeouts maps a built-in tool name (the same identifier agents reference in
 	// their tools: lists) to a per-invocation execution budget. Enforced centrally
 	// at the registry dispatch entry point (capability: tool-execution-timeout):

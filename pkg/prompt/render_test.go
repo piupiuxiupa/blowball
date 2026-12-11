@@ -262,19 +262,21 @@ func TestRenderSystemPrompt_SourceCitationsOptIn(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, strings.Count(enabled, "## Source Citations"))
 	for _, rule := range []string{
-		"[exact source value](anchor_mcp:mcp__<server>__<tool>)",
-		"[exact source value](<fetched URL>)",
+		"COMPLETE Markdown answer draft",
+		"[source-supported value](anchor_mcp:mcp__<server>__<tool>)",
+		"[source-supported value](<fetched URL>)",
 		"percent-encode every underscore in server and tool as %5F",
-		"Copy each link label verbatim",
-		"rounded or converted values",
-		"tool_call_id",
-		"After receiving successful or partial results, write a COMPLETE answer",
-		"1-based input index",
-		"do not resubmit successful candidates",
-		"Never omit requested data",
-		"Unverified values may remain plain text",
-		"Sub-agent-internal results cannot be verified or cited",
-		"retry once",
+		"unit conversions, rounding, translations, and faithful paraphrases are allowed",
+		"entire draft in one cite_sources call as its content field",
+		"only tool call in that assistant round",
+		"independent review model first checks values",
+		"Tool code then checks only citation Markdown syntax",
+		"does not compare values or require labels to appear verbatim",
+		"At most five drafts are reviewed per Run",
+		"revise the COMPLETE draft",
+		"published directly by the backend",
+		"unapproved or malformed citations become plain text",
+		"Sub-agent-internal results cannot be reviewed",
 	} {
 		assert.Contains(t, enabled, rule)
 	}
