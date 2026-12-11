@@ -496,6 +496,7 @@ func (e *Executor) Start(ctx context.Context, req *Request) (*Started, error) {
 	turnCtx = skillmarket.WithToken(agent.WithUserID(agent.WithSessionID(trace.WithContext(turnCtx, tid), sessionID), agent.UserIDFromContext(ctx)), req.RawToken)
 	turnCtx = agent.WithRuntimeStatusStore(turnCtx, e.runtimeStatus)
 	turnCtx = agent.WithArtifactOutputPreference(turnCtx, agent.ArtifactOutputPreferenceFromContext(ctx))
+	turnCtx = agent.WithCiteSources(turnCtx, citeSources)
 	turnCtx = sessionlog.WithTurnOptions(turnCtx, sessionlog.TurnOptionsFromContext(ctx))
 	if recorder != nil {
 		turnCtx = sessionlog.WithRecorder(turnCtx, recorder)

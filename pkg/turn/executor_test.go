@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/agent"
+	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
@@ -100,6 +101,20 @@ func (r *executorRecorder) Handle(
 	return []stream.StreamEvent{event}, nil, r.turnErr
 }
 
+type executorCitationLLM struct {
+	requests []agent.LLMRequest
+}
+
+func (c *executorCitationLLM) StreamChat(
+	_ context.Context,
+	req agent.LLMRequest,
+	_ func(string) error,
+	_ func(string) error,
+) (agent.LLMResponse, error) {
+	c.requests = append(c.requests, req)
+	return agent.LLMResponse{FinishReason: "stop", Content: "answer"}, nil
+}
+
 func newExecutorFormatEnv(t *testing.T) (*Executor, *executorMessages, *executorRecorder) {
 	t.Helper()
 	store := &executorMessages{rows: []model.Message{}, raws: [][]byte{}}
@@ -124,6 +139,47 @@ func startFormatTurn(t *testing.T, executor *Executor, req *Request) {
 	}
 	result := <-started.ResultCh
 	require.NoError(t, result.Err)
+}
+
+func TestExecutor_CiteSourcesReachInteractiveRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		citeSources bool
+	}{
+		{name: "enabled", citeSources: true},
+		{name: "disabled", citeSources: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			executor, _, _ := newExecutorFormatEnv(t)
+			client := &executorCitationLLM{}
+			orchestrator, err := agent.NewOrchestrator(client, &config.Config{
+				Agents: config.AgentsConfig{
+					Confucius: config.AgentConfig{Name: "Confucius", SystemPrompt: "root"},
+					Subagent: config.SubAgentConfig{
+						AgentConfig:      config.AgentConfig{Name: "Chongzhi"},
+						MaxDepth:         1,
+						MaxConcurrent:    1,
+						MaxTotalPerTurn:  1,
+						MaxSnapshotBytes: 1 << 20,
+					},
+				},
+			}, nil, nil, nil, nil)
+			require.NoError(t, err)
+			executor.orch = NewOrchestratorAdapter(orchestrator)
+
+			startFormatTurn(t, executor, &Request{
+				SessionID: "session", UserID: "user", RunID: "run", Content: "question",
+				CiteSources: tc.citeSources, UserMsgTime: time.Now(),
+			})
+
+			require.NotEmpty(t, client.requests)
+			request := client.requests[0]
+			require.NotEmpty(t, request.Messages)
+			assert.Equal(t, "system", request.Messages[0].Role)
+			assert.Equal(t, tc.citeSources, strings.Contains(request.Messages[0].Content, "## Source Citations"))
+			assert.Equal(t, tc.citeSources, strings.Contains(string(request.Tools), `"name":"cite_sources"`))
+		})
+	}
 }
 
 func TestExecutor_OutputFormatLeavesRealUserMessageUnchanged(t *testing.T) {
