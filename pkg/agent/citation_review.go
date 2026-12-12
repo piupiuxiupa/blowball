@@ -115,6 +115,10 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 		return CitationReviewResult{}, fmt.Errorf("agent: encode citation review request: %w", err)
 	}
 
+	maxOutputTokens := cfg.MaxOutputTokens
+	if r.entry.MaxCompletionTokens > 0 {
+		maxOutputTokens = min(maxOutputTokens, r.entry.MaxCompletionTokens)
+	}
 	reviewCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 	reviewCtx = sessionlog.WithPurpose(WithAgentName(reviewCtx, "citation_review"), model.SessionLogPurposeCitationReview)
@@ -124,7 +128,7 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 			{Role: "system", Content: citationReviewSystemPrompt},
 			{Role: "user", Content: string(payload)},
 		},
-		MaxCompletionTokens: cfg.MaxOutputTokens,
+		MaxCompletionTokens: maxOutputTokens,
 		ResponseFormat:      json.RawMessage(citationReviewResponseFormat),
 	}
 	if r.entry.Thinking {
@@ -134,6 +138,9 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 	resp, err := r.llm.StreamChat(reviewCtx, req, nil, nil)
 	if err != nil {
 		return CitationReviewResult{}, fmt.Errorf("agent: citation review model call: %w", err)
+	}
+	if resp.FinishReason == "length" {
+		return CitationReviewResult{}, errors.New("agent: citation review output truncated before a complete verdict was returned")
 	}
 	var result CitationReviewResult
 	if err := decodeStrictInteractionArgs(resp.Content, &result); err != nil {

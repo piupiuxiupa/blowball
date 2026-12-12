@@ -126,3 +126,7 @@ Reproduce a real reviewer response with pass=true, all citation links approved, 
 - [x] **4.5 Resolve contradictory review verdicts from approvals and error issues**
 
 Handle reviewer outputs with pass=true plus error issues, pass=false plus only info, missing approvals, and empty issues without treating them as infrastructure failures. Accept only when every citation is approved, no error issue exists, and format validation passes; return incomplete_review for missing approvals. Add adapter and dispatch regression tests, synchronize design/spec, run repository checks, and commit as `fix(agent): resolve citation review verdicts` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer.
+
+- [x] **4.6 Bound citation review output length without truncating verdicts**
+
+Raise the default review output budget to 8192, cap it by the selected catalog entry, and reject finish_reason=length explicitly without parsing partial JSON. Add default, model-ceiling, and truncation regression tests; synchronize design/spec/example config; run repository checks; and commit as `fix(agent): raise citation review output budget` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer.

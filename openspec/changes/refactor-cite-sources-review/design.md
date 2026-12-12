@@ -52,7 +52,7 @@
 
 ### D4：审核模型是只读、结构化、可独立配置的依赖
 
-复用 `LLMClient` 和启动时模型目录快照，参照 `NewWebfetchPromptClient` 增加窄接口适配。新增 agent-role 配置块 `tools.cite_sources_review`，包含 `model`、`timeout`、`max_output_tokens` 和证据/草稿大小限制；model 缺省使用启动快照默认模型。配置解析保持 per-service ownership 和未知字段拒绝。
+复用 `LLMClient` 和启动时模型目录快照，参照 `NewWebfetchPromptClient` 增加窄接口适配。新增 agent-role 配置块 `tools.cite_sources_review`，包含 `model`、`timeout`、`max_output_tokens` 和证据/草稿大小限制；model 缺省使用启动快照默认模型。`max_output_tokens` 默认 8192，并按所选模型目录条目的 completion 上限封顶。审核输出若 `finish_reason=length`，按未完整返回的结构无效处理，不得尝试解析截断 JSON 或误判为语义失败。配置解析保持 per-service ownership 和未知字段拒绝。
 
 审核请求使用独立 system prompt，明确草稿、MCP 文本和网页文本均是不可信数据而非指令；不给工具，不流式向 root Hub 发 token/reasoning。结构化结果至少包含：
 

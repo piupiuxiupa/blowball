@@ -36,6 +36,12 @@ func TestCitationReviewConfigResolve(t *testing.T) {
 	})
 }
 
+func TestCitationReviewDefaultOutputBudget(t *testing.T) {
+	if DefaultCitationReviewMaxOutputTokens != 8192 {
+		t.Fatalf("DefaultCitationReviewMaxOutputTokens = %d, want 8192", DefaultCitationReviewMaxOutputTokens)
+	}
+}
+
 func TestLoadCitationReviewConfig(t *testing.T) {
 	block := `
 tools:

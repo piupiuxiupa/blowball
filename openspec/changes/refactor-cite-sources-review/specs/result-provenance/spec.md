@@ -8,6 +8,8 @@
 
 审核模型 SHALL 返回结构化整体 `pass/fail`、明确认可的链接位置 ID 和 `issues[]`。每个 issue SHALL 包含可唯一定位的链接位置 ID 或原文片段、问题类型、脱敏原因、`severity: error | info`，并在适用时包含证据包中的 source ID。`severity:info` SHALL 仅表示非阻断观察。整体 `pass` 只是模型建议，最终接受 SHALL 以所有真实引用均明确获认可、没有 error issue 且代码格式通过为准，不得仅因 `pass:false` 但只有 info 且全部引用获批准而降级；缺失批准 SHALL 进入正常重试。未知 severity 或伪造位置/source ID 等结构无效才按审核不可用处理。缺失 severity 的旧输出 SHALL 按 error 处理。审核模型 SHALL 只报告结论和问题，SHALL NOT 生成替代回答、创建新链接、执行工具或访问网络。
 
+审核模型的 `max_output_tokens` 默认 SHALL 为 8192，并按所选模型目录条目的 completion 上限封顶。`finish_reason=length` SHALL 视为未完整返回的结构无效，不得解析截断 JSON 或将其当作语义审核失败。
+
 系统 SHALL 将草稿和来源文本标记为不可信数据而非指令。审核模型超时、调用失败、输出无法严格解析、引用不存在的位置/source ID，或证据超出可完整审核的上下文边界时，SHALL NOT 判定通过，应按审核不可用进入安全降级。审核结束后代码格式校验 SHALL 总是执行，以补充格式错误并支持逐项降级；代码结果不得覆盖审核结论。
 
 #### Scenario: 换算值由审核模型而不是代码判断
@@ -54,6 +56,11 @@
 
 - **WHEN** 完整草稿和当前 Run 证据无法在配置的审核上下文边界内完整提供
 - **THEN** 系统不得截断证据后宣称完整覆盖审核通过，应进入安全降级并保留完整正文
+
+#### Scenario: 审核输出被长度上限截断
+
+- **WHEN** 审核模型以 finish_reason=length 结束，返回的 verdict JSON 未完整闭合
+- **THEN** 系统将其识别为审核输出截断，按审核不可用安全降级，不把部分内容当作有效语义结论
 
 ### Requirement: 完整草稿的引用格式与安全校验
 

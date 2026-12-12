@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/config"
+	"github.com/lush/blowball/pkg/modelcatalog"
+	"github.com/lush/blowball/pkg/modelcatalog/modelcatalogtest"
 )
 
 func TestNewCitationReviewerResolvesStartupModel(t *testing.T) {
@@ -191,6 +193,28 @@ func TestCitationReviewerInputLimits(t *testing.T) {
 			assert.Zero(t, client.requestCount())
 		})
 	}
+}
+
+func TestCitationReviewerRejectsTruncatedVerdict(t *testing.T) {
+	client := newFake(fakeResponse{content: `{"approved_link_ids":["link-1"],`, finishReason: "length"})
+	reviewer, err := NewCitationReviewer(client, webfetchTestSnapshot(t), config.CitationReviewConfig{})
+	require.NoError(t, err)
+	_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: "secret draft"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "truncated")
+	assert.NotContains(t, err.Error(), "secret draft")
+}
+
+func TestCitationReviewerUsesCatalogOutputCeiling(t *testing.T) {
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "small-output", Display: "Small Output", MaxContextTokens: 10000, MaxCompletionTokens: 4096,
+	}}, modelcatalog.Settings{DefaultModel: "small-output"})
+	client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":[],"issues":[]}`})
+	reviewer, err := NewCitationReviewer(client, snapshot, config.CitationReviewConfig{})
+	require.NoError(t, err)
+	_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: "answer"})
+	require.NoError(t, err)
+	assert.Equal(t, 4096, client.lastRequest().MaxCompletionTokens)
 }
 
 func TestSourceLedgerReviewEvidenceSnapshot(t *testing.T) {

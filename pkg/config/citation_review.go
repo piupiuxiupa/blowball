@@ -4,7 +4,7 @@ import "time"
 
 const (
 	DefaultCitationReviewTimeout          = 120 * time.Second
-	DefaultCitationReviewMaxOutputTokens  = 4000
+	DefaultCitationReviewMaxOutputTokens  = 8192
 	DefaultCitationReviewMaxDraftBytes    = 256 << 10
 	DefaultCitationReviewMaxEvidenceBytes = 512 << 10
 )
