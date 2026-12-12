@@ -120,16 +120,19 @@ func (c *Confucius) dispatchCiteSourcesCall(ctx context.Context, call ToolCall, 
 	// Format validation deliberately follows the model call, even when the model
 	// rejected the draft. Its per-link results are required for safe degradation.
 	format := c.formatCitationDraft(index)
-	if reviewErr == nil {
-		reviewErr = validateCompletedCitationReview(index, review)
-	}
-	accepted := reviewErr == nil && review.Pass && len(format.Errors) == 0
+	allApproved := citationReviewApprovesAll(index, review.ApprovedLinkIDs)
+	accepted := reviewErr == nil && allApproved && !citationReviewHasErrors(review.Issues) && len(format.Errors) == 0
 	result := citationDraftResult{
 		Status: "retry", Attempt: attempt, Remaining: max(0, maxCitationDraftAttempts-attempt),
 		Issues: []CitationReviewIssue{}, Errors: format.Errors,
 	}
 	if reviewErr == nil {
 		result.Issues = review.Issues
+	}
+	if !accepted && !allApproved {
+		result.Issues = append(result.Issues, CitationReviewIssue{
+			Kind: "incomplete_review", Reason: "review did not approve every citation", Severity: "error",
+		})
 	}
 	approved := make(map[string]bool, len(review.ApprovedLinkIDs))
 	for _, id := range review.ApprovedLinkIDs {
@@ -168,20 +171,4 @@ func containsCiteSourcesCall(calls []ToolCall) bool {
 		}
 	}
 	return false
-}
-
-// validateCompletedCitationReview independently enforces the pass contract at
-// the dispatch boundary, including lightweight test reviewers and future adapters.
-func validateCompletedCitationReview(index citationDraftIndex, review CitationReviewResult) error {
-	approved := make(map[string]struct{}, len(review.ApprovedLinkIDs))
-	for _, id := range review.ApprovedLinkIDs {
-		approved[id] = struct{}{}
-	}
-	required := make(map[string]struct{}, len(index.Links))
-	for _, link := range index.Links {
-		if link.Citation {
-			required[link.ID] = struct{}{}
-		}
-	}
-	return validateCitationReviewVerdict(review, approved, required)
 }

@@ -122,3 +122,7 @@ Confirm only citation-review code, focused tests, configuration examples/docs, a
 - [x] **4.4 Allow informational issues in successful review verdicts**
 
 Reproduce a real reviewer response with pass=true, all citation links approved, and severity=info observations. Update the adapter, dispatch validation, acceptance condition, and structured prompt/schema so informational observations do not trigger degradation, while error issues and info-only fail verdicts remain invalid. Add adapter and dispatch regression tests, synchronize design/spec, run focused and repository-wide checks, and commit as `fix(agent): allow informational citation review issues` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer.
+
+- [x] **4.5 Resolve contradictory review verdicts from approvals and error issues**
+
+Handle reviewer outputs with pass=true plus error issues, pass=false plus only info, missing approvals, and empty issues without treating them as infrastructure failures. Accept only when every citation is approved, no error issue exists, and format validation passes; return incomplete_review for missing approvals. Add adapter and dispatch regression tests, synchronize design/spec, run repository checks, and commit as `fix(agent): resolve citation review verdicts` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer.

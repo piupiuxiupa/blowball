@@ -145,49 +145,45 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 	return result, nil
 }
 
-// validateCitationReviewVerdict enforces one shared verdict contract at both
-// the model adapter and dispatch boundaries. An empty severity remains an error
-// for compatibility with earlier reviewer output.
-func validateCitationReviewVerdict(result CitationReviewResult, approved, requiredLinkIDs map[string]struct{}) error {
-	for _, issue := range result.Issues {
+// validateCitationReviewSeverities rejects only unknown severity values.
+// Verdict contradictions are resolved later from approvals and error issues.
+func validateCitationReviewSeverities(issues []CitationReviewIssue) error {
+	for _, issue := range issues {
 		switch issue.Severity {
 		case "", "error", "info":
 		default:
 			return fmt.Errorf("unsupported issue severity %q", issue.Severity)
 		}
 	}
-	if result.Pass {
-		for _, issue := range result.Issues {
-			if issue.Severity != "info" {
-				return errors.New("pass verdict contains error issues")
-			}
-		}
-		if len(approved) != len(requiredLinkIDs) {
-			return errors.New("pass verdict does not approve every indexed citation link")
-		}
-		for id := range requiredLinkIDs {
-			if _, ok := approved[id]; !ok {
-				return errors.New("pass verdict does not approve every indexed citation link")
-			}
-		}
-		return nil
-	}
-	for _, issue := range result.Issues {
+	return nil
+}
+
+func citationReviewHasErrors(issues []CitationReviewIssue) bool {
+	for _, issue := range issues {
 		if issue.Severity != "info" {
-			return nil
+			return true
 		}
 	}
-	return errors.New("fail verdict contains no error issues")
+	return false
+}
+
+func citationReviewApprovesAll(index citationDraftIndex, approvedLinkIDs []string) bool {
+	approved := make(map[string]bool, len(approvedLinkIDs))
+	for _, id := range approvedLinkIDs {
+		approved[id] = true
+	}
+	for _, link := range index.Links {
+		if link.Citation && !approved[link.ID] {
+			return false
+		}
+	}
+	return true
 }
 
 func validateCitationReviewResult(request CitationReviewRequest, result CitationReviewResult) error {
 	linkIDs := make(map[string]struct{}, len(request.Links))
-	requiredLinkIDs := make(map[string]struct{}, len(request.Links))
 	for _, link := range request.Links {
 		linkIDs[link.ID] = struct{}{}
-		if link.Citation {
-			requiredLinkIDs[link.ID] = struct{}{}
-		}
 	}
 	sourceIDs := make(map[string]struct{}, len(request.Evidence))
 	for _, source := range request.Evidence {
@@ -203,7 +199,7 @@ func validateCitationReviewResult(request CitationReviewRequest, result Citation
 		}
 		approved[id] = struct{}{}
 	}
-	if err := validateCitationReviewVerdict(result, approved, requiredLinkIDs); err != nil {
+	if err := validateCitationReviewSeverities(result.Issues); err != nil {
 		return err
 	}
 	for _, issue := range result.Issues {

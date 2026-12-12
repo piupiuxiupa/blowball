@@ -60,7 +60,7 @@
 - 已明确认可的链接位置 ID；
 - `issues[]`：位置 ID 或可唯一定位的原文片段、问题类型、脱敏原因、相关 source ID（如适用）以及 `severity: error | info`。
 
-整体通过只有在所有真实引用均明确获认可且没有 `severity:error` issue 时成立；`severity:info` 仅记录非阻断观察，可以与通过共存。失败必须至少包含一个 `error` issue。为兼容早期审核输出，缺失 severity 按 error 处理。审核模型只报告问题，不输出替代回答或新链接。调用使用独立 sessionlog purpose 和超时，错误不得回显证据正文或凭据。
+整体 `pass` 仅是审核模型的建议，不单独决定发布。最终接受以“所有真实引用均明确获认可、没有 `severity:error` issue、代码格式通过”为准；因此 `pass:false` 但只有 info 且全部引用获批准时仍可接受，缺失批准则进入正常重试而不是审核不可用。未知 severity、伪造位置/source ID 等结构无效才按审核不可用降级。空 severity 按 error 处理。审核模型只报告问题，不输出替代回答或新链接。调用使用独立 sessionlog purpose 和超时，错误不得回显证据正文或凭据。
 
 ### D5：代码格式校验不再承担来源证明
 

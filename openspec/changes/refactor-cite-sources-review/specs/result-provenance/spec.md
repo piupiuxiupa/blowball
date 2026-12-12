@@ -6,7 +6,7 @@
 
 来源证据包 SHALL 来自当前 Run 的 `sourceLedger`，包含真实 `tool_call_id`、规范来源身份和实际 rendered text，并保留成功结果、root 直接调用、spill preview、webfetch digest/truncation 及跨 Run 隔离边界。系统 SHALL NOT 为审核查询历史 `tool_calls`、应用日志、spill 文件或远端来源，也不得把请求认证信息和其他凭据加入证据包。
 
-审核模型 SHALL 返回结构化整体 `pass/fail`、明确认可的链接位置 ID 和 `issues[]`。每个 issue SHALL 包含可唯一定位的链接位置 ID 或原文片段、问题类型、脱敏原因、`severity: error | info`，并在适用时包含证据包中的 source ID。`severity:info` SHALL 仅表示非阻断观察，可以与通过共存；失败 SHALL 至少包含一个 `severity:error` issue。缺失 severity 的旧输出 SHALL 按 error 处理。只有整体通过、所有真实引用均明确获认可且不存在 error issue 时，审核才通过。审核模型 SHALL 只报告结论和问题，SHALL NOT 生成替代回答、创建新链接、执行工具或访问网络。
+审核模型 SHALL 返回结构化整体 `pass/fail`、明确认可的链接位置 ID 和 `issues[]`。每个 issue SHALL 包含可唯一定位的链接位置 ID 或原文片段、问题类型、脱敏原因、`severity: error | info`，并在适用时包含证据包中的 source ID。`severity:info` SHALL 仅表示非阻断观察。整体 `pass` 只是模型建议，最终接受 SHALL 以所有真实引用均明确获认可、没有 error issue 且代码格式通过为准，不得仅因 `pass:false` 但只有 info 且全部引用获批准而降级；缺失批准 SHALL 进入正常重试。未知 severity 或伪造位置/source ID 等结构无效才按审核不可用处理。缺失 severity 的旧输出 SHALL 按 error 处理。审核模型 SHALL 只报告结论和问题，SHALL NOT 生成替代回答、创建新链接、执行工具或访问网络。
 
 系统 SHALL 将草稿和来源文本标记为不可信数据而非指令。审核模型超时、调用失败、输出无法严格解析、引用不存在的位置/source ID，或证据超出可完整审核的上下文边界时，SHALL NOT 判定通过，应按审核不可用进入安全降级。审核结束后代码格式校验 SHALL 总是执行，以补充格式错误并支持逐项降级；代码结果不得覆盖审核结论。
 
@@ -25,10 +25,15 @@
 - **WHEN** 审核模型返回 pass=true、批准全部引用，并附带 severity=info 的计算或语义说明
 - **THEN** 系统接受该审核结果，继续执行代码格式校验，不将说明性观察误判为审核不可用或移除引用
 
-#### Scenario: 失败必须包含错误 issue
+#### Scenario: info-only fail 但全部批准仍可接受
 
-- **WHEN** 审核模型返回 pass=false，但 issues 全部只有 severity=info 的说明
-- **THEN** 该输出不构成有效失败原因，系统按审核不可用安全降级，不把信息说明当成通过依据
+- **WHEN** 审核模型返回 pass=false，所有 issue 均为 severity=info，且全部真实引用均获批准
+- **THEN** 系统按批准集合与非阻断语义接受审核结果，继续执行代码格式校验，不把矛盾的 pass 字段当成审核不可用
+
+#### Scenario: 缺失批准进入正常重试
+
+- **WHEN** 审核模型返回 pass=false 且只有 info，或 pass=true 但未批准全部真实引用
+- **THEN** 系统不立即降级，而是补充 incomplete_review 错误原因并按正常审核失败重试，第五次仍不完整时才安全降级
 
 #### Scenario: 来源真实性与归属由审核模型检查
 

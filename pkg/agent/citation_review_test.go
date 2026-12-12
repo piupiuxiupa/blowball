@@ -115,6 +115,30 @@ func TestCitationReviewerAcceptsPassWithInformationalIssues(t *testing.T) {
 	assert.Equal(t, "info", got.Issues[0].Severity)
 }
 
+func TestCitationReviewerAcceptsStructurallyValidVerdictContradictions(t *testing.T) {
+	request := CitationReviewRequest{
+		Draft:    "prefix [200亿](anchor_mcp:mcp__GilData__FinGeneralQuery) prefix",
+		Links:    []citationLink{{ID: "link-1", Citation: true, Raw: "[200亿](anchor_mcp:mcp__GilData__FinGeneralQuery)"}},
+		Evidence: []citationEvidence{{SourceID: "call-1", Texts: []string{"raw"}}},
+	}
+	for _, tt := range []struct {
+		name    string
+		content string
+	}{
+		{name: "pass with error issue", content: `{"pass":true,"approved_link_ids":["link-1"],"issues":[{"link_id":"link-1","kind":"wrong_source","reason":"wrong","severity":"error"}]}`},
+		{name: "info-only fail with all approvals", content: `{"pass":false,"approved_link_ids":["link-1"],"issues":[{"link_id":"link-1","kind":"calculation","reason":"informational","severity":"info"}]}`},
+		{name: "pass with missing approval", content: `{"pass":true,"approved_link_ids":[],"issues":[]}`},
+		{name: "fail without issues", content: `{"pass":false,"approved_link_ids":["link-1"],"issues":[]}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reviewer, err := NewCitationReviewer(newFake(fakeResponse{content: tt.content}), webfetchTestSnapshot(t), config.CitationReviewConfig{})
+			require.NoError(t, err)
+			_, err = reviewer.Review(t.Context(), request)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestCitationReviewerRejectsUnusableOutput(t *testing.T) {
 	request := CitationReviewRequest{
 		Draft:    "prefix [200亿](anchor_mcp:mcp__GilData__FinGeneralQuery) prefix",
@@ -127,11 +151,7 @@ func TestCitationReviewerRejectsUnusableOutput(t *testing.T) {
 	}{
 		{name: "malformed JSON", content: `{"pass":`},
 		{name: "unknown field", content: `{"pass":true,"approved_link_ids":["link-1"],"issues":[],"answer":"rewrite"}`},
-		{name: "pass omits required approval", content: `{"pass":true,"approved_link_ids":[],"issues":[]}`},
 		{name: "unknown approved link", content: `{"pass":true,"approved_link_ids":["other"],"issues":[]}`},
-		{name: "pass has issue", content: `{"pass":true,"approved_link_ids":["link-1"],"issues":[{"link_id":"link-1","kind":"wrong_source","reason":"wrong"}]}`},
-		{name: "failure has no issue", content: `{"pass":false,"approved_link_ids":["link-1"],"issues":[]}`},
-		{name: "failure has only informational issues", content: `{"pass":false,"approved_link_ids":[],"issues":[{"link_id":"link-1","kind":"calculation","reason":"informational","severity":"info"}]}`},
 		{name: "unknown issue severity", content: `{"pass":true,"approved_link_ids":["link-1"],"issues":[{"link_id":"link-1","kind":"calculation","reason":"warning","severity":"warning"}]}`},
 		{name: "unknown issue link", content: `{"pass":false,"approved_link_ids":[],"issues":[{"link_id":"other","kind":"wrong_source","reason":"wrong"}]}`},
 		{name: "unknown issue source", content: `{"pass":false,"approved_link_ids":[],"issues":[{"link_id":"link-1","kind":"wrong_source","reason":"wrong","source_id":"other"}]}`},

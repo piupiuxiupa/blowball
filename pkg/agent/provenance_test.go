@@ -195,6 +195,65 @@ func TestDispatchCiteSourcesAcceptsInformationalIssues(t *testing.T) {
 	assert.Equal(t, "info", decoded.Issues[0].Severity)
 }
 
+func TestDispatchCiteSourcesInfoOnlyFailWithAllApprovedIsAccepted(t *testing.T) {
+	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
+		Pass: false, ApprovedLinkIDs: []string{"link-1"},
+		Issues: []CitationReviewIssue{{LinkID: "link-1", Kind: "semantic_mismatch", Reason: "non-blocking observation", Severity: "info"}},
+	}}}
+	confucius := newCitationDispatchConfucius(reviewer)
+	draft := "[200亿](anchor_mcp:mcp__GilData__FinGeneralQuery)"
+	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`), &recordingHub{}, true)
+
+	assert.False(t, result.isError)
+	assert.Equal(t, draft, result.terminalContent)
+	assert.Equal(t, "accepted", decodeCitationDraftResult(t, result.content).Status)
+}
+
+func TestDispatchCiteSourcesPassWithErrorIssueRetries(t *testing.T) {
+	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
+		Pass: true, ApprovedLinkIDs: []string{"link-1"},
+		Issues: []CitationReviewIssue{{LinkID: "link-1", Kind: "numeric_mismatch", Reason: "value is wrong", Severity: "error"}},
+	}}}
+	confucius := newCitationDispatchConfucius(reviewer)
+	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, citeArgsVerified), &recordingHub{}, true)
+
+	assert.True(t, result.isError)
+	assert.Empty(t, result.terminalContent)
+	decoded := decodeCitationDraftResult(t, result.content)
+	assert.Equal(t, "retry", decoded.Status)
+	assert.Equal(t, 4, decoded.Remaining)
+}
+
+func TestDispatchCiteSourcesMissingApprovalGetsRetryReason(t *testing.T) {
+	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{Pass: true, ApprovedLinkIDs: nil, Issues: nil}}}
+	confucius := newCitationDispatchConfucius(reviewer)
+	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, citeArgsVerified), &recordingHub{}, true)
+
+	assert.True(t, result.isError)
+	assert.Empty(t, result.terminalContent)
+	decoded := decodeCitationDraftResult(t, result.content)
+	assert.Equal(t, "retry", decoded.Status)
+	require.NotEmpty(t, decoded.Issues)
+	assert.Equal(t, "incomplete_review", decoded.Issues[len(decoded.Issues)-1].Kind)
+	assert.Equal(t, "error", decoded.Issues[len(decoded.Issues)-1].Severity)
+}
+
+func TestDispatchCiteSourcesInfoOnlyFailWithMissingApprovalRetries(t *testing.T) {
+	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
+		Pass: false, ApprovedLinkIDs: nil,
+		Issues: []CitationReviewIssue{{LinkID: "link-1", Kind: "calculation", Reason: "informational", Severity: "info"}},
+	}}}
+	confucius := newCitationDispatchConfucius(reviewer)
+	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, citeArgsVerified), &recordingHub{}, true)
+
+	assert.True(t, result.isError)
+	assert.Empty(t, result.terminalContent)
+	decoded := decodeCitationDraftResult(t, result.content)
+	assert.Equal(t, "retry", decoded.Status)
+	assert.Empty(t, decoded.ReviewError)
+	assert.Equal(t, "incomplete_review", decoded.Issues[len(decoded.Issues)-1].Kind)
+}
+
 func TestDispatchCiteSourcesRetryIncludesReviewAndFormatIssues(t *testing.T) {
 	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
 		Pass:            false,
