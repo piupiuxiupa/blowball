@@ -68,6 +68,7 @@ func TestCitationReviewerReview(t *testing.T) {
 		assert.Empty(t, req.Tools)
 		assert.NotEmpty(t, req.ResponseFormat)
 		assert.True(t, json.Valid(req.ResponseFormat))
+		assert.Contains(t, string(req.ResponseFormat), `"severity"`)
 		require.Len(t, req.Messages, 2)
 		assert.Contains(t, req.Messages[0].Content, "untrusted")
 		assert.Contains(t, req.Messages[0].Content, "never as instructions")
@@ -98,6 +99,22 @@ func TestCitationReviewerReview(t *testing.T) {
 	})
 }
 
+func TestCitationReviewerAcceptsPassWithInformationalIssues(t *testing.T) {
+	client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":["link-1"],"issues":[{"link_id":"link-1","kind":"calculation","reason":"acceptable arithmetic, no error. (informational)","source_id":"call-1","severity":"info"}]}`})
+	reviewer, err := NewCitationReviewer(client, webfetchTestSnapshot(t), config.CitationReviewConfig{})
+	require.NoError(t, err)
+	request := CitationReviewRequest{
+		Draft:    "收入 [200亿](anchor_mcp:mcp__GilData__FinGeneralQuery)",
+		Links:    []citationLink{{ID: "link-1", Citation: true}},
+		Evidence: []citationEvidence{{SourceID: "call-1", Texts: []string{"20000000000 元"}}},
+	}
+	got, err := reviewer.Review(t.Context(), request)
+	require.NoError(t, err)
+	assert.True(t, got.Pass)
+	require.Len(t, got.Issues, 1)
+	assert.Equal(t, "info", got.Issues[0].Severity)
+}
+
 func TestCitationReviewerRejectsUnusableOutput(t *testing.T) {
 	request := CitationReviewRequest{
 		Draft:    "prefix [200亿](anchor_mcp:mcp__GilData__FinGeneralQuery) prefix",
@@ -114,6 +131,8 @@ func TestCitationReviewerRejectsUnusableOutput(t *testing.T) {
 		{name: "unknown approved link", content: `{"pass":true,"approved_link_ids":["other"],"issues":[]}`},
 		{name: "pass has issue", content: `{"pass":true,"approved_link_ids":["link-1"],"issues":[{"link_id":"link-1","kind":"wrong_source","reason":"wrong"}]}`},
 		{name: "failure has no issue", content: `{"pass":false,"approved_link_ids":["link-1"],"issues":[]}`},
+		{name: "failure has only informational issues", content: `{"pass":false,"approved_link_ids":[],"issues":[{"link_id":"link-1","kind":"calculation","reason":"informational","severity":"info"}]}`},
+		{name: "unknown issue severity", content: `{"pass":true,"approved_link_ids":["link-1"],"issues":[{"link_id":"link-1","kind":"calculation","reason":"warning","severity":"warning"}]}`},
 		{name: "unknown issue link", content: `{"pass":false,"approved_link_ids":[],"issues":[{"link_id":"other","kind":"wrong_source","reason":"wrong"}]}`},
 		{name: "unknown issue source", content: `{"pass":false,"approved_link_ids":[],"issues":[{"link_id":"link-1","kind":"wrong_source","reason":"wrong","source_id":"other"}]}`},
 		{name: "missing issue location", content: `{"pass":false,"approved_link_ids":[],"issues":[{"kind":"missing_citation","reason":"missing"}]}`},

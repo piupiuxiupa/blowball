@@ -118,3 +118,7 @@ Expected: all exit 0. Do not run heavy concurrent loads during `make test`; reru
 - [x] **4.3 Inspect the scoped diff and commit the completed change**
 
 Confirm only citation-review code, focused tests, configuration examples/docs, and this OpenSpec change are staged. Commit as `feat(agent): review complete citation drafts` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer. Report that real-model accuracy, latency, and retry behavior still require deployment verification; do not present fake-review tests as real-model quality evidence.
+
+- [x] **4.4 Allow informational issues in successful review verdicts**
+
+Reproduce a real reviewer response with pass=true, all citation links approved, and severity=info observations. Update the adapter, dispatch validation, acceptance condition, and structured prompt/schema so informational observations do not trigger degradation, while error issues and info-only fail verdicts remain invalid. Add adapter and dispatch regression tests, synchronize design/spec, run focused and repository-wide checks, and commit as `fix(agent): allow informational citation review issues` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer.

@@ -175,6 +175,26 @@ func TestDispatchCiteSourcesReviewerThenFormatAndAccept(t *testing.T) {
 	assert.Zero(t, decoded.Remaining)
 }
 
+func TestDispatchCiteSourcesAcceptsInformationalIssues(t *testing.T) {
+	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
+		Pass:            true,
+		ApprovedLinkIDs: []string{"link-1"},
+		Issues: []CitationReviewIssue{{
+			LinkID: "link-1", Kind: "calculation", Reason: "acceptable arithmetic, no error. (informational)", Severity: "info",
+		}},
+	}}}
+	confucius := newCitationDispatchConfucius(reviewer)
+	draft := "[200亿](anchor_mcp:mcp__GilData__FinGeneralQuery)"
+	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`), &recordingHub{}, true)
+
+	assert.False(t, result.isError)
+	assert.Equal(t, draft, result.terminalContent)
+	decoded := decodeCitationDraftResult(t, result.content)
+	assert.Equal(t, "accepted", decoded.Status)
+	require.Len(t, decoded.Issues, 1)
+	assert.Equal(t, "info", decoded.Issues[0].Severity)
+}
+
 func TestDispatchCiteSourcesRetryIncludesReviewAndFormatIssues(t *testing.T) {
 	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
 		Pass:            false,

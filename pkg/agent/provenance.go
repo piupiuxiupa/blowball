@@ -123,7 +123,7 @@ func (c *Confucius) dispatchCiteSourcesCall(ctx context.Context, call ToolCall, 
 	if reviewErr == nil {
 		reviewErr = validateCompletedCitationReview(index, review)
 	}
-	accepted := reviewErr == nil && review.Pass && len(review.Issues) == 0 && len(format.Errors) == 0
+	accepted := reviewErr == nil && review.Pass && len(format.Errors) == 0
 	result := citationDraftResult{
 		Status: "retry", Attempt: attempt, Remaining: max(0, maxCitationDraftAttempts-attempt),
 		Issues: []CitationReviewIssue{}, Errors: format.Errors,
@@ -173,20 +173,15 @@ func containsCiteSourcesCall(calls []ToolCall) bool {
 // validateCompletedCitationReview independently enforces the pass contract at
 // the dispatch boundary, including lightweight test reviewers and future adapters.
 func validateCompletedCitationReview(index citationDraftIndex, review CitationReviewResult) error {
-	approved := make(map[string]bool, len(review.ApprovedLinkIDs))
+	approved := make(map[string]struct{}, len(review.ApprovedLinkIDs))
 	for _, id := range review.ApprovedLinkIDs {
-		approved[id] = true
+		approved[id] = struct{}{}
 	}
+	required := make(map[string]struct{}, len(index.Links))
 	for _, link := range index.Links {
-		if link.Citation && review.Pass && !approved[link.ID] {
-			return errors.New("citation review pass verdict does not approve every citation")
+		if link.Citation {
+			required[link.ID] = struct{}{}
 		}
 	}
-	if review.Pass && len(review.Issues) != 0 {
-		return errors.New("citation review pass verdict contains issues")
-	}
-	if !review.Pass && len(review.Issues) == 0 {
-		return errors.New("citation review fail verdict contains no issues")
-	}
-	return nil
+	return validateCitationReviewVerdict(review, approved, required)
 }
