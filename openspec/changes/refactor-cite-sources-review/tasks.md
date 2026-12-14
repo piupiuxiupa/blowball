@@ -2,29 +2,30 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace atomic candidate citation checks with a five-attempt, full-draft review loop: an independent model reviews content and provenance first, code then checks citation syntax and URL safety only, and the backend directly publishes either the accepted draft or its safe degraded form.
+**Goal:** Use best-effort full-draft review within the reviewer’s token budget, then publish either the accepted draft or its latest format-safe version without removing existing citations for semantic review failures.
 
-**Architecture:** Keep opt-in/root-only visibility and the current-Run source ledger. Add a narrow structured review-model adapter, full-Markdown positional indexing and format validation, a Run-local draft budget, and an internal terminal outcome that integrates with streaming, artifact gates, persistence, and history replay.
+**Architecture:** Keep opt-in/root-only visibility and the current-Run source ledger. Estimate the actual reviewer request against its model-specific token budget before calling it; always run format validation, preserve every format-safe citation independently of approval verdicts, and integrate accepted/format-only terminal outcomes with streaming, artifact gates, persistence, and history replay.
 
-**Tech Stack:** Go 1.26, existing LLMClient/model catalog, structured JSON, Markdown positional parsing, Testify/fakes, OpenSpec.
+**Tech Stack:** Go 1.26, existing LLMClient/model catalog and conservative request estimator, structured JSON, Markdown positional parsing, Testify/fakes, OpenSpec.
 
 **Spec:** `openspec/changes/refactor-cite-sources-review/design.md`; `openspec/changes/refactor-cite-sources-review/specs/result-provenance/spec.md`
 
 ## Global Constraints
 
-- Review model first, format code second; code never performs numeric, verbatim-containment, source-existence, or tool_call_id provenance checks.
-- Preserve complete answer text and data on every degradation path; never emit unapproved links as verified citations.
+- Review model first when available, format code second always; code never performs numeric, verbatim-containment, source-existence, or tool_call_id provenance checks.
+- Never remove a format-safe citation because of missing approval, semantic errors, reviewer failure, or context overflow; only neutralize individually unsafe/malformed spans while preserving answer text and data.
+- Default `max_evidence_bytes` to 0 (disabled); explicit positive values remain a pre-request override. Derive the reviewer input budget from `max_context_tokens - max_output_tokens - 4096`.
 - No new HTTP fields, database tables, SSE event types, sub-agent/scheduled support, or network/tool access by the reviewer.
 - Write all implementation and test code for the current task before running its tests; do not alternate individual fragments and test runs.
 - Keep the completed `improve-cite-sources-coverage` artifacts intact until their ordered archive/sync step; do not overwrite them with this new delta.
 
 ## Review Focus
 
-- The reviewer receives the exact current-Run evidence boundary and returns valid per-link/source positions; malformed or hallucinated review output cannot pass.
-- Full-document parsing skips code examples and handles malformed/nested/escaped links without global regex replacement.
-- Attempt counting is per valid draft, includes the first, never resets on partial success, and has a defined fifth-attempt terminal path.
-- Accepted/degraded content is the only public final answer; preamble and rejected drafts never reach SSE, MergeEvents, or MySQL.
-- Artifact format gates retain priority over citation publication.
+- Evidence that fits the reviewer’s context must be sent even when larger than 512KiB; an over-budget request must not call the reviewer and must publish `format_only`.
+- Reviewer failure and fifth-attempt semantic rejection must preserve all format-safe links and the latest draft content.
+- Malformed or dangerous spans must be neutralized narrowly without deleting table columns, labels, or other answer data.
+- Zero versus explicit positive `max_evidence_bytes` must produce distinct unlimited/limited behavior.
+- Accepted and format-only terminal outcomes must not leak preambles, emit extra main-model calls, or bypass artifact format gates.
 
 ---
 
@@ -172,3 +173,79 @@ Use the pinned Goldmark HTML5 entity lookup for named references, preserve unkno
 - [x] **4.9.3 Run repository checks and commit**
 
 Run focused agent tests, `make test`, `make lint`, strict OpenSpec validation, and `git diff --check`; inspect the scoped diff and commit as `fix(agent): match citation entities exactly` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.
+
+### Task 5: Replace fixed evidence bytes with reviewer token budgeting
+
+**Files:**
+- Modify: `pkg/config/citation_review.go`, `services/agent/config.example.yaml`
+- Modify: `pkg/agent/citation_review.go`, `pkg/agent/provenance.go` only if dispatch needs a signature change
+- Test: `pkg/config/cite_sources_review_test.go`, `pkg/agent/citation_review_test.go`, `pkg/agent/provenance_ledger_test.go`
+
+**Interfaces:**
+- Consumes: `EstimateRenderedRequest`, `NewRequestBudget`, reviewer `modelcatalog.Entry.MaxContextTokens` and the already capped `maxOutputTokens`.
+- Produces: zero-valued `CitationReviewConfig.MaxEvidenceBytes` by default, optional positive byte override, and a pre-`StreamChat` context-budget error that routes to `format_only`.
+
+- [x] **5.1 Add token-budget and configuration regressions**
+
+Verify the default is unlimited by bytes, an explicit positive byte cap still rejects oversized evidence, evidence larger than 512KiB can be reviewed when the model budget fits, and a small reviewer context rejects before any LLM call. Include invalid budgets where output plus the 4096-token margin consumes the model window.
+
+- [x] **5.2 Implement actual-request estimation**
+
+Remove the nonzero default byte cap and guard both byte checks on `MaxEvidenceBytes > 0`. After constructing the review messages and output quota, estimate those exact messages plus the response-format JSON, using `max_context_tokens - max_output_tokens - 4096` when the model window is positive. Do not duplicate the system message in the estimate and do not call the LLM on overflow. Document zero/disabled and explicit override semantics in the example config.
+
+- [x] **5.3 Run token-budget verification**
+
+Run `go test ./pkg/config/ ./pkg/agent/ -run 'Test(CitationReview|SourceLedger|NewCitationReviewer)'`. Expected: PASS, including existing timeout, structured-verdict, draft-size, and output-truncation cases.
+
+- [x] **5.4 Commit the token-budget change**
+
+Commit as `feat(agent): budget citation reviews by tokens` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.
+
+### Task 6: Publish format-only drafts without citation degradation
+
+**Files:**
+- Modify: `pkg/agent/provenance.go`, `pkg/agent/provenance_markdown.go`, `pkg/prompt/source_citations.go`
+- Test: `pkg/agent/provenance_test.go`, `pkg/agent/provenance_markdown_test.go`, `pkg/agent/provenance_run_test.go`, `pkg/prompt/render_test.go`, `test/integration/result_provenance_test.go`
+
+**Interfaces:**
+- Produces `formatCitationDraftFallback(index citationDraftIndex, format citationFormatOutcome) string`, with no approval or review-availability parameter.
+- Uses statuses `accepted` and `format_only`; only `retry` remains an error tool result. `format_only` publishes the latest draft and never consults `ApprovedLinkIDs` or issue locations when deciding whether to keep links.
+
+- [x] **6.1 Add format-only publication regressions**
+
+Cover fifth-attempt numeric/source rejection, immediate reviewer failure, and context overflow: every format-safe citation must survive with the latest labels and targets, status must be `format_only`, and the tool result must not be an error. Keep malformed-table preservation, dangerous-target neutralization, normalization idempotence, no-extra-main-call, preamble, artifact-gate, SSE, persistence, and history assertions.
+
+- [x] **6.2 Implement approval-independent format fallback**
+
+Replace `degradeCitationDraft` with `formatCitationDraftFallback`: preserve every link whose format result has no error, retain readable labels for parseable invalid links, and escape complete malformed spans. Remove approval-map construction and excerpt revocation from dispatch. Publish fallback content on the fifth attempt or any review error, set `status=format_only`, `remaining=0`, and `isError=false`; retain diagnostic `review_error` where applicable. Update Source Citations and the tool description to promise best-effort review plus format-only publication, not approval-gated unlinking.
+
+- [x] **6.3 Run format-only verification**
+
+Run `go test ./pkg/agent/ ./pkg/prompt/ ./test/integration/ -run 'Test.*(Citation|CiteSources|ResultProvenance)'`. Expected: PASS, with no fifth-attempt or reviewer-failure path converting valid citations to plain text.
+
+- [x] **6.4 Commit the publication-semantics change**
+
+Commit as `feat(agent): preserve citations through review fallback` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.
+
+### Task 7: Synchronize the contract and run repository gates
+
+**Files:**
+- Modify: `openspec/changes/refactor-cite-sources-review/design.md`
+- Modify: `openspec/changes/refactor-cite-sources-review/specs/result-provenance/spec.md`
+- Modify: `openspec/changes/refactor-cite-sources-review/tasks.md`
+
+- [x] **7.1 Rewrite the affected delta requirements**
+
+Replace evidence-byte/degradation language with actual-request token budgeting and `accepted`/`format_only` semantics. Add scenarios for >512KiB evidence that fits, over-budget no-call fallback, fifth-attempt semantic rejection, reviewer failure, optional byte override, and format-only link preservation. Remove approval-dependent degradation and stale `degraded` statuses while retaining safety, streaming, persistence, and artifact invariants.
+
+- [x] **7.2 Run document checks**
+
+Run `openspec validate --all --strict --no-interactive` and `git diff --check`. Expected: all items pass and no stale normative degradation rule remains in the active delta.
+
+- [x] **7.3 Run full repository verification**
+
+Run `make test` and `make lint` sequentially without concurrent heavy loads. Expected: both exit 0; report any unrelated failure by name and verify it independently before claiming success.
+
+- [x] **7.4 Inspect and commit the synchronized artifacts**
+
+Verify only the approved design/spec/tasks and implementation/test files are included, then commit remaining documentation as `docs: align citation format-only fallback` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.

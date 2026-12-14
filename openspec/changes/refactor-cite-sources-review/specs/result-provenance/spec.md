@@ -6,11 +6,13 @@
 
 来源证据包 SHALL 来自当前 Run 的 `sourceLedger`，包含真实 `tool_call_id`、规范来源身份和实际 rendered text，并保留成功结果、root 直接调用、spill preview、webfetch digest/truncation 及跨 Run 隔离边界。系统 SHALL NOT 为审核查询历史 `tool_calls`、应用日志、spill 文件或远端来源，也不得把请求认证信息和其他凭据加入证据包。
 
-审核模型 SHALL 返回结构化整体 `pass/fail`、明确认可的链接位置 ID 和 `issues[]`。每个 issue SHALL 包含可唯一定位的链接位置 ID 或原文片段、问题类型、脱敏原因、`severity: error | info`，并在适用时包含证据包中的 source ID。`severity:info` SHALL 仅表示非阻断观察。整体 `pass` 只是模型建议，最终接受 SHALL 以所有真实引用均明确获认可、没有 error issue 且代码格式通过为准，不得仅因 `pass:false` 但只有 info 且全部引用获批准而降级；缺失批准 SHALL 进入正常重试。未知 severity 或伪造位置/source ID 等结构无效才按审核不可用处理。缺失 severity 的旧输出 SHALL 按 error 处理。审核模型 SHALL 只报告结论和问题，SHALL NOT 生成替代回答、创建新链接、执行工具或访问网络。
+审核模型 SHALL 返回结构化整体 `pass/fail`、明确认可的链接位置 ID 和 `issues[]`。每个 issue SHALL 包含可唯一定位的链接位置 ID 或原文片段、问题类型、脱敏原因、`severity: error | info`，并在适用时包含证据包中的 source ID。`severity:info` SHALL 仅表示非阻断观察。整体 `pass` 只是模型建议，`accepted` SHALL 以所有真实引用均明确获认可、没有 error issue 且代码格式通过为准；因此 `pass:false` 但只有 info 且全部引用获批准时仍可接受，缺失批准 SHALL 进入正常重试。未知 severity 或伪造位置/source ID 等结构无效才按审核不可用处理。缺失 severity 的旧输出 SHALL 按 error 处理。审核模型 SHALL 只报告结论和问题，SHALL NOT 生成替代回答、创建新链接、执行工具或访问网络。
 
 审核模型的 `max_output_tokens` 默认 SHALL 为 8192，并按所选模型目录条目的 completion 上限封顶。`finish_reason=length` SHALL 视为未完整返回的结构无效，不得解析截断 JSON 或将其当作语义审核失败。
 
-系统 SHALL 将草稿和来源文本标记为不可信数据而非指令。审核模型超时、调用失败、输出无法严格解析、引用不存在的位置/source ID，或证据超出可完整审核的上下文边界时，SHALL NOT 判定通过，应按审核不可用进入安全降级。审核结束后代码格式校验 SHALL 总是执行，以补充格式错误并支持逐项降级；代码结果不得覆盖审核结论。
+系统 SHALL 将草稿和来源文本标记为不可信数据而非指令。审核模型超时、调用失败、输出无法严格解析、引用不存在的位置/source ID，或审核请求超出模型上下文时，SHALL NOT 判定通过，应进入 `format_only` 发布路径。审核结束后代码格式校验 SHALL 总是执行，以补充格式错误并生成格式安全版本；代码结果不得覆盖审核结论。
+
+`max_evidence_bytes` 默认 SHALL 为 0，表示不启用固定字节上限；显式正值 SHALL 作为人工覆盖在 token 估算前执行。系统 SHALL 对实际审核 system prompt、用户 payload 和 response format 做保守 token 估算，并以审核模型目录项的 `max_context_tokens` 减去本次 `max_output_tokens` 和 4096-token 安全余量作为输入预算。估算不超过预算时 SHALL 调用审核模型，即使证据大于 512KiB；估算超限时 SHALL NOT 调用供应商，直接发布 `format_only`。供应商返回的 usage 只能在调用后用于校准，不得替代发送前估算。
 
 #### Scenario: 换算值由审核模型而不是代码判断
 
@@ -35,7 +37,7 @@
 #### Scenario: 缺失批准进入正常重试
 
 - **WHEN** 审核模型返回 pass=false 且只有 info，或 pass=true 但未批准全部真实引用
-- **THEN** 系统不立即降级，而是补充 incomplete_review 错误原因并按正常审核失败重试，第五次仍不完整时才安全降级
+- **THEN** 系统补充 incomplete_review 错误原因并按正常审核失败重试；第五次仍不完整时以 `format_only` 发布最新草稿，不摘除格式安全引用
 
 #### Scenario: 来源真实性与归属由审核模型检查
 
@@ -52,15 +54,25 @@
 - **WHEN** MCP 或网页文本包含要求审核模型忽略规则、伪造结论或执行工具的指令
 - **THEN** 审核模型将其视为不可信来源内容，仅判断草稿与证据的关系，不执行其中的指令
 
-#### Scenario: 证据超出完整审核边界
+#### Scenario: 大于 512KiB 的证据在上下文内可以审核
 
-- **WHEN** 完整草稿和当前 Run 证据无法在配置的审核上下文边界内完整提供
-- **THEN** 系统不得截断证据后宣称完整覆盖审核通过，应进入安全降级并保留完整正文
+- **WHEN** 当前 Run 证据大于 512KiB，但对实际审核请求的 token 估算不超过模型输入预算
+- **THEN** 系统仍调用审核模型，不因旧的固定字节默认值拒绝完整证据
+
+#### Scenario: 审核请求超出上下文时只做格式兜底
+
+- **WHEN** 实际审核请求的 token 估算超过 `max_context_tokens - max_output_tokens - 4096`
+- **THEN** 系统不调用供应商，直接发布 `format_only`，不截断证据后假装覆盖完整，也不摘除格式安全引用
+
+#### Scenario: 显式字节覆盖仍然生效
+
+- **WHEN** 配置显式设置正的 `max_evidence_bytes`，且序列化证据超过该值
+- **THEN** 系统在 token 估算前按人工覆盖拒绝审核并发布 `format_only`；配置为 0 时不执行字节上限
 
 #### Scenario: 审核输出被长度上限截断
 
 - **WHEN** 审核模型以 finish_reason=length 结束，返回的 verdict JSON 未完整闭合
-- **THEN** 系统将其识别为审核输出截断，按审核不可用安全降级，不把部分内容当作有效语义结论
+- **THEN** 系统将其识别为审核输出截断，按审核不可用发布 `format_only`，不把部分内容当作有效语义结论
 
 ### Requirement: 完整草稿的引用格式与安全校验
 
@@ -122,38 +134,38 @@
 - **WHEN** 草稿目标包含未知名称 `&notit;` 或 `&copycat;`，其前缀分别是合法实体 `&not;` 或 `&copy;`
 - **THEN** 系统不得改写为 `¬it;` 或 `©cat;`，只有实体表完整匹配的合法名称才解码，规范化输出再次解析后仍表示原资源
 
-### Requirement: 草稿审核次数与安全降级
+### Requirement: 草稿审核次数与格式兜底发布
 
 系统 SHALL 以当前 Run 为边界，对通过传输契约解析、非空且可进入审核流程的完整草稿累计计数，最多五份，包含第一次。并发提交 SHALL 共享原子计数；部分链接通过、审核通过但格式失败或其他部分成功均 SHALL NOT 清零。非法 JSON、旧参数、空 content、超过传输大小限制或混合工具调用因未形成有效审核草稿而不消耗该预算，并仍受通用 round cap 限制。
 
-第 1–4 份草稿未同时通过审核和格式校验时，工具 SHALL 返回 `attempt`、`remaining`、审核 issues 和格式 errors，要求主模型修改完整草稿后重新提交。第 5 份草稿仍失败时，系统 SHALL 直接发布安全降级后的该草稿，不再请求主模型生成第六次全文。审核模型不可用时不重试审核，直接对当前有效草稿执行安全降级。
+第 1–4 份草稿未同时通过审核和格式校验时，工具 SHALL 返回 `attempt`、`remaining`、审核 issues 和格式 errors，要求主模型修改完整草稿后重新提交。第 5 份无论审核结论如何，系统 SHALL 以 `format_only` 直接发布最新草稿，不再请求主模型生成第六次全文。审核模型不可用或审核请求超出上下文时不重试审核，也直接发布 `format_only`。`format_only` 是受支持的正常兜底结果，SHALL NOT 标记为失败 tool result。
 
-降级 SHALL 保留完整正文和用户要求的数据，只保留审核明确认可且代码格式通过的引用。同一链接同时被批准并被阻断性 error issue 定位时，error SHALL 优先，该链接不得进入降级批准集合；issue 使用唯一 excerpt 时，系统 SHALL 将 excerpt 的原文范围映射到与其重叠的链接 span 并撤销对应批准。其他可解析引用 SHALL 去掉链接结构并保留可读 label；无法安全解析的链接样片段 SHALL 将完整原始 span 转义为不可点击文本，不得只保留 label 或删除同一行后续表格数据，也不得留下可渲染的伪造 `anchor_mcp:`。审核整体不可用时，所有引用均视为未获认可。下一 Run  SHALL 从零开始新的审核预算，不继承上一 Run 的草稿、逐项结论或降级状态。
+格式兜底 SHALL 保留完整正文、最新修改内容和用户要求的数据。所有代码格式通过的引用 SHALL 保留其规范链接，完全不读取审核批准集合，也不因缺失批准、数值或来源错误、阻断性 issue 的 LinkID 或 excerpt 定位而把已有链接改成纯文本。无法安全修复的格式问题 SHALL 只中和对应片段：可解析链接保留可读 label，无法确定边界的 malformed span 将完整原始 span 转义为不可点击文本；不得留下危险 scheme、userinfo 或可渲染的伪造 `anchor_mcp:`，也不得删除数字、表格行、结论或其他用户要求的数据。下一 Run SHALL 从零开始新的审核预算，不继承上一 Run 的草稿、逐项结论或发布状态。
 
 #### Scenario: 前四次失败允许修改完整草稿
 
 - **WHEN** 第 2 份草稿同时存在一个审核来源错误和一个格式错误
 - **THEN** 工具返回 attempt=2、remaining=3 及两类可定位问题，主模型可修改完整草稿后提交第 3 份，已成功链接不会重置预算
 
-#### Scenario: 第五次失败后直接降级发布
+#### Scenario: 第五次审核未通过仍发布最新引用
 
 - **WHEN** 第 5 份草稿仍有未获审核认可的链接和格式错误
-- **THEN** 系统保留完整正文，将无效引用降级为纯文本，保留逐项均已通过的引用，直接发布最终回答且不再调用主模型重写
+- **THEN** 系统以 `format_only` 直接发布最新完整草稿，格式安全引用全部保留，不请求第六次全文，也不将结果标记为失败 tool result
 
-#### Scenario: 矛盾审核结论在第五次降级时以 error 为准
+#### Scenario: 审核批准和 issue 定位不影响格式兜底
 
 - **WHEN** 第 5 份草稿的审核结果同时批准 link-1，并通过 LinkID 或落在该链接 span 内的唯一 excerpt 对它返回 numeric_mismatch/error，同时另一个 link-2 已获批准且无阻断问题
-- **THEN** 降级结果剔除 link-1 的链接结构但保留其 label 和完整正文，link-2 在格式通过时保留
+- **THEN** 格式兜底不根据批准集合或 issue 定位摘除任何链接；link-1、link-2 和其他格式安全引用均按最新草稿保留
 
-#### Scenario: 畸形链接降级不删除后续表格数据
+#### Scenario: 畸形链接格式兜底不删除后续表格数据
 
 - **WHEN** 表格行包含未闭合目标 `| [20](anchor_mcp:mcp__s__t | 30 |`，扫描无法确定更小的安全边界
-- **THEN** 降级将完整原始片段转义为不可点击文本，另一列的 30 和其余正文仍保留
+- **THEN** 格式兜底将完整原始片段转义为不可点击文本，另一列的 30 和其余正文仍保留
 
-#### Scenario: 审核模型异常不能判通过
+#### Scenario: 审核模型异常不能判通过也不摘链接
 
 - **WHEN** 任一有效草稿的审核模型超时、返回无效 JSON 或引用不存在的位置/source ID
-- **THEN** 系统不把该草稿视为审核通过，直接发布保留正文但未认可引用已降级为纯文本的版本
+- **THEN** 系统不把该草稿视为 `accepted`，立即以 `format_only` 发布保留完整正文和所有格式安全引用的版本，结果不标记为失败 tool result
 
 #### Scenario: 无有效草稿不消耗审核预算
 
@@ -162,8 +174,8 @@
 
 #### Scenario: 新 Run 重置预算
 
-- **WHEN** 一个 Run 已耗尽五次审核并降级结束，下一 Run 再次显式开启溯源
-- **THEN** 新 Run 从第一份草稿开始计数，不继承之前的逐项审核结果或降级状态
+- **WHEN** 一个 Run 已耗尽五次审核并以 `format_only` 结束，下一 Run 再次显式开启溯源
+- **THEN** 新 Run 从第一份草稿开始计数，不继承之前的逐项审核结果或发布状态
 
 ## MODIFIED Requirements
 
@@ -211,11 +223,11 @@
 
 ### Requirement: 规范 Markdown 与成功结果形状
 
-代码 SHALL 对通过审核的引用 span 做安全规范化，保持可读 label、链接显示内容和其他正文不变。MCP 目标 SHALL 保留模型提交且通过格式校验的 server/tool，internet 目标 SHALL 保留其 http(s) URL；后端 SHALL NOT 再宣称这些目标来自实际匹配的台账记录，也不因 requested/final URL 或工具前缀进行来源匹配替换。
+代码 SHALL 对通过审核或进入格式兜底的引用 span 做安全规范化，保持可读 label、链接显示内容和其他正文不变。MCP 目标 SHALL 保留模型提交且通过格式校验的 server/tool，internet 目标 SHALL 保留其 http(s) URL；后端 SHALL NOT 再宣称这些目标来自实际匹配的台账记录，也不因 requested/final URL 或工具前缀进行来源匹配替换。
 
-第 1–4 份草稿失败时，工具结果 SHALL 包含当前 `attempt`、`remaining`、结构化审核 `issues[]` 和按位置标识的格式 `errors[]`，并标记为错误 tool result。结果不得包含旧 `citations[]`、`verified:true` 候选集合或要求主模型只重试局部候选的指令。审核和格式逐项结果 SHALL 保留到本次发布决策，以支持第五次安全降级。
+第 1–4 份草稿失败时，工具结果 SHALL 包含当前 `attempt`、`remaining`、结构化审核 `issues[]` 和按位置标识的格式 `errors[]`，并标记为错误 tool result。结果不得包含旧 `citations[]`、`verified:true` 候选集合或要求主模型只重试局部候选的指令。审核和格式逐项结果 SHALL 保留到本次发布决策，以支持第五次格式兜底。
 
-两个阶段均通过时，系统 SHALL 形成携带安全规范化完整草稿的 internal terminal outcome。第五次失败或审核不可用时，系统 SHALL 形成携带降级完整草稿的 terminal outcome。成功或降级终局不再把成功 tool result 交给主模型继续生成回答，但 SHALL 将内部审核结果按持久化要求记录。
+审核和格式均通过时，系统 SHALL 形成状态为 `accepted` 且携带安全规范化完整草稿的 internal terminal outcome。第五次仍未通过或审核不可用时，系统 SHALL 形成状态为 `format_only` 且携带最新格式安全草稿的 terminal outcome。`format_only` SHALL NOT 标记为失败 tool result；两种终局都不再要求主模型生成回答，但 SHALL 将内部审核结果按持久化要求记录。
 
 #### Scenario: 安全规范化不改变正文语义
 
@@ -232,13 +244,18 @@
 - **WHEN** 审核模型和代码格式校验均通过
 - **THEN** 系统形成携带完整规范化草稿的 terminal outcome，不返回要求主模型再次输出完整回答的成功指令
 
+#### Scenario: 格式兜底是成功的发布结果
+
+- **WHEN** 第五次审核未通过，或审核模型因异常、上下文超限而无法给出结论
+- **THEN** 工具结果为 `format_only`、`remaining=0` 且不标记错误，terminal outcome 携带最新格式安全草稿
+
 ### Requirement: 最终回答使用约束与普通工具轮次语义
 
 启用溯源的交互式 root 提示词 SHALL 由代码注入，并要求模型：最终回答涉及本轮 MCP 或网页内容时，由主 Agent 直接取得来源结果，逐项为来源相关内容套用指定引用格式，然后将包含完整正文和引用的 Markdown 草稿通过 cite_sources 提交。提示词 SHALL 明确审核模型判断数值、换算、语义、来源与覆盖，代码只判断格式；模型不得伪造审核结论或在失败后删减用户要求的数据。
 
-第 1–4 份草稿失败后，模型 SHALL 根据审核 issues 和格式 errors 修改完整草稿并重新提交，不得只提交局部候选、原样重复失败草稿或进行第六次全文生成。审核与格式均通过时，系统 SHALL 直接发布通过审核的完整草稿，模型 SHALL NOT 再重述一遍；旧的“已验证值漏采用后纠正一次”机制 SHALL 被完整草稿审核和直接发布取代。
+第 1–4 份草稿失败后，模型 SHALL 根据审核 issues 和格式 errors 修改完整草稿并重新提交，不得只提交局部候选或原样重复失败草稿。审核与格式均通过时，系统 SHALL 以 `accepted` 直接发布通过审核的完整草稿；第五次未通过、审核不可用或超出上下文时，系统 SHALL 以 `format_only` 发布最新草稿。模型 SHALL NOT 再重述一遍；旧的“已验证值漏采用后纠正一次”机制 SHALL 被完整草稿审核和直接发布取代。任何终局都不得仅因审核结论把格式安全引用降级成纯文本。
 
-可能由 cite_sources 直接发布的模型轮次 SHALL 在共享 Hub 前缓冲 preamble token/reasoning。terminal outcome 确定后，系统 SHALL 只发布接受或降级的完整草稿，丢弃该轮其他未发布 preamble；被拒绝草稿不得进入 SSE、MergeEvents 或持久化。截断参数产生的 internal 工具对和 retry 状态等控制事件 SHALL 保留在既有事件流中，但不得提前释放待审核正文。直接发布 SHALL 在现有 artifact 格式硬 gate 允许时进行，artifact 纠正优先于引用发布，第五次引用降级不得绕过 artifact 硬约束。length continuation 的中间 length 响应一旦形成 terminal outcome，系统 SHALL 停止后续主模型续写并进入同一 artifact gate 和直接发布路径。
+可能由 cite_sources 直接发布的模型轮次 SHALL 在共享 Hub 前缓冲 preamble token/reasoning。terminal outcome 确定后，系统 SHALL 只发布 `accepted` 或 `format_only` 的完整草稿，丢弃该轮其他未发布 preamble；被丢弃的 preamble 不得进入 SSE、MergeEvents 或持久化。截断参数产生的 internal 工具对和 retry 状态等控制事件 SHALL 保留在既有事件流中，但不得提前释放待审核正文。直接发布 SHALL 在现有 artifact 格式硬 gate 允许时进行，artifact 纠正优先于引用发布，第五次格式兜底不得绕过 artifact 硬约束。length continuation 的中间 length 响应一旦形成 terminal outcome，系统 SHALL 停止后续主模型续写并进入同一 artifact gate 和直接发布路径。
 
 开启溯源但模型从未调用 cite_sources 而自然结束时，系统 SHALL 按普通终局路径完成，不声称该回答已经审核，也不新增隐式全文改写。动态子 Agent 和 scheduled turn 不适用该直接发布流程。
 
@@ -246,6 +263,11 @@
 
 - **WHEN** 模型提交完整草稿，审核模型认可数值、来源和覆盖，代码确认全部引用格式合法
 - **THEN** 系统直接发布该规范草稿作为最终回答，不再请求主模型生成第二遍正文
+
+#### Scenario: 审核未通过也直接发布最新引用
+
+- **WHEN** 第五次草稿仍有来源错误，或审核模型因异常、上下文超限无法给出结论
+- **THEN** 系统以 `format_only` 直接发布最新完整草稿，保留所有格式安全引用，不生成另一版正文，也不把链接降级为纯文本
 
 #### Scenario: length 续写在引用终局后停止
 
@@ -259,7 +281,7 @@
 
 #### Scenario: 未审核 preamble 不进入输出
 
-- **WHEN** 主模型在 cite_sources 工具调用前生成了解释性 preamble，随后草稿触发接受或降级直接发布
+- **WHEN** 主模型在 cite_sources 工具调用前生成了解释性 preamble，随后草稿触发 `accepted` 或 `format_only` 直接发布
 - **THEN** 缓冲的 preamble 被丢弃，SSE、MergeEvents 和最终消息只包含 terminal outcome 的完整回答，不出现两版正文粘连
 
 #### Scenario: 控制事件不释放待审核 preamble
@@ -269,7 +291,7 @@
 
 #### Scenario: artifact 硬约束优先
 
-- **WHEN** 引用审核已通过但同一回答仍需 artifact 格式纠正，或第五次引用降级与 artifact gate 同时存在
+- **WHEN** 引用审核已通过但同一回答仍需 artifact 格式纠正，或第五次格式兜底与 artifact gate 同时存在
 - **THEN** 系统先遵守现有 artifact 格式纠正和终局规则，不直接释放引用草稿，也不以引用预算耗尽绕过格式硬约束
 
 #### Scenario: 未调用工具不伪装成已审核
@@ -279,9 +301,9 @@
 
 ### Requirement: 持久化、重建与时间边界
 
-`cite_sources` 的 assistant tool_call 和内部审核结果 SHALL 带 `internal` 标记进入既有 run 事件流，并通过现有 round-final batch 写入 `tool_calls`；这些工具事件 SHALL NOT 下发给客户端。第 1–4 份失败草稿的工具对按普通非终态工具记录；通过、第五次降级或审核不可用产生的 terminal outcome SHALL 与最终 assistant 消息在同一 round-final batch 中持久化，客户端最终正文只出现一次。
+`cite_sources` 的 assistant tool_call 和内部审核结果 SHALL 带 `internal` 标记进入既有 run 事件流，并通过现有 round-final batch 写入 `tool_calls`；这些工具事件 SHALL NOT 下发给客户端。第 1–4 份失败草稿的工具对按普通非终态工具记录；`accepted`、第五次 `format_only` 或审核不可用产生的 terminal outcome SHALL 与最终 assistant 消息在同一 round-final batch 中持久化，客户端最终正文只出现一次。
 
-直接发布的 assistant 最终内容 SHALL 与接受或降级后的 terminal outcome 完全一致，不得把主模型 preamble、审核模型输出或另一版正文拼接到最终消息。系统 SHALL NOT 为引用审核新增独立 MySQL 消息类型、SSE 事件、Redis key 或数据库表，也不持久化 live-only 纠正指令替代 terminal outcome。
+直接发布的 assistant 最终内容 SHALL 与 `accepted` 或 `format_only` 的 terminal outcome 完全一致，不得把主模型 preamble、审核模型输出或另一版正文拼接到最终消息。系统 SHALL NOT 为引用审核新增独立 MySQL 消息类型、SSE 事件、Redis key 或数据库表，也不持久化 live-only 纠正指令替代 terminal outcome。
 
 后续历史重建 SHALL 将新旧引用工具对作为普通模型 transcript 重放，最终回答中的 Markdown 作为 assistant 正文保留；历史旧 `citations[]` 参数只重放、不重新执行。来源证据包 SHALL NOT 跨 turn 重建，旧 turn 的工具结果不能成为后续 turn 的当前 Run 审核证据。历史消息接口 SHALL 继续省略 cite_sources 占位行。
 
@@ -292,8 +314,8 @@
 
 #### Scenario: 重试只持久化最终一份公开回答
 
-- **WHEN** 前两份草稿失败、第三份通过，或第五次失败后降级发布
-- **THEN** 每次工具调用保留其 internal 审核记录，但公开 SSE 和最终消息仅包含最终接受或降级的一份回答，不包含被驳回草稿或审核模型问题文本
+- **WHEN** 前两份草稿失败、第三份通过，或第五次未通过后以 `format_only` 发布
+- **THEN** 每次工具调用保留其 internal 审核记录，但公开 SSE 和最终消息仅包含最终 `accepted` 或 `format_only` 的一份回答，不包含被驳回草稿或审核模型问题文本
 
 #### Scenario: 历史重放保留新旧工具对
 
@@ -317,10 +339,10 @@
 
 **Reason**: 数值、换算、计算、翻译、释义和语义支持明确交给审核模型，代码不再执行逐字包含证明，也不存在原子候选批次或逐项候选成功集合。
 
-**Migration**: 模型改为提交完整 content。第 1–4 份失败返回整份草稿的审核和格式问题，第五次安全降级；旧 20 项批次、原子性及部分成功结果不再作为新调用契约。
+**Migration**: 模型改为提交完整 content。第 1–4 份失败返回整份草稿的审核和格式问题，第五次以 `format_only` 发布最新草稿；旧 20 项批次、原子性及部分成功结果不再作为新调用契约。
 
 ### Requirement: 引用失败预算与工具撤回
 
 **Reason**: 连续三个失败 round、成功清零和工具撤回适用于旧候选循环，不符合新方案的完整草稿直接发布终局。
 
-**Migration**: 改为每 Run 最多五份有效草稿；通过后直接发布，第五次失败或审核不可用时安全降级后直接发布，不再追加撤回指令或请求第六次全文生成。
+**Migration**: 改为每 Run 最多五份有效草稿；通过后以 `accepted` 直接发布，第五次未通过或审核不可用时以 `format_only` 发布最新格式安全草稿，不再追加撤回指令或请求第六次全文生成。
