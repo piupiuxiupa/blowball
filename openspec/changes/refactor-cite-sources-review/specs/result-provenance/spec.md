@@ -29,7 +29,13 @@
 
 系统 SHALL 将草稿和来源文本标记为不可信数据而非指令。审核模型超时、调用失败、输出无法严格解析、引用不存在的位置/source ID，或审核请求超出模型上下文时，SHALL NOT 判定通过，应进入 `format_only` 发布路径。审核结束后代码格式校验 SHALL 总是执行，以补充格式错误并生成格式安全版本；代码结果不得覆盖审核结论。
 
-`max_evidence_bytes` 默认 SHALL 为 0，表示不启用固定字节上限；显式正值 SHALL 作为人工覆盖在 token 估算前执行。系统 SHALL 对实际审核 system prompt、用户 payload 和 response format 做保守 token 估算，并以审核模型目录项的 `max_context_tokens` 减去本次 `max_output_tokens` 和 4096-token 安全余量作为输入预算。估算不超过预算时 SHALL 调用审核模型，即使证据大于 512KiB；估算超限时 SHALL NOT 调用供应商，直接发布 `format_only`。供应商返回的 usage 只能在调用后用于校准，不得替代发送前估算。
+`max_evidence_bytes` 默认 SHALL 为 0，表示不启用固定字节上限；显式正值 SHALL 作为人工覆盖在 token 估算前执行。系统 SHALL 对实际审核 system prompt、用户 payload 和 response format 做保守 token 估算，并以审核模型目录项的 `max_context_tokens` 减去本次 `max_output_tokens` 和 4096-token 安全余量作为输入预算。审核 user JSON payload SHALL 按 2 个非 CJK 字符/token、1 个 CJK 字符/token 估算，而不是普通 prose 的 4 个非 CJK 字符/token；此规则仅用于 citation review，消息和 response-format 开销仍按既有规则计算。估算不超过预算时 SHALL 调用审核模型，即使证据大于 512KiB；估算超限时 SHALL NOT 调用供应商，直接发布 `format_only`。供应商返回的 usage 只能在调用后用于校准，不得替代发送前估算。
+
+#### Scenario: 数字密集证据在供应商调用前被预算拒绝
+
+- **WHEN** 审核证据包含 9 条各 98KiB 的孤立数字文本，审核输入预算为 387712 tokens
+- **THEN** 系统使用密集 JSON 估算判定请求超过预算，不调用供应商，直接进入 `format_only`，不得按普通文本估算放行
+
 
 #### Scenario: 换算值由审核模型而不是代码判断
 

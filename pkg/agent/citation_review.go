@@ -112,17 +112,20 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 	if len(request.Draft) > cfg.MaxDraftBytes {
 		return CitationReviewResult{}, fmt.Errorf("agent: citation review draft exceeds %d bytes", cfg.MaxDraftBytes)
 	}
-	evidenceJSON, err := json.Marshal(request.Evidence)
-	if err != nil {
-		return CitationReviewResult{}, fmt.Errorf("agent: encode citation review evidence: %w", err)
-	}
-	if cfg.MaxEvidenceBytes > 0 && len(evidenceJSON) > cfg.MaxEvidenceBytes {
-		return CitationReviewResult{}, fmt.Errorf("agent: citation review evidence exceeds %d bytes", cfg.MaxEvidenceBytes)
+	if cfg.MaxEvidenceBytes > 0 {
+		evidenceJSON, err := json.Marshal(request.Evidence)
+		if err != nil {
+			return CitationReviewResult{}, fmt.Errorf("agent: encode citation review evidence: %w", err)
+		}
+		if len(evidenceJSON) > cfg.MaxEvidenceBytes {
+			return CitationReviewResult{}, fmt.Errorf("agent: citation review evidence exceeds %d bytes", cfg.MaxEvidenceBytes)
+		}
 	}
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return CitationReviewResult{}, fmt.Errorf("agent: encode citation review request: %w", err)
 	}
+	userPayload := string(payload)
 
 	maxOutputTokens := cfg.MaxOutputTokens
 	if r.entry.MaxCompletionTokens > 0 {
@@ -132,7 +135,7 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 		Model: r.entry.Name,
 		Messages: []Message{
 			{Role: "system", Content: citationReviewSystemPrompt},
-			{Role: "user", Content: string(payload)},
+			{Role: "user", Content: userPayload},
 		},
 		MaxCompletionTokens: maxOutputTokens,
 		ResponseFormat:      json.RawMessage(citationReviewResponseFormat),
@@ -146,7 +149,10 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 		if !budget.Valid() {
 			return CitationReviewResult{}, errors.New("agent: citation review has no usable context budget")
 		}
-		estimate := EstimateRenderedRequest("", req.Messages, req.ResponseFormat)
+		// Estimate the system message and response format normally, then charge
+		// the structured user payload once at the dense JSON rate.
+		estimate := EstimateRenderedRequest("", req.Messages[:1], req.ResponseFormat)
+		estimate.Tokens += messageEnvelopeTokens + estimateContextJSONContent(userPayload)
 		if estimate.Tokens > budget.InputTokens {
 			return CitationReviewResult{}, fmt.Errorf("agent: citation review request exceeds context budget: estimated %d tokens, budget %d", estimate.Tokens, budget.InputTokens)
 		}
@@ -268,12 +274,14 @@ func (l *sourceLedger) reviewEvidence(maxBytes int) ([]citationEvidence, error) 
 		}
 	}
 	l.mu.RUnlock()
-	encoded, err := json.Marshal(evidence)
-	if err != nil {
-		return nil, fmt.Errorf("agent: encode citation evidence: %w", err)
-	}
-	if maxBytes > 0 && len(encoded) > maxBytes {
-		return nil, fmt.Errorf("agent: citation evidence exceeds %d bytes", maxBytes)
+	if maxBytes > 0 {
+		encoded, err := json.Marshal(evidence)
+		if err != nil {
+			return nil, fmt.Errorf("agent: encode citation evidence: %w", err)
+		}
+		if len(encoded) > maxBytes {
+			return nil, fmt.Errorf("agent: citation evidence exceeds %d bytes", maxBytes)
+		}
 	}
 	return evidence, nil
 }

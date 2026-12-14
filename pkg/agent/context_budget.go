@@ -203,7 +203,7 @@ func EstimateRequestOverBudget(system string, msgs []Message, tools []byte, budg
 func estimateMessages(msgs []Message) int {
 	total := 0
 	for _, m := range msgs {
-		total += 8 // message envelope / role / protocol markers
+		total += messageEnvelopeTokens // message envelope / role / protocol markers
 		if m.Role == "tool" {
 			total += estimateJSONContent(m.Content)
 		} else {
@@ -267,21 +267,36 @@ func estimateJSONContent(s string) int {
 }
 
 func estimateDenseContent(s string) int {
+	return estimateDenseContentAtRate(s, jsonToolEnvelopeDensityDivisor)
+}
+
+const (
+	contextJSONDensityDivisor = 2
+	messageEnvelopeTokens     = 8
+)
+
+// estimateContextJSONContent charges structured JSON whose numbers and
+// punctuation can tokenize denser than ordinary tool envelopes.
+func estimateContextJSONContent(s string) int {
+	return estimateDenseContentAtRate(s, contextJSONDensityDivisor)
+}
+
+func estimateDenseContentAtRate(s string, densityDivisor int) int {
 	if s == "" {
 		return 0
 	}
-	runes := []rune(s)
-	cjk := 0
-	for _, r := range runes {
+	cjk, other := 0, 0
+	for _, r := range s {
 		if unicode.Is(unicode.Han, r) ||
 			unicode.Is(unicode.Hiragana, r) ||
 			unicode.Is(unicode.Katakana, r) ||
 			unicode.Is(unicode.Hangul, r) {
 			cjk++
+		} else {
+			other++
 		}
 	}
-	other := len(runes) - cjk
-	return cjk + (other+jsonToolEnvelopeDensityDivisor-1)/jsonToolEnvelopeDensityDivisor
+	return cjk + (other+densityDivisor-1)/densityDivisor
 }
 
 func estimateToolDescriptor(raw []byte) int {

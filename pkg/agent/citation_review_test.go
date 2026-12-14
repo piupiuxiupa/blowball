@@ -272,6 +272,24 @@ func TestCitationReviewerContextBudget(t *testing.T) {
 	}
 }
 
+func TestCitationReviewerContextBudgetRejectsNumericDenseEvidence(t *testing.T) {
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "numeric-window", Display: "Numeric Window", MaxContextTokens: 400000, MaxCompletionTokens: 8192,
+	}}, modelcatalog.Settings{DefaultModel: "numeric-window"})
+	evidence := make([]citationEvidence, 9)
+	for i := range evidence {
+		evidence[i] = citationEvidence{SourceID: "call-numeric", Texts: []string{strings.Repeat("1,", 49*1024)}}
+	}
+	client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":[],"issues":[]}`})
+	reviewer, err := NewCitationReviewer(client, snapshot, config.CitationReviewConfig{})
+	require.NoError(t, err)
+	_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: "answer", Evidence: evidence})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeds context budget")
+	assert.Contains(t, err.Error(), "budget 387712")
+	assert.Zero(t, client.requestCount())
+}
+
 func TestCitationReviewerRejectsTruncatedVerdict(t *testing.T) {
 	client := newFake(fakeResponse{content: `{"approved_link_ids":["link-1"],`, finishReason: "length"})
 	reviewer, err := NewCitationReviewer(client, webfetchTestSnapshot(t), config.CitationReviewConfig{})
@@ -292,6 +310,43 @@ func TestCitationReviewerUsesCatalogOutputCeiling(t *testing.T) {
 	_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: "answer"})
 	require.NoError(t, err)
 	assert.Equal(t, 4096, client.lastRequest().MaxCompletionTokens)
+}
+
+func BenchmarkCitationReviewerEvidencePreflight(b *testing.B) {
+	snapshot := modelcatalogtest.New(b, []modelcatalog.Entry{{
+		Name: "limited", Display: "Limited", MaxContextTokens: 10000, MaxCompletionTokens: 4096,
+	}}, modelcatalog.Settings{DefaultModel: "limited"})
+	ledger := &sourceLedger{records: make([]provenanceSourceRecord, 96)}
+	for i := range ledger.records {
+		ledger.records[i] = provenanceSourceRecord{toolCallID: "call-benchmark", texts: []string{strings.Repeat("1234567890", 10*1024)}}
+	}
+	for _, tt := range []struct {
+		name string
+		cfg  config.CitationReviewConfig
+	}{
+		{name: "unlimited", cfg: config.CitationReviewConfig{}},
+		{name: "byte_cap_reject", cfg: config.CitationReviewConfig{MaxEvidenceBytes: 1}},
+	} {
+		b.Run(tt.name, func(b *testing.B) {
+			client := newFake()
+			reviewer, err := NewCitationReviewer(client, snapshot, tt.cfg)
+			require.NoError(b, err)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				evidence, err := ledger.reviewEvidence(tt.cfg.MaxEvidenceBytes)
+				if err == nil {
+					_, err = reviewer.Review(b.Context(), CitationReviewRequest{Draft: "answer", Evidence: evidence})
+				}
+				if err == nil {
+					b.Fatal("expected preflight rejection")
+				}
+			}
+			if client.requestCount() != 0 {
+				b.Fatal("preflight benchmark must not call the LLM")
+			}
+		})
+	}
 }
 
 func TestSourceLedgerReviewEvidenceSnapshot(t *testing.T) {

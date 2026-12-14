@@ -52,6 +52,11 @@ func TestEstimateDenseTextTokens_conservativeForMixedTranscript(t *testing.T) {
 	assert.Greater(t, dense, generic)
 }
 
+func TestEstimateContextJSONContent_numericDensity(t *testing.T) {
+	assert.Equal(t, 50, estimateContextJSONContent(strings.Repeat("1,", 50)))
+	assert.Equal(t, 3, estimateContextJSONContent("数字,"))
+}
+
 func TestEstimateRenderedRequest_countsToolsAndImages(t *testing.T) {
 	msgs := []Message{
 		{Role: "user", Content: "hello"},

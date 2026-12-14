@@ -281,3 +281,34 @@ Run `make test`, `make lint`, `openspec validate --all --strict --no-interactive
 - [x] **8.5 Inspect and commit the scoped change**
 
 Verify only citation-review configuration/adapter code, focused tests, example configuration, and this active change are included. Commit as `feat(agent): configure citation review effort` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.
+
+### Task 9: Harden citation review preflight (P2CR-06, P2CR-07)
+
+**Files:**
+- Modify: `pkg/agent/context_budget.go`, `pkg/agent/citation_review.go`
+- Test: `pkg/agent/context_budget_test.go`, `pkg/agent/citation_review_test.go`
+- Modify: `openspec/changes/refactor-cite-sources-review/design.md`, `specs/result-provenance/spec.md`, `tasks.md`
+
+**Interfaces:**
+- Produces `estimateContextJSONContent(string) int`, charging valid structured request JSON at 2 non-CJK runes/token and 1 CJK rune/token without changing the shared prose/tool estimators.
+- When `MaxEvidenceBytes == 0`, `reviewEvidence` and `Review` perform no independent evidence JSON encoding; only the complete request is marshaled.
+
+- [x] **9.1 Add dense-budget regressions and an evidence-preflight allocation benchmark**
+
+Pin the 2-rune numeric estimate, reproduce 9 × 98KiB isolated-digit evidence against a 387712-token input budget, and assert rejection before any LLM call. Add a 96 × 100KiB benchmark comparing unlimited evidence with explicit-byte-cap rejection. Preserve the existing >512KiB ordinary-evidence acceptance case.
+
+- [x] **9.2 Implement scoped dense estimation and eliminate unconditional evidence encodings**
+
+Re-rate only the citation-review user JSON while retaining existing request overhead. Guard both independent evidence marshals on a positive byte cap and keep actual request encoding unchanged. Do not add a tokenizer dependency or change main-turn estimation. Write all implementation and test code before running tests, per repository policy.
+
+- [x] **9.3 Run focused tests and the allocation benchmark**
+
+Run `gofmt` on changed Go files, `go test ./pkg/agent/ ./pkg/config/`, and `go test ./pkg/agent/ -run "^$" -bench BenchmarkCitationReviewerEvidencePreflight -benchmem -benchtime=3x`. Expected: tests pass; the benchmark records allocations for both paths and no benchmark performs an LLM call.
+
+- [x] **9.4 Run repository and specification gates**
+
+Run `make test`, `make lint`, `openspec validate --all --strict --no-interactive`, and `git diff --check` sequentially without concurrent heavy loads. Expected: all exit 0.
+
+- [x] **9.5 Inspect and commit the scoped preflight change**
+
+Verify only citation-review preflight code, focused tests/benchmark, and this active change are included. Commit as `fix(agent): harden citation review preflight` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer.
