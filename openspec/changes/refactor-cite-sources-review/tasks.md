@@ -312,3 +312,33 @@ Run `make test`, `make lint`, `openspec validate --all --strict --no-interactive
 - [x] **9.5 Inspect and commit the scoped preflight change**
 
 Verify only citation-review preflight code, focused tests/benchmark, and this active change are included. Commit as `fix(agent): harden citation review preflight` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer.
+
+### Task 10: Resolve CR-06 round 2 numeric-punctuation underestimation
+
+**Files:**
+- Modify: `pkg/agent/context_budget.go`
+- Test: `pkg/agent/context_budget_test.go`, `pkg/agent/citation_review_test.go`
+- Modify: `openspec/changes/refactor-cite-sources-review/design.md`, `specs/result-provenance/spec.md`, `tasks.md`
+
+**Interfaces:**
+- `estimateContextJSONContent(string) int` charges CJK runes, digits, Unicode punctuation, and Unicode symbols at 1 rune/token; all other non-CJK runes remain at 2 runes/token.
+
+- [x] **10.1 Add CR-06 round 2 regressions**
+
+Retain the 9 × 98KiB case and add 6 × 98000-byte repeated `7,` evidence against the 387712-token budget. Assert both reject before any LLM call. Pin digit/punctuation/symbol and ordinary-letter estimates without adding a tokenizer dependency.
+
+- [x] **10.2 Implement character-class dense estimation**
+
+Replace the flat non-CJK divisor in the citation-review-only estimator with per-rune classes: CJK, digits, Unicode punctuation, and Unicode symbols cost 1; other non-CJK runes cost 1/2. Keep the shared prose/tool estimators and production request encoding unchanged. Write all implementation and test code before running tests.
+
+- [x] **10.3 Run focused verification**
+
+Run `gofmt` on changed Go files, `go test ./pkg/agent/ ./pkg/config/`, and the existing citation-review preflight benchmark. Expected: tests pass and no benchmark invokes an LLM.
+
+- [x] **10.4 Run repository and specification gates**
+
+Run `make test`, `make lint`, `openspec validate --all --strict --no-interactive`, and `git diff --check` sequentially without concurrent heavy loads. Expected: all exit 0.
+
+- [x] **10.5 Inspect and commit the scoped CR-06 round 2 fix**
+
+Commit as `fix(agent): charge dense citation runes conservatively` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer. Preserve the CR-06 issue identity and round history; do not reset its counter.

@@ -276,18 +276,30 @@ func TestCitationReviewerContextBudgetRejectsNumericDenseEvidence(t *testing.T) 
 	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
 		Name: "numeric-window", Display: "Numeric Window", MaxContextTokens: 400000, MaxCompletionTokens: 8192,
 	}}, modelcatalog.Settings{DefaultModel: "numeric-window"})
-	evidence := make([]citationEvidence, 9)
-	for i := range evidence {
-		evidence[i] = citationEvidence{SourceID: "call-numeric", Texts: []string{strings.Repeat("1,", 49*1024)}}
+	tests := []struct {
+		name    string
+		sources int
+		text    string
+	}{
+		{name: "nine 98KiB records", sources: 9, text: strings.Repeat("1,", 49*1024)},
+		{name: "six 98000 byte digit comma records", sources: 6, text: strings.Repeat("7,", 49000)},
 	}
-	client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":[],"issues":[]}`})
-	reviewer, err := NewCitationReviewer(client, snapshot, config.CitationReviewConfig{})
-	require.NoError(t, err)
-	_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: "answer", Evidence: evidence})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exceeds context budget")
-	assert.Contains(t, err.Error(), "budget 387712")
-	assert.Zero(t, client.requestCount())
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			evidence := make([]citationEvidence, tt.sources)
+			for i := range evidence {
+				evidence[i] = citationEvidence{SourceID: "call-numeric", Texts: []string{tt.text}}
+			}
+			client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":[],"issues":[]}`})
+			reviewer, err := NewCitationReviewer(client, snapshot, config.CitationReviewConfig{})
+			require.NoError(t, err)
+			_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: "answer", Evidence: evidence})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "exceeds context budget")
+			assert.Contains(t, err.Error(), "budget 387712")
+			assert.Zero(t, client.requestCount())
+		})
+	}
 }
 
 func TestCitationReviewerRejectsTruncatedVerdict(t *testing.T) {

@@ -275,10 +275,24 @@ const (
 	messageEnvelopeTokens     = 8
 )
 
-// estimateContextJSONContent charges structured JSON whose numbers and
-// punctuation can tokenize denser than ordinary tool envelopes.
+// estimateContextJSONContent charges digits, punctuation, and symbols at one
+// rune per token because structured JSON can split them into separate tokens.
 func estimateContextJSONContent(s string) int {
-	return estimateDenseContentAtRate(s, contextJSONDensityDivisor)
+	cjk, dense, other := 0, 0, 0
+	for _, r := range s {
+		switch {
+		case unicode.Is(unicode.Han, r) ||
+			unicode.Is(unicode.Hiragana, r) ||
+			unicode.Is(unicode.Katakana, r) ||
+			unicode.Is(unicode.Hangul, r):
+			cjk++
+		case unicode.IsDigit(r) || unicode.IsPunct(r) || unicode.IsSymbol(r):
+			dense++
+		default:
+			other++
+		}
+	}
+	return cjk + dense + (other+contextJSONDensityDivisor-1)/contextJSONDensityDivisor
 }
 
 func estimateDenseContentAtRate(s string, densityDivisor int) int {

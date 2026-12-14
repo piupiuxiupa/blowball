@@ -50,7 +50,7 @@
 
 不查询 MySQL `tool_calls`、应用日志或远端来源来“补全”证据。这样审核模型与主模型面对同一份实际返回内容，且不会引入跨 Run 数据、认证 header 或其他敏感配置。代码只序列化证据供审核模型使用，不利用它判断候选来源是否存在；来源真实性、当前 Run 归属和具体结果支持均由审核模型判断。
 
-证据包使用稳定 source ID。默认不再以固定字节数限制完整证据，而是在构造实际审核请求后，使用现有 `EstimateRenderedRequest` 对审核 system prompt、用户 payload 和 response format 做保守 token 估算。审核 user payload 是包含嵌套工具 JSON 的结构化数据，不能按普通 prose 的 4 个非 CJK 字符/token 估算；在保留既有消息和 response-format 开销的同时，该 payload 按 2 个非 CJK 字符/token、1 个 CJK 字符/token 重新估算，避免孤立数字和符号密集证据被低估。此规则仅用于 citation review，不引入模型特定 tokenizer，也不改变主对话和其他工具的估算。可用输入预算由审核模型目录项的 `max_context_tokens` 减去本次 `max_output_tokens` 和既有 4096-token 安全余量得到；估算可放下时才调用审核模型，估算超限则按审核不可用进入 D7 的 `format_only` 路径。供应商返回的 usage 只能在调用后用于校准，不能替代发送前估算。
+证据包使用稳定 source ID。默认不再以固定字节数限制完整证据，而是在构造实际审核请求后，使用现有 `EstimateRenderedRequest` 对审核 system prompt、用户 payload 和 response format 做保守 token 估算。审核 user payload 是包含嵌套工具 JSON 的结构化数据，不能按普通 prose 的 4 个非 CJK 字符/token 估算；在保留既有消息和 response-format 开销的同时，该 payload 按字符类别重新估算：CJK 字符按 1 字符/token，数字、Unicode 标点和 Unicode 符号按 1 字符/token，其余非 CJK 字符按 2 字符/token。数字与标点交替时不能继续使用统一的 2 字符/token 倍率，否则 `7,` 重复证据仍会被低估；普通英文和空格不因全字符 1-token 上限而被过度拒绝。此规则仅用于 citation review，不引入模型特定 tokenizer，也不改变主对话和其他工具的估算。可用输入预算由审核模型目录项的 `max_context_tokens` 减去本次 `max_output_tokens` 和既有 4096-token 安全余量得到；估算可放下时才调用审核模型，估算超限则按审核不可用进入 D7 的 `format_only` 路径。供应商返回的 usage 只能在调用后用于校准，不能替代发送前估算。
 
 `max_evidence_bytes` 保留为可选人工覆盖，默认 0 表示不启用字节上限；已有显式配置仍在动态估算前生效，迁移时需要删除旧配置中的 524288 才能使用默认 token 预算。只有显式正值上限需要比较字节数时才独立序列化证据；上限为 0 时，`reviewEvidence` 和 `Review` 均不得为字节检查额外编码证据，只保留实际发送所需的完整请求编码。证据无法完整构造或审核输出引用不存在的 source/位置 ID 时，不得宣称完整审核通过，同样进入 `format_only`。
 
