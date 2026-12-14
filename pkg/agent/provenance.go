@@ -139,8 +139,27 @@ func (c *Confucius) dispatchCiteSourcesCall(ctx context.Context, call ToolCall, 
 		approved[id] = true
 	}
 	for _, issue := range review.Issues {
-		if issue.Severity != "info" && issue.LinkID != "" {
+		if issue.Severity == "info" {
+			continue
+		}
+		if issue.LinkID != "" {
 			delete(approved, issue.LinkID)
+			continue
+		}
+		if issue.Excerpt == "" {
+			continue
+		}
+		// A validated excerpt is unique in the draft. Revoke every approved
+		// citation whose source span overlaps the reported range.
+		start := strings.Index(index.Source, issue.Excerpt)
+		if start < 0 {
+			continue
+		}
+		end := start + len(issue.Excerpt)
+		for _, link := range index.Links {
+			if start < link.End && end > link.Start {
+				delete(approved, link.ID)
+			}
 		}
 	}
 

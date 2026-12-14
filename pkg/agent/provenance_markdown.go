@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -280,8 +281,16 @@ func decodeCitationLabel(raw string) (string, error) {
 	return decoded.String(), nil
 }
 
+var markdownCharacterReferencePattern = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]*);`)
+
+// decodeMarkdownCharacterReferences follows CommonMark: named and numeric
+// character references require a semicolon and are decoded exactly once.
+func decodeMarkdownCharacterReferences(raw string) string {
+	return markdownCharacterReferencePattern.ReplaceAllStringFunc(raw, html.UnescapeString)
+}
+
 func canonicalCitationLink(link citationLink, label string) (string, string) {
-	target := html.UnescapeString(link.target)
+	target := decodeMarkdownCharacterReferences(link.target)
 	if target == "" {
 		return "", "citation link target must not be empty"
 	}
@@ -410,7 +419,7 @@ func escapeMarkdownLinkLabel(value string) string {
 
 func escapeMarkdownLinkTarget(value string) string {
 	return strings.NewReplacer(
-		"\\", "%5C", " ", "%20", "(", "%28", ")", "%29", "\t", "%09", "\r", "%0D", "\n", "%0A",
+		"&", "&amp;", "\\", "%5C", " ", "%20", "(", "%28", ")", "%29", "\t", "%09", "\r", "%0D", "\n", "%0A",
 	).Replace(value)
 }
 

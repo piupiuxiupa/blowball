@@ -35,10 +35,44 @@ func TestCitationDraftFormatOnlyDoesNotCheckValuesOrSources(t *testing.T) {
 	assert.Equal(t, "收入 [200亿](anchor_mcp:mcp__unknown__remote%5Fadd)，不是来源逐字文本。", outcome.Normalized)
 }
 
-func TestCitationDraftNormalizesDecodedTarget(t *testing.T) {
-	outcome := validateCitationDraft(indexCitationDraft(`[site](https://example.com/report%282026%29?a=1&amp;b=2)`))
-	require.Empty(t, outcome.Errors)
-	assert.Equal(t, `[site](https://example.com/report%282026%29?a=1&b=2)`, outcome.Normalized)
+func TestCitationDraftNormalizedTargetIsStable(t *testing.T) {
+	tests := []struct {
+		name  string
+		draft string
+		want  string
+	}{
+		{
+			name:  "valid character reference",
+			draft: `[site](https://example.com/report%282026%29?a=1&amp;b=2)`,
+			want:  `[site](https://example.com/report%282026%29?a=1&amp;b=2)`,
+		},
+		{
+			name:  "query parameter without semicolon",
+			draft: `[site](https://example.com/report?show=1&not=0)`,
+			want:  `[site](https://example.com/report?show=1&amp;not=0)`,
+		},
+		{
+			name:  "double encoded dangerous scheme remains inert",
+			draft: `[x](javascript&amp;colon;alert%281%29)`,
+			want:  `[x](javascript&amp;colon;alert%281%29)`,
+		},
+		{
+			name:  "double encoded userinfo remains inert",
+			draft: `[x](https://alice&amp;commat;example.com/a)`,
+			want:  `[x](https://alice&amp;commat;example.com/a)`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			outcome := validateCitationDraft(indexCitationDraft(tt.draft))
+			require.Empty(t, outcome.Errors)
+			assert.Equal(t, tt.want, outcome.Normalized)
+
+			reparsed := validateCitationDraft(indexCitationDraft(outcome.Normalized))
+			require.Empty(t, reparsed.Errors)
+			assert.Equal(t, outcome.Normalized, reparsed.Normalized)
+		})
+	}
 }
 
 func TestCitationDraftFormatErrors(t *testing.T) {

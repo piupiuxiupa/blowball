@@ -66,7 +66,7 @@
 
 代码校验 SHALL 在审核模型之后执行，且 SHALL 仅判断完整 Markdown 中引用及链接样片段的格式、编码和 URL 安全。代码 SHALL 使用全文位置化解析识别 fenced code block、行内代码、链接、图片、嵌套方括号和转义，SHALL NOT 用全局正则把代码示例识别为真实引用或直接替换正文。
 
-`anchor_mcp` 目标 SHALL 符合 `anchor_mcp:mcp__<server>__<tool>`，server/tool 非空、分隔符无歧义且百分号编码合法；server/tool 中原始下划线 SHALL 使用 `%5F` 消除与 `__` 分隔符的歧义。网页引用 SHALL 使用绝对 http(s) URL。链接目标 SHALL 先按 Markdown 语义解码字符实体，再执行安全校验并规范化输出。危险 scheme、URL userinfo、非法编码、会产生额外链接或自动链接的结构 SHALL 被拒绝，错误不得回显凭据。
+`anchor_mcp` 目标 SHALL 符合 `anchor_mcp:mcp__<server>__<tool>`，server/tool 非空、分隔符无歧义且百分号编码合法；server/tool 中原始下划线 SHALL 使用 `%5F` 消除与 `__` 分隔符的歧义。网页引用 SHALL 使用绝对 http(s) URL。链接目标 SHALL 按 CommonMark 规则仅解码带分号的合法字符引用一次，再执行安全校验；重新输出时 SHALL 将 `&` 写为 `&amp;`，保证再次解析得到同一目标。无分号的查询参数 SHALL NOT 按宽松 HTML 规则解码。危险 scheme、URL userinfo、非法编码、会产生额外链接或自动链接的结构 SHALL 被拒绝，错误不得回显凭据。
 
 代码 SHALL NOT 检查 label 是否逐字出现在来源中，不判断数值、精度、单位、计算、换算、翻译或释义，不判断 server/tool/URL 是否存在于台账，不执行 `tool_call_id` 消歧，也不根据台账替换链接目标。安全规范化 SHALL 只处理模型提交的链接 span 和必要转义，保持可读 label 与其他正文不变。
 
@@ -107,13 +107,23 @@
 - **WHEN** 草稿链接用 `javascript&colon;` 表示危险 scheme，或用 `&commat;` 表示 http(s) URL 的 userinfo 分隔符
 - **THEN** 代码先按 Markdown 语义解码目标，再拒绝危险 scheme 或 userinfo；userinfo 错误不回显用户名或密码
 
+#### Scenario: 规范化输出不会二次解码
+
+- **WHEN** 草稿目标包含 `javascript&amp;colon;`，或 http(s) authority 用双重字符引用表示 userinfo 分隔符
+- **THEN** 接受后的规范化输出重新转义 `&`，再次按 Markdown 解析仍得到同一个安全目标，不会二次形成 javascript scheme 或 userinfo
+
+#### Scenario: 无分号查询参数保持原义
+
+- **WHEN** 合法网页引用为 `https://example.com/report?show=1&not=0`
+- **THEN** 代码不把 `&not=0` 当成无分号 HTML 实体改写为 `¬=0`；规范化输出重新转义 `&` 后仍表示原查询参数
+
 ### Requirement: 草稿审核次数与安全降级
 
 系统 SHALL 以当前 Run 为边界，对通过传输契约解析、非空且可进入审核流程的完整草稿累计计数，最多五份，包含第一次。并发提交 SHALL 共享原子计数；部分链接通过、审核通过但格式失败或其他部分成功均 SHALL NOT 清零。非法 JSON、旧参数、空 content、超过传输大小限制或混合工具调用因未形成有效审核草稿而不消耗该预算，并仍受通用 round cap 限制。
 
 第 1–4 份草稿未同时通过审核和格式校验时，工具 SHALL 返回 `attempt`、`remaining`、审核 issues 和格式 errors，要求主模型修改完整草稿后重新提交。第 5 份草稿仍失败时，系统 SHALL 直接发布安全降级后的该草稿，不再请求主模型生成第六次全文。审核模型不可用时不重试审核，直接对当前有效草稿执行安全降级。
 
-降级 SHALL 保留完整正文和用户要求的数据，只保留审核明确认可且代码格式通过的引用。同一链接同时被批准并被阻断性 error issue 定位时，error SHALL 优先，该链接不得进入降级批准集合。其他可解析引用 SHALL 去掉链接结构并保留可读 label；无法安全解析的链接样片段 SHALL 将完整原始 span 转义为不可点击文本，不得只保留 label 或删除同一行后续表格数据，也不得留下可渲染的伪造 `anchor_mcp:`。审核整体不可用时，所有引用均视为未获认可。下一 Run  SHALL 从零开始新的审核预算，不继承上一 Run 的草稿、逐项结论或降级状态。
+降级 SHALL 保留完整正文和用户要求的数据，只保留审核明确认可且代码格式通过的引用。同一链接同时被批准并被阻断性 error issue 定位时，error SHALL 优先，该链接不得进入降级批准集合；issue 使用唯一 excerpt 时，系统 SHALL 将 excerpt 的原文范围映射到与其重叠的链接 span 并撤销对应批准。其他可解析引用 SHALL 去掉链接结构并保留可读 label；无法安全解析的链接样片段 SHALL 将完整原始 span 转义为不可点击文本，不得只保留 label 或删除同一行后续表格数据，也不得留下可渲染的伪造 `anchor_mcp:`。审核整体不可用时，所有引用均视为未获认可。下一 Run  SHALL 从零开始新的审核预算，不继承上一 Run 的草稿、逐项结论或降级状态。
 
 #### Scenario: 前四次失败允许修改完整草稿
 
@@ -127,7 +137,7 @@
 
 #### Scenario: 矛盾审核结论在第五次降级时以 error 为准
 
-- **WHEN** 第 5 份草稿的审核结果同时批准 link-1，并对 link-1 返回 numeric_mismatch/error，同时另一个 link-2 已获批准且无阻断问题
+- **WHEN** 第 5 份草稿的审核结果同时批准 link-1，并通过 LinkID 或落在该链接 span 内的唯一 excerpt 对它返回 numeric_mismatch/error，同时另一个 link-2 已获批准且无阻断问题
 - **THEN** 降级结果剔除 link-1 的链接结构但保留其 label 和完整正文，link-2 在格式通过时保留
 
 #### Scenario: 畸形链接降级不删除后续表格数据

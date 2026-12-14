@@ -144,3 +144,17 @@ Decode Markdown character references before target validation and normalization;
 - [x] **4.7.3 Run repository checks and commit**
 
 Run focused agent tests, `make test`, `make lint`, strict OpenSpec validation, and `git diff --check`; inspect the scoped diff and commit as `fix(agent): harden citation terminal handling` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.
+
+### 4.8 Resolve second-round CR-01/CR-03 and new CR-05 findings
+
+- [x] **4.8.1 Add normalization-stability and excerpt regressions**
+
+Reparse every accepted target to prove byte-stable normalization, cover double-encoded scheme/userinfo and the valid no-semicolon `&not=0` query parameter, and table-test fifth-draft blocking errors located by LinkID or unique excerpt.
+
+- [x] **4.8.2 Apply the scoped follow-up fixes**
+
+Decode only semicolon-terminated CommonMark character references exactly once, escape `&` as `&amp;` when regenerating targets, and revoke degraded approvals for citation spans overlapping a blocking excerpt.
+
+- [x] **4.8.3 Run repository checks and commit**
+
+Run focused agent tests, `make test`, `make lint`, strict OpenSpec validation, and `git diff --check`; inspect the scoped diff and commit as `fix(agent): resolve citation review follow-ups` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.

@@ -295,21 +295,35 @@ func TestDispatchCiteSourcesFifthDraftDegrades(t *testing.T) {
 }
 
 func TestDispatchCiteSourcesFifthDraftDropsApprovedLinkWithError(t *testing.T) {
-	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
-		Pass:            false,
-		ApprovedLinkIDs: []string{"link-1", "link-2"},
-		Issues: []CitationReviewIssue{{
-			LinkID: "link-1", Kind: "numeric_mismatch", Reason: "value is wrong", Severity: "error",
-		}},
-	}}}
-	confucius := newCitationDispatchConfucius(reviewer)
-	confucius.citationAttempts.Store(4)
-	draft := "[wrong](https://example.com/wrong) and [good](https://example.com/good)"
-	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`), &recordingHub{}, true)
+	for _, tt := range []struct {
+		name  string
+		issue CitationReviewIssue
+	}{
+		{
+			name:  "link ID",
+			issue: CitationReviewIssue{LinkID: "link-1", Kind: "numeric_mismatch", Reason: "value is wrong", Severity: "error"},
+		},
+		{
+			name:  "unique excerpt",
+			issue: CitationReviewIssue{Excerpt: "201", Kind: "numeric_mismatch", Reason: "value is wrong", Severity: "error"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
+				Pass:            false,
+				ApprovedLinkIDs: []string{"link-1", "link-2"},
+				Issues:          []CitationReviewIssue{tt.issue},
+			}}}
+			confucius := newCitationDispatchConfucius(reviewer)
+			confucius.citationAttempts.Store(4)
+			draft := "[201](https://example.com/value) and [good](https://example.com/good)"
+			result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`), &recordingHub{}, true)
 
-	assert.True(t, result.isError)
-	assert.Equal(t, "wrong and [good](https://example.com/good)", result.terminalContent)
-	assert.Equal(t, "degraded", decodeCitationDraftResult(t, result.content).Status)
+			assert.True(t, result.isError)
+			assert.Equal(t, "201 and [good](https://example.com/good)", result.terminalContent)
+			assert.Equal(t, "degraded", decodeCitationDraftResult(t, result.content).Status)
+		})
+	}
 }
 
 func TestDispatchCiteSourcesReviewUnavailableDegradesImmediately(t *testing.T) {
