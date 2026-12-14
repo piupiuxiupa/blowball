@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	goldmarkutil "github.com/yuin/goldmark/util"
 )
 
 const anchorMCPPrefix = "anchor_mcp:mcp__"
@@ -285,8 +287,18 @@ var markdownCharacterReferencePattern = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX
 
 // decodeMarkdownCharacterReferences follows CommonMark: named and numeric
 // character references require a semicolon and are decoded exactly once.
+// Unknown entity names remain literal instead of decoding a valid prefix.
 func decodeMarkdownCharacterReferences(raw string) string {
-	return markdownCharacterReferencePattern.ReplaceAllStringFunc(raw, html.UnescapeString)
+	return markdownCharacterReferencePattern.ReplaceAllStringFunc(raw, func(reference string) string {
+		if reference[1] == '#' {
+			return html.UnescapeString(reference)
+		}
+		entity, ok := goldmarkutil.LookUpHTML5EntityByName(reference[1 : len(reference)-1])
+		if !ok {
+			return reference
+		}
+		return string(entity.Characters)
+	})
 }
 
 func canonicalCitationLink(link citationLink, label string) (string, string) {

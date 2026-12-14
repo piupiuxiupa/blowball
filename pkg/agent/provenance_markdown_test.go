@@ -52,6 +52,21 @@ func TestCitationDraftNormalizedTargetIsStable(t *testing.T) {
 			want:  `[site](https://example.com/report?show=1&amp;not=0)`,
 		},
 		{
+			name:  "unknown entity with valid prefix remains literal",
+			draft: `[site](https://example.com/reports/&notit;.html)`,
+			want:  `[site](https://example.com/reports/&amp;notit;.html)`,
+		},
+		{
+			name:  "unknown entity with copy prefix remains literal",
+			draft: `[site](https://example.com/&copycat;)`,
+			want:  `[site](https://example.com/&amp;copycat;)`,
+		},
+		{
+			name:  "complete entity name is decoded",
+			draft: `[site](https://example.com/&notin;)`,
+			want:  `[site](https://example.com/∉)`,
+		},
+		{
 			name:  "double encoded dangerous scheme remains inert",
 			draft: `[x](javascript&amp;colon;alert%281%29)`,
 			want:  `[x](javascript&amp;colon;alert%281%29)`,

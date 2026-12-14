@@ -158,3 +158,17 @@ Decode only semicolon-terminated CommonMark character references exactly once, e
 - [x] **4.8.3 Run repository checks and commit**
 
 Run focused agent tests, `make test`, `make lint`, strict OpenSpec validation, and `git diff --check`; inspect the scoped diff and commit as `fix(agent): resolve citation review follow-ups` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.
+
+### 4.9 Resolve second-round CR-05 entity-prefix decoding
+
+- [x] **4.9.1 Add exact-name entity regressions**
+
+Cover unknown `&notit;` and `&copycat;` names whose prefixes are valid entities, contrast them with complete `&notin;`, and retain the reparse-stability assertions.
+
+- [x] **4.9.2 Require full HTML5 entity-name matches**
+
+Use the pinned Goldmark HTML5 entity lookup for named references, preserve unknown names literally, and keep standard numeric-reference decoding and output `&` escaping unchanged.
+
+- [x] **4.9.3 Run repository checks and commit**
+
+Run focused agent tests, `make test`, `make lint`, strict OpenSpec validation, and `git diff --check`; inspect the scoped diff and commit as `fix(agent): match citation entities exactly` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.

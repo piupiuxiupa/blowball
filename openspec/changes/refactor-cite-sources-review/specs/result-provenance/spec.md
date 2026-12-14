@@ -66,7 +66,7 @@
 
 代码校验 SHALL 在审核模型之后执行，且 SHALL 仅判断完整 Markdown 中引用及链接样片段的格式、编码和 URL 安全。代码 SHALL 使用全文位置化解析识别 fenced code block、行内代码、链接、图片、嵌套方括号和转义，SHALL NOT 用全局正则把代码示例识别为真实引用或直接替换正文。
 
-`anchor_mcp` 目标 SHALL 符合 `anchor_mcp:mcp__<server>__<tool>`，server/tool 非空、分隔符无歧义且百分号编码合法；server/tool 中原始下划线 SHALL 使用 `%5F` 消除与 `__` 分隔符的歧义。网页引用 SHALL 使用绝对 http(s) URL。链接目标 SHALL 按 CommonMark 规则仅解码带分号的合法字符引用一次，再执行安全校验；重新输出时 SHALL 将 `&` 写为 `&amp;`，保证再次解析得到同一目标。无分号的查询参数 SHALL NOT 按宽松 HTML 规则解码。危险 scheme、URL userinfo、非法编码、会产生额外链接或自动链接的结构 SHALL 被拒绝，错误不得回显凭据。
+`anchor_mcp` 目标 SHALL 符合 `anchor_mcp:mcp__<server>__<tool>`，server/tool 非空、分隔符无歧义且百分号编码合法；server/tool 中原始下划线 SHALL 使用 `%5F` 消除与 `__` 分隔符的歧义。网页引用 SHALL 使用绝对 http(s) URL。链接目标 SHALL 按 CommonMark 规则仅解码带分号的合法字符引用一次，命名引用必须与 HTML5 实体表完整名称匹配，未知名称保持字面量，不得按其中的合法前缀解码；随后再执行安全校验。重新输出时 SHALL 将 `&` 写为 `&amp;`，保证再次解析得到同一目标。无分号的查询参数 SHALL NOT 按宽松 HTML 规则解码。危险 scheme、URL userinfo、非法编码、会产生额外链接或自动链接的结构 SHALL 被拒绝，错误不得回显凭据。
 
 代码 SHALL NOT 检查 label 是否逐字出现在来源中，不判断数值、精度、单位、计算、换算、翻译或释义，不判断 server/tool/URL 是否存在于台账，不执行 `tool_call_id` 消歧，也不根据台账替换链接目标。安全规范化 SHALL 只处理模型提交的链接 span 和必要转义，保持可读 label 与其他正文不变。
 
@@ -116,6 +116,11 @@
 
 - **WHEN** 合法网页引用为 `https://example.com/report?show=1&not=0`
 - **THEN** 代码不把 `&not=0` 当成无分号 HTML 实体改写为 `¬=0`；规范化输出重新转义 `&` 后仍表示原查询参数
+
+#### Scenario: 未知实体名称保持字面量
+
+- **WHEN** 草稿目标包含未知名称 `&notit;` 或 `&copycat;`，其前缀分别是合法实体 `&not;` 或 `&copy;`
+- **THEN** 系统不得改写为 `¬it;` 或 `©cat;`，只有实体表完整匹配的合法名称才解码，规范化输出再次解析后仍表示原资源
 
 ### Requirement: 草稿审核次数与安全降级
 

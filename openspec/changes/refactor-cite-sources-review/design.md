@@ -72,7 +72,7 @@
 - 拒绝 userinfo、危险 scheme、非法编码及会产生额外链接或自动链接的输入；
 - 对链接 span 做安全规范化，保持可读 label 和其余正文不变。
 
-`anchor_mcp` 和 http(s) 目标属于需要审核模型逐项认可的引用；其他安全普通链接（包括 `blowball://workspace` 产物链接）不参与引用认可计数，也不得被格式阶段误删。javascript、data、file 等危险 scheme 仍按安全规则拒绝。链接目标 SHALL 按 CommonMark 规则仅解码带分号的合法字符引用一次，再执行 scheme、userinfo 和结构检查；重新输出时 SHALL 将 `&` 写为 `&amp;`，保证再次解析得到同一目标。无分号的合法查询参数（例如 `&not=0`）不得按宽松 HTML 规则改写，双重编码也不得在规范化后二次形成危险 scheme 或 userinfo。这样全文审核不会破坏既有 artifact 链接。
+`anchor_mcp` 和 http(s) 目标属于需要审核模型逐项认可的引用；其他安全普通链接（包括 `blowball://workspace` 产物链接）不参与引用认可计数，也不得被格式阶段误删。javascript、data、file 等危险 scheme 仍按安全规则拒绝。链接目标 SHALL 按 CommonMark 规则仅解码带分号的合法字符引用一次，命名引用必须与 HTML5 实体表完整名称匹配，未知名称保持字面量，不得按其中的合法前缀解码；随后再执行 scheme、userinfo 和结构检查。重新输出时 SHALL 将 `&` 写为 `&amp;`，保证再次解析得到同一目标。无分号的合法查询参数（例如 `&not=0`）不得按宽松 HTML 规则改写，双重编码也不得在规范化后二次形成危险 scheme 或 userinfo。这样全文审核不会破坏既有 artifact 链接。
 
 代码 SHALL NOT 比较 label 与来源文本，不检查数字、精度、单位、计算、翻译或释义，不判断 server/tool/URL 是否在台账中，也不根据台账重写目标。规范目标来自模型提交并通过格式校验的解析结果，而不是后端确认的真实来源记录。
 
