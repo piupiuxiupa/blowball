@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -294,4 +295,19 @@ func TestSourceLedger_OperatorMCPCanUseBuiltInToolName(t *testing.T) {
 	assert.Equal(t, "docs", evidence[0].MCPServer)
 	assert.Equal(t, webfetch.Name, evidence[0].MCPTool)
 	assert.Equal(t, []string{"MCP evidence 42"}, evidence[0].Texts)
+}
+
+func TestSourceLedgerReviewEvidenceByteLimitOptional(t *testing.T) {
+	ledger := &sourceLedger{records: []provenanceSourceRecord{{
+		toolCallID: "call-large", kind: provenanceTypeMCP, mcpServer: "GilData", mcpTool: "FinGeneralQuery",
+		texts: []string{strings.Repeat("x", 512<<10+1)},
+	}}}
+
+	got, err := ledger.reviewEvidence(0)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+
+	_, err = ledger.reviewEvidence(1024)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeds 1024 bytes")
 }

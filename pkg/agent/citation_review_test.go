@@ -195,6 +195,46 @@ func TestCitationReviewerInputLimits(t *testing.T) {
 	}
 }
 
+func TestCitationReviewerEvidenceByteLimitOptional(t *testing.T) {
+	client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":[],"issues":[]}`})
+	reviewer, err := NewCitationReviewer(client, webfetchTestSnapshot(t), config.CitationReviewConfig{Model: "gpt-5"})
+	require.NoError(t, err)
+	_, err = reviewer.Review(t.Context(), CitationReviewRequest{
+		Draft: "answer",
+		Evidence: []citationEvidence{{
+			SourceID: "call-1", Texts: []string{strings.Repeat("x", 512<<10+1)},
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 1, client.requestCount(), "evidence above 512KiB must be allowed when the reviewer token budget fits")
+}
+
+func TestCitationReviewerContextBudget(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		maxContext    int
+		maxCompletion int
+		draft         string
+		wantError     string
+	}{
+		{name: "estimated request overflows", maxContext: 10000, maxCompletion: 4096, draft: strings.Repeat("x", 12000), wantError: "exceeds context budget"},
+		{name: "output and margin consume window", maxContext: 4096, maxCompletion: 4096, draft: "answer", wantError: "no usable context budget"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+				Name: "limited", Display: "Limited", MaxContextTokens: tt.maxContext, MaxCompletionTokens: tt.maxCompletion,
+			}}, modelcatalog.Settings{DefaultModel: "limited"})
+			client := newFake()
+			reviewer, err := NewCitationReviewer(client, snapshot, config.CitationReviewConfig{})
+			require.NoError(t, err)
+			_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: tt.draft})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantError)
+			assert.Zero(t, client.requestCount())
+		})
+	}
+}
+
 func TestCitationReviewerRejectsTruncatedVerdict(t *testing.T) {
 	client := newFake(fakeResponse{content: `{"approved_link_ids":["link-1"],`, finishReason: "length"})
 	reviewer, err := NewCitationReviewer(client, webfetchTestSnapshot(t), config.CitationReviewConfig{})

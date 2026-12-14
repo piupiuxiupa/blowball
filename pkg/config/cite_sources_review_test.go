@@ -17,7 +17,7 @@ func TestCitationReviewConfigResolve(t *testing.T) {
 		if got.Timeout != DefaultCitationReviewTimeout ||
 			got.MaxOutputTokens != DefaultCitationReviewMaxOutputTokens ||
 			got.MaxDraftBytes != DefaultCitationReviewMaxDraftBytes ||
-			got.MaxEvidenceBytes != DefaultCitationReviewMaxEvidenceBytes {
+			got.MaxEvidenceBytes != 0 {
 			t.Fatalf("Resolve() = %+v, want documented defaults", got)
 		}
 	})

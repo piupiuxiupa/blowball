@@ -318,7 +318,7 @@ tools:
   #   timeout: 120s
   #   max_output_tokens: 8192
   #   max_draft_bytes: 262144
-  #   max_evidence_bytes: 524288
+  #   max_evidence_bytes: 0 # 0 disables the byte cap; positive values override the reviewer token budget precheck.
   # Internet search through a separate Responses-native catalog model.
   # See docs/web-search.md for lifecycle, citation, usage, and rollback boundaries.
   # Enabling registers web_search; each agent still needs web_search in tools:.

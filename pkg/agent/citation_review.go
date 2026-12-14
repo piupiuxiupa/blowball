@@ -107,7 +107,7 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 	if err != nil {
 		return CitationReviewResult{}, fmt.Errorf("agent: encode citation review evidence: %w", err)
 	}
-	if len(evidenceJSON) > cfg.MaxEvidenceBytes {
+	if cfg.MaxEvidenceBytes > 0 && len(evidenceJSON) > cfg.MaxEvidenceBytes {
 		return CitationReviewResult{}, fmt.Errorf("agent: citation review evidence exceeds %d bytes", cfg.MaxEvidenceBytes)
 	}
 	payload, err := json.Marshal(request)
@@ -119,9 +119,6 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 	if r.entry.MaxCompletionTokens > 0 {
 		maxOutputTokens = min(maxOutputTokens, r.entry.MaxCompletionTokens)
 	}
-	reviewCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
-	defer cancel()
-	reviewCtx = sessionlog.WithPurpose(WithAgentName(reviewCtx, "citation_review"), model.SessionLogPurposeCitationReview)
 	req := LLMRequest{
 		Model: r.entry.Name,
 		Messages: []Message{
@@ -135,6 +132,19 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 		req.Thinking = true
 		req.ReasoningEffort = "none"
 	}
+	if r.entry.MaxContextTokens > 0 {
+		budget := NewRequestBudget(r.entry.MaxContextTokens, maxOutputTokens)
+		if !budget.Valid() {
+			return CitationReviewResult{}, errors.New("agent: citation review has no usable context budget")
+		}
+		estimate := EstimateRenderedRequest("", req.Messages, req.ResponseFormat)
+		if estimate.Tokens > budget.InputTokens {
+			return CitationReviewResult{}, fmt.Errorf("agent: citation review request exceeds context budget: estimated %d tokens, budget %d", estimate.Tokens, budget.InputTokens)
+		}
+	}
+	reviewCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	reviewCtx = sessionlog.WithPurpose(WithAgentName(reviewCtx, "citation_review"), model.SessionLogPurposeCitationReview)
 	resp, err := r.llm.StreamChat(reviewCtx, req, nil, nil)
 	if err != nil {
 		return CitationReviewResult{}, fmt.Errorf("agent: citation review model call: %w", err)
@@ -238,9 +248,6 @@ func (l *sourceLedger) reviewEvidence(maxBytes int) ([]citationEvidence, error) 
 	if l == nil {
 		return nil, nil
 	}
-	if maxBytes <= 0 {
-		maxBytes = config.DefaultCitationReviewMaxEvidenceBytes
-	}
 	l.mu.RLock()
 	evidence := make([]citationEvidence, len(l.records))
 	for i, record := range l.records {
@@ -256,7 +263,7 @@ func (l *sourceLedger) reviewEvidence(maxBytes int) ([]citationEvidence, error) 
 	if err != nil {
 		return nil, fmt.Errorf("agent: encode citation evidence: %w", err)
 	}
-	if len(encoded) > maxBytes {
+	if maxBytes > 0 && len(encoded) > maxBytes {
 		return nil, fmt.Errorf("agent: citation evidence exceeds %d bytes", maxBytes)
 	}
 	return evidence, nil
