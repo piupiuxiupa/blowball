@@ -91,6 +91,79 @@ func TestConfuciusCitationReviewerFailureDegradesImmediately(t *testing.T) {
 	assert.Equal(t, 1, client.requestCount())
 }
 
+func TestConfuciusCitationTerminalStopsLengthContinuation(t *testing.T) {
+	draft := "[returned evidence](https://example.com/final)"
+	client := newFake(
+		fakeResponse{finishReason: "length", toolCalls: []ToolCall{
+			testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`),
+		}},
+		fakeResponse{err: errors.New("continuation must not be requested")},
+	)
+	confucius := newCitationRunConfucius(t, client, &fakeCitationReviewer{})
+	confucius.turn.LengthContinue = enabledPolicy(100, 1)
+
+	events, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, draft, content)
+	assert.Equal(t, draft+"\n", eventsContent(events, stream.EventToken))
+	assert.Equal(t, 1, client.requestCount())
+}
+
+func TestConfuciusCitationTruncatedCallDoesNotReleasePreamble(t *testing.T) {
+	draft := "[returned evidence](https://example.com/final)"
+	client := newFake(
+		fakeResponse{
+			content: "unreviewed preamble", tokens: []string{"unreviewed preamble"}, finishReason: "length",
+			toolCalls: []ToolCall{testDispatchCall("truncated", CiteSourcesTool, `{"content":`)},
+		},
+		citeSourcesRound("accepted", `{"content":`+strconvQuote(draft)+`}`),
+	)
+	confucius := newCitationRunConfucius(t, client, &fakeCitationReviewer{})
+	confucius.turn.LengthContinue = enabledPolicy(100, 1)
+
+	events, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, draft, content)
+	assert.Equal(t, draft+"\n", eventsContent(events, stream.EventToken))
+	assert.NotContains(t, eventsContent(events, stream.EventToken), "unreviewed preamble")
+	assert.Equal(t, 2, client.requestCount())
+
+	controlEvents := 0
+	for _, event := range events {
+		callID, _ := event.Meta[stream.MetaToolCallID].(string)
+		if callID != "truncated" {
+			continue
+		}
+		assert.True(t, stream.IsInternal(event))
+		controlEvents++
+	}
+	assert.Equal(t, 2, controlEvents, "the truncated internal tool pair must remain in the run event stream")
+}
+
+func TestConfuciusCitationRetryStatusDoesNotReleasePreamble(t *testing.T) {
+	draft := "[returned evidence](https://example.com/final)"
+	client := newFake(
+		fakeResponse{content: "unreviewed preamble", tokens: []string{"unreviewed preamble"}, err: errors.New("timeout")},
+		citeSourcesRound("accepted", `{"content":`+strconvQuote(draft)+`}`),
+	)
+	confucius := newCitationRunConfucius(t, client, &fakeCitationReviewer{})
+	confucius.cfg.Retry = fastRetryPolicy(2)
+
+	events, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
+	require.NoError(t, err)
+	assert.Equal(t, draft, content)
+	assert.Equal(t, draft+"\n", eventsContent(events, stream.EventToken))
+	assert.NotContains(t, eventsContent(events, stream.EventToken), "unreviewed preamble")
+
+	retries := 0
+	for _, event := range events {
+		if event.Type == stream.EventAgentError && event.Meta[stream.MetaRetry] == true {
+			retries++
+		}
+	}
+	assert.Equal(t, 1, retries, "the retry status event must still be emitted")
+}
+
 func TestConfuciusCitationNaturalAnswerWithoutToolIsUnchanged(t *testing.T) {
 	client := newFake(fakeResponse{tokens: []string{"ordinary answer"}, content: "ordinary answer", finishReason: "stop"})
 	confucius := newCitationRunConfucius(t, client, nil)

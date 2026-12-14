@@ -138,6 +138,11 @@ func (c *Confucius) dispatchCiteSourcesCall(ctx context.Context, call ToolCall, 
 	for _, id := range review.ApprovedLinkIDs {
 		approved[id] = true
 	}
+	for _, issue := range review.Issues {
+		if issue.Severity != "info" && issue.LinkID != "" {
+			delete(approved, issue.LinkID)
+		}
+	}
 
 	var terminalContent string
 	switch {

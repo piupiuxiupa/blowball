@@ -8,8 +8,8 @@ import (
 )
 
 // citationRoundStream holds answer/reasoning output until a citation terminal
-// decision or ordinary terminal gates accept the model round. Once another
-// event forces pending output to be released, it can no longer be discarded.
+// decision or ordinary terminal gates accept the model round. Control events
+// pass through without releasing pending output; only flush publishes it.
 type citationRoundStream struct {
 	mu       sync.Mutex
 	inner    stream.EventHub
@@ -38,9 +38,6 @@ func (s *citationRoundStream) send(e stream.StreamEvent, send func(stream.Stream
 		return true
 	}
 	s.mu.Unlock()
-	if !s.release(send) {
-		return false
-	}
 	return send(e)
 }
 

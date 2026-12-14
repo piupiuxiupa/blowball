@@ -35,6 +35,12 @@ func TestCitationDraftFormatOnlyDoesNotCheckValuesOrSources(t *testing.T) {
 	assert.Equal(t, "收入 [200亿](anchor_mcp:mcp__unknown__remote%5Fadd)，不是来源逐字文本。", outcome.Normalized)
 }
 
+func TestCitationDraftNormalizesDecodedTarget(t *testing.T) {
+	outcome := validateCitationDraft(indexCitationDraft(`[site](https://example.com/report%282026%29?a=1&amp;b=2)`))
+	require.Empty(t, outcome.Errors)
+	assert.Equal(t, `[site](https://example.com/report%282026%29?a=1&b=2)`, outcome.Normalized)
+}
+
 func TestCitationDraftFormatErrors(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -50,6 +56,9 @@ func TestCitationDraftFormatErrors(t *testing.T) {
 		{name: "nested link label", draft: `[outer [inner](https://example.com)](anchor_mcp:mcp__s__t)`, wantError: "nested"},
 		{name: "unclosed citation", draft: `[200亿](anchor_mcp:mcp__s__t`, wantError: "complete"},
 		{name: "dangerous scheme", draft: `[x](javascript:alert(1))`, wantError: "scheme"},
+		{name: "percent-encoded dangerous call", draft: `[x](javascript:alert%281%29)`, wantError: "scheme"},
+		{name: "entity-encoded dangerous scheme", draft: `[x](javascript&colon;alert%281%29)`, wantError: "scheme"},
+		{name: "entity-encoded userinfo", draft: `[x](https://alice:secret&commat;example.com/a)`, wantError: "userinfo"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,11 +70,21 @@ func TestCitationDraftFormatErrors(t *testing.T) {
 }
 
 func TestCitationDraftURLUserinfoErrorIsRedacted(t *testing.T) {
-	outcome := validateCitationDraft(indexCitationDraft(`[x](https://alice:secret@example.com/a)`))
-	require.NotEmpty(t, outcome.Errors)
-	assert.Contains(t, outcome.Errors[0].Error, "userinfo")
-	assert.NotContains(t, outcome.Errors[0].Error, "alice")
-	assert.NotContains(t, outcome.Errors[0].Error, "secret")
+	for _, tt := range []struct {
+		name  string
+		draft string
+	}{
+		{name: "literal", draft: `[x](https://alice:secret@example.com/a)`},
+		{name: "entity encoded", draft: `[x](https://alice:secret&commat;example.com/a)`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			outcome := validateCitationDraft(indexCitationDraft(tt.draft))
+			require.NotEmpty(t, outcome.Errors)
+			assert.Contains(t, outcome.Errors[0].Error, "userinfo")
+			assert.NotContains(t, outcome.Errors[0].Error, "alice")
+			assert.NotContains(t, outcome.Errors[0].Error, "secret")
+		})
+	}
 }
 
 func TestDegradeCitationDraft(t *testing.T) {
@@ -93,5 +112,11 @@ func TestDegradeCitationDraft(t *testing.T) {
 		assert.NotContains(t, got, "[bad](")
 		assert.Contains(t, got, "good 和 bad")
 		assert.Contains(t, got, "734.11")
+	})
+
+	t.Run("malformed link preserves the remaining table columns", func(t *testing.T) {
+		malformed := indexCitationDraft(`| [20](anchor_mcp:mcp__s__t | 30 |`)
+		got := degradeCitationDraft(malformed, validateCitationDraft(malformed), nil, true)
+		assert.Equal(t, `| \[20\](anchor\_mcp:mcp\_\_s\_\_t \| 30 \|`, got)
 	})
 }

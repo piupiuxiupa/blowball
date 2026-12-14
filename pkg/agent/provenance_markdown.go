@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"html"
 	"net/url"
 	"strings"
 )
@@ -280,14 +281,14 @@ func decodeCitationLabel(raw string) (string, error) {
 }
 
 func canonicalCitationLink(link citationLink, label string) (string, string) {
-	target := link.target
+	target := html.UnescapeString(link.target)
 	if target == "" {
 		return "", "citation link target must not be empty"
 	}
 	if dangerousLinkScheme(target) {
 		return "", "citation link scheme is not allowed"
 	}
-	if strings.ContainsAny(target, " \t\\()[]<>") {
+	if strings.ContainsAny(target, " \t\r\n\\()[]<>") {
 		return "", "citation link target must percent-encode whitespace, brackets, backslashes, and parentheses"
 	}
 	if strings.HasPrefix(strings.ToLower(target), "anchor_mcp:") {
@@ -303,7 +304,7 @@ func canonicalCitationLink(link citationLink, label string) (string, string) {
 		}
 		return "[" + escapeMarkdownLinkLabel(label) + "](" + escapeMarkdownLinkTarget(target) + ")", ""
 	}
-	return link.Raw, ""
+	return "[" + escapeMarkdownLinkLabel(label) + "](" + escapeMarkdownLinkTarget(target) + ")", ""
 }
 
 func canonicalMCPAnchor(target string) (string, error) {
@@ -368,6 +369,8 @@ func degradeCitationDraft(index citationDraftIndex, format citationFormatOutcome
 			replacements[link.Start] = result.Canonical
 		case reviewAvailable && approved[link.ID] && result.Err == "":
 			replacements[link.Start] = result.Canonical
+		case link.malformed:
+			replacements[link.Start] = escapeMarkdownLinkLabel(link.Raw)
 		case result.Label != "":
 			replacements[link.Start] = escapeMarkdownLinkLabel(result.Label)
 		default:

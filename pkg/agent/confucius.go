@@ -484,7 +484,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 					return ctx.Err()
 				}
 				return nil
-			}, func() bool { return awaitingClarification })
+			}, func() bool { return awaitingClarification || citationTerminalContent != "" })
 		if err != nil {
 			citationOutput.flush(ctx)
 			if ctxErr := ctx.Err(); ctxErr != nil {

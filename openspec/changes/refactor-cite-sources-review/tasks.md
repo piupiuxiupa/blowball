@@ -130,3 +130,17 @@ Handle reviewer outputs with pass=true plus error issues, pass=false plus only i
 - [x] **4.6 Bound citation review output length without truncating verdicts**
 
 Raise the default review output budget to 8192, cap it by the selected catalog entry, and reject finish_reason=length explicitly without parsing partial JSON. Add default, model-ceiling, and truncation regression tests; synchronize design/spec/example config; run repository checks; and commit as `fix(agent): raise citation review output budget` with `Co-Authored-By: Kimi <noreply@moonshot.cn>` as the final trailer.
+
+### 4.7 Harden draft degradation and continuation terminal paths
+
+- [x] **4.7.1 Add CR-01 through CR-04 and P2CITE-001 regressions**
+
+Cover entity-encoded dangerous schemes and userinfo, malformed table rows, contradictory approval/error verdicts on the fifth draft, citation terminal outcomes in length continuation, and control events that must not release unreviewed preambles.
+
+- [x] **4.7.2 Apply the scoped review fixes**
+
+Decode Markdown character references before target validation and normalization; preserve complete malformed spans during degradation; remove links with blocking error issues from the degraded approval set; stop length continuation on citation terminal outcomes; pass control events through without releasing pending token/reasoning output.
+
+- [x] **4.7.3 Run repository checks and commit**
+
+Run focused agent tests, `make test`, `make lint`, strict OpenSpec validation, and `git diff --check`; inspect the scoped diff and commit as `fix(agent): harden citation terminal handling` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.

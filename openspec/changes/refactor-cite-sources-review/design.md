@@ -72,7 +72,7 @@
 - 拒绝 userinfo、危险 scheme、非法编码及会产生额外链接或自动链接的输入；
 - 对链接 span 做安全规范化，保持可读 label 和其余正文不变。
 
-`anchor_mcp` 和 http(s) 目标属于需要审核模型逐项认可的引用；其他安全普通链接（包括 `blowball://workspace` 产物链接）不参与引用认可计数，也不得被格式阶段误删。javascript、data、file 等危险 scheme 仍按安全规则拒绝。这样全文审核不会破坏既有 artifact 链接。
+`anchor_mcp` 和 http(s) 目标属于需要审核模型逐项认可的引用；其他安全普通链接（包括 `blowball://workspace` 产物链接）不参与引用认可计数，也不得被格式阶段误删。javascript、data、file 等危险 scheme 仍按安全规则拒绝。链接目标 SHALL 先按 Markdown 语义解码字符实体，再执行 scheme、userinfo 和结构检查并规范化输出，避免检查目标与实际渲染目标不一致。这样全文审核不会破坏既有 artifact 链接。
 
 代码 SHALL NOT 比较 label 与来源文本，不检查数字、精度、单位、计算、翻译或释义，不判断 server/tool/URL 是否在台账中，也不根据台账重写目标。规范目标来自模型提交并通过格式校验的解析结果，而不是后端确认的真实来源记录。
 
@@ -86,11 +86,11 @@
 
 工具分发结果新增内部 terminal outcome，携带“接受”或“降级”的最终内容。通过后发布经安全规范化的完整草稿；第五次失败或审核不可用时发布降级草稿。主模型不再生成第二遍最终回答，也不再执行旧的“漏采用纠正一次”。
 
-降级逐项处理：保留审核明确认可且代码格式通过的引用；其他可解析引用去掉链接结构、保留可读 label。无法安全解析的链接样片段必须转义为不可点击文本，不得留下可渲染的伪造 `anchor_mcp:`。不得删除数字、表格行、结论或其他用户要求的数据。审核整体不可用时不保留任何未经其认可的引用。
+降级逐项处理：保留审核明确认可且代码格式通过的引用；其他可解析引用去掉链接结构、保留可读 label。同一链接同时出现在批准集合和阻断性 error issue 中时，error 优先，必须从降级批准集合剔除。无法安全解析的链接样片段必须将完整原始 span 转义为不可点击文本，不得只保留 label 或删除同一行后续表格数据，也不得留下可渲染的伪造 `anchor_mcp:`。不得删除数字、表格行、结论或其他用户要求的数据。审核整体不可用时不保留任何未经其认可的引用。
 
 直接发布路径必须缓冲同一模型 round 的 preamble token/reasoning，在接受或降级结果确定前不得进入共享 Hub；最终只发布 terminal outcome 内容。internal `cite_sources` tool pair 与最终 assistant 消息经同一 round-final batch 持久化，历史重建保留该工具对和最终正文，但客户端仍看不到内部工具事件。
 
-现有 artifact 格式硬约束优先于引用发布：需要 artifact 纠正时不得直接释放引用草稿，也不得以第五次引用降级绕过 artifact gate。发布成功后不再调用主模型；失败 tool result 只在仍允许主模型继续时进入其上下文。
+现有 artifact 格式硬约束优先于引用发布：需要 artifact 纠正时不得直接释放引用草稿，也不得以第五次引用降级绕过 artifact gate。发布成功后不再调用主模型；length continuation 的中间 length 响应一旦形成 terminal outcome，也必须停止后续续写并进入同一 artifact gate 和直接发布路径。截断参数产生的 internal 工具对及 retry 状态等控制事件照常记录，但不得提前释放待审核 preamble。失败 tool result 只在仍允许主模型继续时进入其上下文。
 
 ## Risks / Trade-offs
 

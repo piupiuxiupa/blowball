@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +20,21 @@ func TestCitationRoundStreamHoldsAndDiscardsPreamble(t *testing.T) {
 	output.discardPending()
 	assert.Empty(t, hub.snapshot())
 	assert.False(t, output.canCorrect())
+}
+
+func TestCitationRoundStreamControlEventsPreservePendingOutput(t *testing.T) {
+	hub := &recordingHub{}
+	output := newCitationRoundStream(hub, true)
+	require.True(t, output.Send(stream.TokenEvent("Confucius", "unreviewed preamble")))
+	require.True(t, output.Send(stream.ToolCallEvent("Confucius", "truncated", CiteSourcesTool, nil)))
+	require.True(t, output.Send(retryErrorEvent("Confucius", errors.New("timeout"))))
+
+	output.discardPending()
+	events := hub.snapshot()
+	require.Len(t, events, 2)
+	assert.Equal(t, stream.EventToolCall, events[0].Type)
+	assert.Equal(t, stream.EventAgentError, events[1].Type)
+	assert.NotContains(t, eventsContent(events, stream.EventToken), "unreviewed preamble")
 }
 
 func TestCitationRoundStreamReleasesOrdinaryOutput(t *testing.T) {
