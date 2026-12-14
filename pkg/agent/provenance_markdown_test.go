@@ -136,7 +136,7 @@ func TestCitationDraftURLUserinfoErrorIsRedacted(t *testing.T) {
 	}
 }
 
-func TestDegradeCitationDraft(t *testing.T) {
+func TestFormatCitationDraftFallback(t *testing.T) {
 	draft := "表格行 734.11 必须保留。\n" +
 		"[good](anchor_mcp:mcp__s__good_tool) 和 [bad](anchor_mcp:mcp__s__bad_tool)。\n" +
 		"[file](blowball://workspace/report.md)\n" +
@@ -144,28 +144,25 @@ func TestDegradeCitationDraft(t *testing.T) {
 	index := indexCitationDraft(draft)
 	format := validateCitationDraft(index)
 
-	t.Run("keeps only approved and format-valid citation links", func(t *testing.T) {
-		got := degradeCitationDraft(index, format, map[string]bool{"link-1": true}, true)
+	t.Run("keeps every format-valid link independently of review", func(t *testing.T) {
+		got := formatCitationDraftFallback(index, format)
 		assert.Contains(t, got, "[good](anchor_mcp:mcp__s__good%5Ftool)")
-		assert.Contains(t, got, "bad。")
-		assert.NotContains(t, got, "[bad](")
+		assert.Contains(t, got, "[bad](anchor_mcp:mcp__s__bad%5Ftool)")
 		assert.Contains(t, got, "[file](blowball://workspace/report.md)")
 		assert.Contains(t, got, "broken")
 		assert.NotContains(t, got, "[broken](")
 		assert.Contains(t, got, "734.11")
 	})
 
-	t.Run("review unavailable unwraps every citation", func(t *testing.T) {
-		got := degradeCitationDraft(index, format, nil, false)
-		assert.NotContains(t, got, "[good](")
-		assert.NotContains(t, got, "[bad](")
-		assert.Contains(t, got, "good 和 bad")
-		assert.Contains(t, got, "734.11")
-	})
-
 	t.Run("malformed link preserves the remaining table columns", func(t *testing.T) {
 		malformed := indexCitationDraft(`| [20](anchor_mcp:mcp__s__t | 30 |`)
-		got := degradeCitationDraft(malformed, validateCitationDraft(malformed), nil, true)
+		got := formatCitationDraftFallback(malformed, validateCitationDraft(malformed))
 		assert.Equal(t, `| \[20\](anchor\_mcp:mcp\_\_s\_\_t \| 30 \|`, got)
+	})
+
+	t.Run("unsafe link keeps readable text without a clickable target", func(t *testing.T) {
+		unsafe := indexCitationDraft(`[x](javascript:alert%281%29) and 734.11`)
+		got := formatCitationDraftFallback(unsafe, validateCitationDraft(unsafe))
+		assert.Equal(t, "x and 734.11", got)
 	})
 }

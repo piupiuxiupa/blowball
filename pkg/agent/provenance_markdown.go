@@ -378,17 +378,15 @@ func validateInternetCitationURL(raw string) error {
 	return nil
 }
 
-// degradeCitationDraft preserves only links approved by the reviewer and valid
-// in code. Other citations become readable labels; malformed spans become
-// non-clickable text while ordinary safe links and all answer data remain.
-func degradeCitationDraft(index citationDraftIndex, format citationFormatOutcome, approved map[string]bool, reviewAvailable bool) string {
+// formatCitationDraftFallback preserves every format-valid link independently
+// of review verdicts. Invalid links retain readable labels, while malformed
+// spans become non-clickable text without deleting answer data.
+func formatCitationDraftFallback(index citationDraftIndex, format citationFormatOutcome) string {
 	replacements := make(map[int]string, len(index.Links))
 	for _, link := range index.Links {
 		result := format.Links[link.ID]
 		switch {
-		case !link.Citation && result.Err == "":
-			replacements[link.Start] = result.Canonical
-		case reviewAvailable && approved[link.ID] && result.Err == "":
+		case result.Err == "":
 			replacements[link.Start] = result.Canonical
 		case link.malformed:
 			replacements[link.Start] = escapeMarkdownLinkLabel(link.Raw)

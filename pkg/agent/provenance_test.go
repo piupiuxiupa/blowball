@@ -275,26 +275,25 @@ func TestDispatchCiteSourcesRetryIncludesReviewAndFormatIssues(t *testing.T) {
 	assert.NotContains(t, result.content, "citations")
 }
 
-func TestDispatchCiteSourcesFifthDraftDegrades(t *testing.T) {
+func TestDispatchCiteSourcesFifthDraftPublishesFormatOnly(t *testing.T) {
 	reviewer := &fakeCitationReviewer{results: []CitationReviewResult{{
 		Pass:            false,
 		ApprovedLinkIDs: []string{"link-1"},
-		Issues:          []CitationReviewIssue{{LinkID: "link-2", Kind: "unsupported_value", Reason: "wrong value"}},
+		Issues:          []CitationReviewIssue{{LinkID: "link-2", Kind: "unsupported_value", Reason: "wrong value", Severity: "error"}},
 	}}}
 	confucius := newCitationDispatchConfucius(reviewer)
 	confucius.citationAttempts.Store(4)
 	draft := "保留 734.11。[good](anchor_mcp:mcp__s__good) [bad](anchor_mcp:mcp__s__bad)"
 	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`), &recordingHub{}, true)
 
-	assert.True(t, result.isError)
+	assert.False(t, result.isError)
 	assert.Contains(t, result.terminalContent, "[good](anchor_mcp:mcp__s__good)")
-	assert.Contains(t, result.terminalContent, "bad")
-	assert.NotContains(t, result.terminalContent, "[bad](")
+	assert.Contains(t, result.terminalContent, "[bad](anchor_mcp:mcp__s__bad)")
 	assert.Contains(t, result.terminalContent, "734.11")
-	assert.Equal(t, "degraded", decodeCitationDraftResult(t, result.content).Status)
+	assert.Equal(t, "format_only", decodeCitationDraftResult(t, result.content).Status)
 }
 
-func TestDispatchCiteSourcesFifthDraftDropsApprovedLinkWithError(t *testing.T) {
+func TestDispatchCiteSourcesFifthDraftIgnoresApprovalAndErrorLocations(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		issue CitationReviewIssue
@@ -319,24 +318,34 @@ func TestDispatchCiteSourcesFifthDraftDropsApprovedLinkWithError(t *testing.T) {
 			draft := "[201](https://example.com/value) and [good](https://example.com/good)"
 			result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`), &recordingHub{}, true)
 
-			assert.True(t, result.isError)
-			assert.Equal(t, "201 and [good](https://example.com/good)", result.terminalContent)
-			assert.Equal(t, "degraded", decodeCitationDraftResult(t, result.content).Status)
+			assert.False(t, result.isError)
+			assert.Equal(t, draft, result.terminalContent)
+			assert.Equal(t, "format_only", decodeCitationDraftResult(t, result.content).Status)
 		})
 	}
 }
 
-func TestDispatchCiteSourcesReviewUnavailableDegradesImmediately(t *testing.T) {
-	confucius := newCitationDispatchConfucius(&fakeCitationReviewer{err: errors.New("upstream unavailable")})
-	draft := "[200亿](anchor_mcp:mcp__s__t) 和 734.11"
-	result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`), &recordingHub{}, true)
+func TestDispatchCiteSourcesReviewUnavailablePublishesFormatOnlyImmediately(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		reason string
+	}{
+		{name: "review failure", reason: "upstream unavailable"},
+		{name: "context overflow", reason: "estimated 900000 tokens, budget 800000"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			confucius := newCitationDispatchConfucius(&fakeCitationReviewer{err: errors.New(tt.reason)})
+			draft := "[200亿](anchor_mcp:mcp__s__t) 和 734.11"
+			result := confucius.dispatchCiteSourcesCall(t.Context(), testDispatchCall("cite", CiteSourcesTool, `{"content":`+strconvQuote(draft)+`}`), &recordingHub{}, true)
 
-	assert.True(t, result.isError)
-	assert.Equal(t, "200亿 和 734.11", result.terminalContent)
-	decoded := decodeCitationDraftResult(t, result.content)
-	assert.Equal(t, "degraded", decoded.Status)
-	assert.Equal(t, 1, decoded.Attempt)
-	assert.NotEmpty(t, decoded.ReviewError)
+			assert.False(t, result.isError)
+			assert.Equal(t, draft, result.terminalContent)
+			decoded := decodeCitationDraftResult(t, result.content)
+			assert.Equal(t, "format_only", decoded.Status)
+			assert.Equal(t, 1, decoded.Attempt)
+			assert.NotEmpty(t, decoded.ReviewError)
+		})
+	}
 }
 
 func TestDispatchCiteSourcesContractErrorsDoNotConsumeBudget(t *testing.T) {

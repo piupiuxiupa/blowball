@@ -367,7 +367,7 @@ func (c *Confucius) Run(ctx context.Context, messages []Message, hub stream.Even
 
 	var capped bool // set when the loop exits by hitting the round cap (not via a natural break)
 	var citationTerminalContent string
-	// handleCitationTerminal publishes exactly the accepted/degraded draft after
+	// handleCitationTerminal publishes exactly the accepted/format-only draft after
 	// the existing artifact hard gate. A correction keeps the model loop alive.
 	handleCitationTerminal := func(roundIndex int, output *citationRoundStream) (done, corrected bool, err error) {
 		if citationTerminalContent == "" {

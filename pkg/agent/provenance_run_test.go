@@ -59,7 +59,7 @@ func TestConfuciusCitationRetryThenAccepted(t *testing.T) {
 	assert.Len(t, reviewer.calls, 2)
 }
 
-func TestConfuciusCitationFifthFailurePublishesDegradedWithoutSixthCall(t *testing.T) {
+func TestConfuciusCitationFifthFailurePublishesFormatOnlyWithoutSixthCall(t *testing.T) {
 	draft := "[not returned](https://example.com/final)"
 	responses := make([]fakeResponse, 0, 5)
 	reviewer := &fakeCitationReviewer{}
@@ -72,22 +72,22 @@ func TestConfuciusCitationFifthFailurePublishesDegradedWithoutSixthCall(t *testi
 
 	events, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
 	require.NoError(t, err)
-	assert.Equal(t, "not returned", content)
-	assert.Equal(t, "not returned\n", eventsContent(events, stream.EventToken))
+	assert.Equal(t, draft, content)
+	assert.Equal(t, draft+"\n", eventsContent(events, stream.EventToken))
 	assert.Equal(t, 5, client.requestCount())
 	assert.Len(t, reviewer.calls, 5)
 	assert.NotContains(t, eventTypes(events), stream.EventAgentError)
 }
 
-func TestConfuciusCitationReviewerFailureDegradesImmediately(t *testing.T) {
+func TestConfuciusCitationReviewerFailurePublishesFormatOnlyImmediately(t *testing.T) {
 	draft := "[not returned](https://example.com/final)"
 	client := newFake(citeSourcesRound("cite", `{"content":`+strconvQuote(draft)+`}`))
 	confucius := newCitationRunConfucius(t, client, &fakeCitationReviewer{err: errors.New("review timeout")})
 
 	events, content, _, _, err := runConfuciusAndCollect(t, confucius, []Message{{Role: "user", Content: "question"}})
 	require.NoError(t, err)
-	assert.Equal(t, "not returned", content)
-	assert.Equal(t, "not returned\n", eventsContent(events, stream.EventToken))
+	assert.Equal(t, draft, content)
+	assert.Equal(t, draft+"\n", eventsContent(events, stream.EventToken))
 	assert.Equal(t, 1, client.requestCount())
 }
 

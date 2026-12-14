@@ -19,7 +19,7 @@ const (
 		"Use [source-supported value](anchor_mcp:mcp__<server>__<tool>) for MCP and [source-supported value](<fetched URL>) for a webpage. Percent-encode every underscore in server and tool as %5F. " +
 		"The content field must contain the complete answer, not partial candidates, and cite_sources must be the only tool call in the assistant round. " +
 		"At most five drafts are reviewed per Run, including the first. Before the fifth, revise the complete draft using the positional review issues and format errors. " +
-		"Approved and fifth-draft degraded answers are published directly by the backend. Never omit requested data; unapproved or malformed citations become plain text on degradation."
+		"Accepted drafts are published directly by the backend. On the fifth draft or when review is unavailable, the backend publishes the latest draft with format-only fallback. Never omit requested data; every format-safe citation is preserved, and only unsafe or malformed spans are neutralized."
 
 	citeSourcesDisabledResult = "cite_sources is not enabled for this turn; continue without new verified citation links and do not call it again"
 	maxCitationDraftAttempts  = 5
@@ -118,7 +118,7 @@ func (c *Confucius) dispatchCiteSourcesCall(ctx context.Context, call ToolCall, 
 	}
 
 	// Format validation deliberately follows the model call, even when the model
-	// rejected the draft. Its per-link results are required for safe degradation.
+	// rejected the draft. Its per-link results are required for format-only fallback.
 	format := c.formatCitationDraft(index)
 	allApproved := citationReviewApprovesAll(index, review.ApprovedLinkIDs)
 	accepted := reviewErr == nil && allApproved && !citationReviewHasErrors(review.Issues) && len(format.Errors) == 0
@@ -134,34 +134,6 @@ func (c *Confucius) dispatchCiteSourcesCall(ctx context.Context, call ToolCall, 
 			Kind: "incomplete_review", Reason: "review did not approve every citation", Severity: "error",
 		})
 	}
-	approved := make(map[string]bool, len(review.ApprovedLinkIDs))
-	for _, id := range review.ApprovedLinkIDs {
-		approved[id] = true
-	}
-	for _, issue := range review.Issues {
-		if issue.Severity == "info" {
-			continue
-		}
-		if issue.LinkID != "" {
-			delete(approved, issue.LinkID)
-			continue
-		}
-		if issue.Excerpt == "" {
-			continue
-		}
-		// A validated excerpt is unique in the draft. Revoke every approved
-		// citation whose source span overlaps the reported range.
-		start := strings.Index(index.Source, issue.Excerpt)
-		if start < 0 {
-			continue
-		}
-		end := start + len(issue.Excerpt)
-		for _, link := range index.Links {
-			if start < link.End && end > link.Start {
-				delete(approved, link.ID)
-			}
-		}
-	}
 
 	var terminalContent string
 	switch {
@@ -170,12 +142,12 @@ func (c *Confucius) dispatchCiteSourcesCall(ctx context.Context, call ToolCall, 
 		result.Remaining = 0
 		terminalContent = format.Normalized
 	case attempt >= maxCitationDraftAttempts || reviewErr != nil:
-		result.Status = "degraded"
+		result.Status = "format_only"
 		result.Remaining = 0
-		terminalContent = degradeCitationDraft(index, format, approved, reviewErr == nil)
+		terminalContent = formatCitationDraftFallback(index, format)
 		if reviewErr != nil {
 			result.ReviewError = "citation review unavailable"
-			logger.FromContext(ctx).Warn("cite_sources review unavailable; publishing degraded draft",
+			logger.FromContext(ctx).Warn("cite_sources review unavailable; publishing format-only draft",
 				zap.String("op", "agent.cite_sources"), zap.String("agent", c.Name()), zap.Error(reviewErr))
 		}
 	}
@@ -184,7 +156,7 @@ func (c *Confucius) dispatchCiteSourcesCall(ctx context.Context, call ToolCall, 
 		return c.emitPreDispatchResult(ctx, hub, call, toolResult{content: "cite_sources: encode result failed", isError: true})
 	}
 	return c.emitPreDispatchResult(ctx, hub, call, toolResult{
-		content: string(content), isError: result.Status != "accepted", terminalContent: terminalContent,
+		content: string(content), isError: result.Status == "retry", terminalContent: terminalContent,
 	})
 }
 

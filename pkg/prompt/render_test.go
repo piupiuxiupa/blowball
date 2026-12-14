@@ -275,7 +275,8 @@ func TestRenderSystemPrompt_SourceCitationsOptIn(t *testing.T) {
 		"At most five drafts are reviewed per Run",
 		"revise the COMPLETE draft",
 		"published directly by the backend",
-		"unapproved or malformed citations become plain text",
+		"format-only fallback",
+		"Every format-safe citation remains a link",
 		"Sub-agent-internal results cannot be reviewed",
 	} {
 		assert.Contains(t, enabled, rule)
