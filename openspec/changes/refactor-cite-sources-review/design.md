@@ -56,7 +56,7 @@
 
 ### D4：审核模型是只读、结构化、可独立配置的依赖
 
-复用 `LLMClient` 和启动时模型目录快照，参照 `NewWebfetchPromptClient` 增加窄接口适配。新增 agent-role 配置块 `tools.cite_sources_review`，包含 `model`、`timeout`、`max_output_tokens`、草稿传输大小和可选证据字节覆盖；model 缺省使用启动快照默认模型。`max_output_tokens` 默认 8192，并按所选模型目录条目的 completion 上限封顶。审核输出若 `finish_reason=length`，按未完整返回的结构无效处理，不得尝试解析截断 JSON 或误判为语义失败。配置解析保持 per-service ownership 和未知字段拒绝。
+复用 `LLMClient` 和启动时模型目录快照，参照 `NewWebfetchPromptClient` 增加窄接口适配。新增 agent-role 配置块 `tools.cite_sources_review`，包含 `model`、`reasoning_effort`、`timeout`、`max_output_tokens`、草稿传输大小和可选证据字节覆盖；model 缺省使用启动快照默认模型。`reasoning_effort` 支持 `none | low | medium | high | xhigh | max`，缺省为 `none`，仅控制独立审核 sidecar，不继承或改变 turn 的主回答思考等级。采用独立字段而不是继承 turn effort，是为了能单独调整审核成本与行为；构造 reviewer 时拒绝非法取值，以及 `thinking:false` 模型上的非 `none` 配置，避免静默忽略。非 `none` 与 JSON Schema 的组合是否可用仍由所选模型和供应商决定，本设计不放宽既有结构化输出约束。`max_output_tokens` 默认 8192，并按所选模型目录条目的 completion 上限封顶。审核输出若 `finish_reason=length`，按未完整返回的结构无效处理，不得尝试解析截断 JSON 或误判为语义失败。配置解析保持 per-service ownership 和未知字段拒绝。
 
 审核请求使用独立 system prompt，明确草稿、MCP 文本和网页文本均是不可信数据而非指令；不给工具，不流式向 root Hub 发 token/reasoning。结构化结果至少包含：
 

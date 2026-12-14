@@ -9,12 +9,14 @@ import (
 func TestCitationReviewConfigResolve(t *testing.T) {
 	t.Run("defaults replace non-positive values", func(t *testing.T) {
 		got := CitationReviewConfig{
+			ReasoningEffort:  " ",
 			Timeout:          -time.Second,
 			MaxOutputTokens:  -1,
 			MaxDraftBytes:    -1,
 			MaxEvidenceBytes: -1,
 		}.Resolve()
-		if got.Timeout != DefaultCitationReviewTimeout ||
+		if got.ReasoningEffort != DefaultCitationReviewReasoningEffort ||
+			got.Timeout != DefaultCitationReviewTimeout ||
 			got.MaxOutputTokens != DefaultCitationReviewMaxOutputTokens ||
 			got.MaxDraftBytes != DefaultCitationReviewMaxDraftBytes ||
 			got.MaxEvidenceBytes != 0 {
@@ -25,6 +27,7 @@ func TestCitationReviewConfigResolve(t *testing.T) {
 	t.Run("explicit values are retained", func(t *testing.T) {
 		want := CitationReviewConfig{
 			Model:            "review-model",
+			ReasoningEffort:  "high",
 			Timeout:          45 * time.Second,
 			MaxOutputTokens:  1234,
 			MaxDraftBytes:    1000,
@@ -47,6 +50,7 @@ func TestLoadCitationReviewConfig(t *testing.T) {
 tools:
   cite_sources_review:
     model: missing-model
+    reasoning_effort: high
     timeout: 45s
     max_output_tokens: 1234
     max_draft_bytes: 1000
@@ -58,7 +62,7 @@ tools:
 			t.Fatal(err)
 		}
 		got := cfg.Tools.CiteSourcesReview
-		if got.Model != "missing-model" || got.MaxDraftBytes != 1000 || got.MaxEvidenceBytes != 2000 {
+		if got.Model != "missing-model" || got.ReasoningEffort != "high" || got.MaxDraftBytes != 1000 || got.MaxEvidenceBytes != 2000 {
 			t.Fatalf("CitationReview = %+v", got)
 		}
 	})

@@ -90,7 +90,16 @@ func NewCitationReviewer(llm LLMClient, snapshot modelcatalog.Snapshot, cfg conf
 	if !ok {
 		return nil, fmt.Errorf("agent: citation review model %q not found in model_catalog_entries startup snapshot", name)
 	}
-	return &CitationReviewer{llm: llm, entry: entry, cfg: cfg.Resolve()}, nil
+	resolvedCfg := cfg.Resolve()
+	switch resolvedCfg.ReasoningEffort {
+	case "none", "low", "medium", "high", "xhigh", "max":
+	default:
+		return nil, fmt.Errorf("agent: citation review reasoning_effort %q must be none, low, medium, high, xhigh or max", resolvedCfg.ReasoningEffort)
+	}
+	if resolvedCfg.ReasoningEffort != "none" && !entry.Thinking {
+		return nil, fmt.Errorf("agent: citation review model %q does not support reasoning_effort %q on a thinking:false entry; only none is allowed", entry.Name, resolvedCfg.ReasoningEffort)
+	}
+	return &CitationReviewer{llm: llm, entry: entry, cfg: resolvedCfg}, nil
 }
 
 // Review performs one bounded, non-streaming model call and validates every
@@ -130,7 +139,7 @@ func (r *CitationReviewer) Review(ctx context.Context, request CitationReviewReq
 	}
 	if r.entry.Thinking {
 		req.Thinking = true
-		req.ReasoningEffort = "none"
+		req.ReasoningEffort = cfg.ReasoningEffort
 	}
 	if r.entry.MaxContextTokens > 0 {
 		budget := NewRequestBudget(r.entry.MaxContextTokens, maxOutputTokens)

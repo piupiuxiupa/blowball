@@ -101,6 +101,43 @@ func TestCitationReviewerReview(t *testing.T) {
 	})
 }
 
+func TestCitationReviewerUsesConfiguredReasoningEffort(t *testing.T) {
+	client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":[],"issues":[]}`})
+	reviewer, err := NewCitationReviewer(client, webfetchTestSnapshot(t), config.CitationReviewConfig{
+		Model: "gpt-5", ReasoningEffort: "high",
+	})
+	require.NoError(t, err)
+	_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: "answer"})
+	require.NoError(t, err)
+	req := client.lastRequest()
+	assert.True(t, req.Thinking)
+	assert.Equal(t, "high", req.ReasoningEffort)
+}
+
+func TestNewCitationReviewerValidatesReasoningEffort(t *testing.T) {
+	tests := []struct {
+		name      string
+		model     string
+		effort    string
+		wantError string
+	}{
+		{name: "invalid value", model: "gpt-5", effort: "ultra", wantError: "must be none, low, medium, high, xhigh or max"},
+		{name: "non-thinking model", model: "glm-4.7", effort: "high", wantError: "thinking:false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := newFake()
+			reviewer, err := NewCitationReviewer(client, webfetchTestSnapshot(t), config.CitationReviewConfig{
+				Model: tt.model, ReasoningEffort: tt.effort,
+			})
+			require.Error(t, err)
+			assert.Nil(t, reviewer)
+			assert.Contains(t, err.Error(), tt.wantError)
+			assert.Zero(t, client.requestCount())
+		})
+	}
+}
+
 func TestCitationReviewerAcceptsPassWithInformationalIssues(t *testing.T) {
 	client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":["link-1"],"issues":[{"link_id":"link-1","kind":"calculation","reason":"acceptable arithmetic, no error. (informational)","source_id":"call-1","severity":"info"}]}`})
 	reviewer, err := NewCitationReviewer(client, webfetchTestSnapshot(t), config.CitationReviewConfig{})

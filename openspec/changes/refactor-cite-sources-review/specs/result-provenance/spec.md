@@ -10,6 +10,23 @@
 
 审核模型的 `max_output_tokens` 默认 SHALL 为 8192，并按所选模型目录条目的 completion 上限封顶。`finish_reason=length` SHALL 视为未完整返回的结构无效，不得解析截断 JSON 或将其当作语义审核失败。
 
+审核模型的 `reasoning_effort` SHALL 支持 `none | low | medium | high | xhigh | max`，缺省为 `none`，仅控制独立审核 sidecar，不继承或改变 turn 的主回答思考等级。系统 SHALL 在构造 reviewer 时拒绝非法取值，以及 `thinking:false` 模型上的非 `none` 配置；`thinking:true` 模型 SHALL 在审核请求中发送配置值。非 `none` 与 JSON Schema 的组合是否可用由所选模型和供应商决定，本配置 SHALL NOT 放宽既有结构化输出约束。
+
+#### Scenario: 审核思考等级默认保持 none
+
+- **WHEN** `tools.cite_sources_review.reasoning_effort` 未配置，且审核模型目录项为 `thinking:true`
+- **THEN** 审核请求发送 `reasoning_effort=none`，主回答 turn 的思考等级不受影响
+
+#### Scenario: 独立配置审核思考等级
+
+- **WHEN** `tools.cite_sources_review.reasoning_effort` 配置为 `high`，且审核模型目录项为 `thinking:true`
+- **THEN** 审核请求发送 `reasoning_effort=high`，不继承或修改主回答 turn 的思考等级
+
+#### Scenario: 拒绝无效或模型不支持的审核思考等级
+
+- **WHEN** 审核 `reasoning_effort` 不在允许集合中，或 `thinking:false` 审核模型配置了非 `none` 值
+- **THEN** reviewer 构造失败并返回明确错误，不静默改成 `none` 或忽略配置
+
 系统 SHALL 将草稿和来源文本标记为不可信数据而非指令。审核模型超时、调用失败、输出无法严格解析、引用不存在的位置/source ID，或审核请求超出模型上下文时，SHALL NOT 判定通过，应进入 `format_only` 发布路径。审核结束后代码格式校验 SHALL 总是执行，以补充格式错误并生成格式安全版本；代码结果不得覆盖审核结论。
 
 `max_evidence_bytes` 默认 SHALL 为 0，表示不启用固定字节上限；显式正值 SHALL 作为人工覆盖在 token 估算前执行。系统 SHALL 对实际审核 system prompt、用户 payload 和 response format 做保守 token 估算，并以审核模型目录项的 `max_context_tokens` 减去本次 `max_output_tokens` 和 4096-token 安全余量作为输入预算。估算不超过预算时 SHALL 调用审核模型，即使证据大于 512KiB；估算超限时 SHALL NOT 调用供应商，直接发布 `format_only`。供应商返回的 usage 只能在调用后用于校准，不得替代发送前估算。

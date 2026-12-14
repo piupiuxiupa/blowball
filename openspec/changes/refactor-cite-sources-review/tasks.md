@@ -26,6 +26,7 @@
 - Malformed or dangerous spans must be neutralized narrowly without deleting table columns, labels, or other answer data.
 - Zero versus explicit positive `max_evidence_bytes` must produce distinct unlimited/limited behavior.
 - Accepted and format-only terminal outcomes must not leak preambles, emit extra main-model calls, or bypass artifact format gates.
+- Unset review effort resolves to `none`; invalid values and non-`none` effort on a `thinking:false` reviewer fail before any LLM call, while a `thinking:true` reviewer receives the exact configured value.
 
 ---
 
@@ -249,3 +250,34 @@ Run `make test` and `make lint` sequentially without concurrent heavy loads. Exp
 - [x] **7.4 Inspect and commit the synchronized artifacts**
 
 Verify only the approved design/spec/tasks and implementation/test files are included, then commit remaining documentation as `docs: align citation format-only fallback` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.
+
+### Task 8: Configure citation review reasoning effort
+
+**Files:**
+- Modify: `pkg/config/citation_review.go`, `pkg/agent/citation_review.go`, `services/agent/config.example.yaml`
+- Test: `pkg/config/cite_sources_review_test.go`, `pkg/agent/citation_review_test.go`
+- Modify: `openspec/changes/refactor-cite-sources-review/proposal.md`, `design.md`, `specs/result-provenance/spec.md`, `tasks.md`
+
+**Interfaces:**
+- Produces `CitationReviewConfig.ReasoningEffort string` with YAML key `reasoning_effort` and default `DefaultCitationReviewReasoningEffort = "none"`.
+- `NewCitationReviewer` validates `none | low | medium | high | xhigh | max` and rejects non-`none` effort with a `thinking:false` catalog entry; `Review` sends the resolved value only for `thinking:true` entries.
+
+- [x] **8.1 Add reasoning-effort regression tests**
+
+Cover config defaulting and YAML parsing, default `none` and explicit `high` on a thinking reviewer, invalid values, and non-`none` effort on a non-thinking reviewer. Assert constructor failures are explicit and no LLM request is made.
+
+- [x] **8.2 Implement configuration, validation, request propagation, and example documentation**
+
+Add the focused config field and default, validate at reviewer construction, replace the hardcoded request effort with the resolved config, and document the YAML key. Keep turn-level effort and all other sidecars unchanged. Write all implementation and test code before running tests, per repository policy.
+
+- [x] **8.3 Run focused verification**
+
+Run `gofmt` on changed Go files and `go test ./pkg/config/ ./pkg/agent/`. Expected: both packages pass, including existing citation-review limits, truncation, and verdict tests.
+
+- [x] **8.4 Run repository and specification gates**
+
+Run `make test`, `make lint`, `openspec validate --all --strict --no-interactive`, and `git diff --check` sequentially without concurrent heavy loads. Expected: all exit 0.
+
+- [x] **8.5 Inspect and commit the scoped change**
+
+Verify only citation-review configuration/adapter code, focused tests, example configuration, and this active change are included. Commit as `feat(agent): configure citation review effort` with `Co-Authored-By: Claude Code <noreply@anthropic.com>` as the final trailer.

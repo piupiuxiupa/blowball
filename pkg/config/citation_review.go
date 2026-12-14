@@ -1,11 +1,16 @@
 package config
 
-import "time"
+import (
+	"cmp"
+	"strings"
+	"time"
+)
 
 const (
 	DefaultCitationReviewTimeout         = 120 * time.Second
 	DefaultCitationReviewMaxOutputTokens = 8192
 	DefaultCitationReviewMaxDraftBytes   = 256 << 10
+	DefaultCitationReviewReasoningEffort = "none"
 )
 
 // CitationReviewConfig configures the independent full-draft citation reviewer.
@@ -13,6 +18,7 @@ const (
 // catalog's default entry.
 type CitationReviewConfig struct {
 	Model           string        `yaml:"model"`
+	ReasoningEffort string        `yaml:"reasoning_effort"`
 	Timeout         time.Duration `yaml:"timeout"`
 	MaxOutputTokens int           `yaml:"max_output_tokens"`
 	MaxDraftBytes   int           `yaml:"max_draft_bytes"`
@@ -22,6 +28,7 @@ type CitationReviewConfig struct {
 
 // Resolve replaces unset or invalid numeric values with bounded defaults.
 func (c CitationReviewConfig) Resolve() CitationReviewConfig {
+	c.ReasoningEffort = cmp.Or(strings.TrimSpace(c.ReasoningEffort), DefaultCitationReviewReasoningEffort)
 	if c.Timeout <= 0 {
 		c.Timeout = DefaultCitationReviewTimeout
 	}
