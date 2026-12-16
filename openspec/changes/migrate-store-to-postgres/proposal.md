@@ -14,7 +14,7 @@ Blowball 的关系型数据、调度状态和会话全文检索都压在 MySQL �
 - 新增迁移工具和 runbook：预检、停写、导出导入、序列对齐、逐表校验、切换、回滚。正式切换前先在生产数据副本上完整演练。
 - 现有依赖真实数据库的 store 测试在 MySQL 和 PostgreSQL 上各运行一遍（新增 `PG_TEST_DSN`）。
 - 新增部署物料：带检索扩展的 PostgreSQL compose 服务和健康检查、Nacos 配置说明；现有文档里的 `mysql ... < migrations/NNN.sql` 命令补充 `psql` 版本。
-- 阶段 0 是决策门禁：在目标服务器上用线上形态的数据和查询选定 BM25 扩展，补齐备份恢复与故障切换证据，复现搜索超时并作为 MySQL 与 PostgreSQL 的对照用例。门禁未通过时不进入实现阶段。
+- 阶段 0 是决策门禁：用一套独立的测试脚本，在目标服务器上以线上形态的数据和查询选定 BM25 扩展，补齐备份恢复与故障切换证据，复现搜索超时并作为 MySQL 与 PostgreSQL 的对照用例。门禁未通过时不进入实现阶段。
 
 不在本变更范围：pgvector 与语义检索、session 日志写入 PostgreSQL、工具消息分离、删除 MySQL 后端。
 
@@ -32,9 +32,9 @@ Blowball 的关系型数据、调度状态和会话全文检索都压在 MySQL �
 ## Impact
 
 - **代码**：`pkg/store/mysql` 与 `services/scheduler/internal/store` 的构造函数和方言差异点；`pkg/config` 与 scheduler 配置；`pkg/boot` 的存储初始化与关闭顺序；`services/apiserver/seed.go`；所有带真实数据库测试的包。HTTP 契约（`api/openapi.yaml`）和内部 gRPC 契约不变。
-- **依赖**：新增 pgx v5 作为 PostgreSQL 驱动。不沿用评估工具引入的 lib/pq。
+- **依赖**：新增 pgx v5 作为 PostgreSQL 驱动，不引入第二个 PostgreSQL 驱动。
 - **运行环境**：目标服务器需要 PostgreSQL 17，并以超级用户安装检索扩展（需要修改 `shared_preload_libraries` 并重启）。扩展随阶段 0 的结论确定：pg_textsearch 需要同时安装 zhparser；pg_search 需要企业版才能保留流复制备库，社区版只能单节点。
 - **数据**：一次性把 MySQL 的全部业务表迁入 PostgreSQL。数据量为百万级，预计停写窗口为分钟级；窗口内 MySQL 不接受新写入，回滚即切回原配置。
 - **测试**：真实库 store 测试靠环境变量启用（未设置时跳过），仓库没有 CI 配置。双后端运行需要一次性 PostgreSQL 容器，并把启动命令和所需的检索扩展写进文档。`make test`、`make lint` 仍必须通过。
 - **文档与规格**：`AGENTS.md` 的命令与架构说明、`docs/nacos-config.md`、新增迁移 runbook 与 PostgreSQL 部署说明；其他主规格中把 MySQL 作为持久化位置的规范性表述，由 `database-backend` 统一解释为所选后端，措辞清理留到删除 MySQL 的变更。
-- **前置依赖**：阶段 0 复用评估工具 `tools/pgvectoreval`，它目前位于未合并的 worktree `blowball-pgvector-migration`（变更 `evaluate-pgvector-migration`，26/28）。开始阶段 0 前需要先合并该 worktree，或在那里继续扩展。
+- **与 pgvector 评估的关系**：不依赖 worktree `blowball-pgvector-migration` 里的评估工具 `tools/pgvectoreval`，该 worktree 不需要合并，保持原样。阶段 0 的测试脚本放在 `scripts/search-eval/`，证据登记在本变更的 design 里，格式与之前那批评估报告不一致。

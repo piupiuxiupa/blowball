@@ -4,7 +4,7 @@
 
 api、agent、scheduler 三个服务共用同一个数据库（`scheduled_*` 表组和 `sessions` 在同一个 schema 里，并有外键和唯一约束把它们连在一起），所以后端只能整体切换。
 
-仓库里的本地评估（worktree `blowball-pgvector-migration`，变更 `evaluate-pgvector-migration`）已经给出这些证据：
+仓库里的本地评估（worktree `blowball-pgvector-migration`，变更 `evaluate-pgvector-migration`）已经给出这些证据。本变更只引用它的结论，不使用其中的评估工具，也不需要合并该 worktree（见 D13）：
 
 - BM25 的检索质量优于 ngram，pg_search 与 pg_textsearch 质量完全一致（Recall@5 0.688 对 0.563）。
 - pg_search 0.26.5 暖态 1–3.5 ms，用户过滤在索引扫描内完成；首次查询约 70 ms；社区版在备库回放 BM25 索引时让备库断开。
@@ -162,7 +162,7 @@ mysql:
 - 新增一个 schema 对照测试：把 MySQL 轨道和 PG 轨道分别跑到最新，逐表比较列、可空性、默认值、索引、唯一约束和外键。
 - 并发不变量不能只靠单元测试：scheduler 的 claim、执行回执、附件配额锁、会话转换的唯一约束，都要在真实 PG 上实跑。
 
-仓库没有 CI，所以双库运行靠文档化的一次性容器命令，并在 `AGENTS.md` 写明迁移期内改动 store 必须两个库都跑。评估工具改用 pgx，顺带去掉它引入的 lib/pq，全仓库只留一个 PostgreSQL 驱动。
+仓库没有 CI，所以双库运行靠文档化的一次性容器命令，并在 `AGENTS.md` 写明迁移期内改动 store 必须两个库都跑。全仓库只引入 pgx 一个 PostgreSQL 驱动。
 
 ### D9：驱动和连接参数
 
@@ -186,7 +186,21 @@ mysql:
 
 ### D12：迁移用的 SQL 按用途分目录
 
-PG 的 schema SQL 只在 `migrations/postgres/`。迁移当次运行的脚本（预检、导出、导入后处理、校验）放在 `scripts/mysql-to-pg/`，因为它们不是 schema 的一部分，不应被"应用全部迁移"的步骤执行。其中预检和导出跑在 MySQL 上，导入后处理和校验跑在 PostgreSQL 上，用文件名前缀区分。
+PG 的 schema SQL 只在 `migrations/postgres/`。迁移当次运行的脚本（预检、导出、导入后处理、校验）放在 `scripts/mysql-to-pg/`，因为它们不是 schema 的一部分，不应被"应用全部迁移"的步骤执行。其中预检和导出跑在 MySQL 上，导入后处理和校验跑在 PostgreSQL 上，用文件名前缀区分。阶段 0 的检索测试脚本另放一处，见 D13。
+
+### D13：阶段 0 自带独立的测试脚本，不复用现有评估工具
+
+现有评估工具 `tools/pgvectoreval` 只存在于未合并的 worktree 里，而且是为切块级的检索质量和 pgvector 设计的。阶段 0 真正需要的东西它都没有：按线上表结构造数据，以及两种扩展在线上查询形态下的检索语句。所以阶段 0 自带一套小脚本，放在 `scripts/search-eval/`：
+
+- `postgres/`：建表、造数据、pg_textsearch 和 pg_search 各自的检索语句、计时脚本。计时区分冷缓存和暖缓存，并保存 `EXPLAIN ANALYZE`。
+- `mysql/`：同等数据量的建表、造数据和现有的 ngram 检索语句，用于复现超时。
+
+不采用的替代方案：
+
+- **先合并 worktree，再扩展那个工具。** 会把约 8300 行评估代码、一个未完成的变更和 lib/pq 带进 master，换来的只是报告和计时部分的复用。
+- **在那个 worktree 里做阶段 0。** 本变更的阶段 0 和后面的几个阶段会落在两条线上。
+
+代价是证据格式和之前那批评估报告不一致。阶段 0 的结论统一登记在本变更的 design 里，写明数据规模、版本、阈值和原始输出的位置。
 
 ## Risks / Trade-offs
 
@@ -197,7 +211,7 @@ PG 的 schema SQL 只在 `migrations/postgres/`。迁移当次运行的脚本（
 - [双后端并存期间维护成本翻倍，并存期被拉长] → MySQL 明确为过渡；并存期内新功能只在方言接缝里扩展；删除 MySQL 是下一个变更，观察期结束就做。
 - [没有 CI，双库测试可能被跳过] → 文档写明启动命令，并在 `AGENTS.md` 把"两个库都跑"列为迁移期内提交 store 改动的条件。
 - [现有证据的规模和形态都不够] → 阶段 0 全部在目标服务器上重跑，MySQL 基线用 8.0。
-- [评估工具在未合并的 worktree 里] → 阶段 0 开始前先合并，或在该 worktree 里继续扩展后再合并。
+- [阶段 0 的测试脚本和之前的评估是两套东西，证据格式不一致] → 阶段 0 的结论统一登记在本变更的 design，写明数据规模、版本、阈值和原始输出的位置。
 - [首次查询在冷缓存下仍然慢] → 阶段 0 的测试把冷缓存单列，结果决定是否需要在部署文档里加入预热步骤。
 
 ## Migration Plan

@@ -1,13 +1,13 @@
 ## 1. 阶段 0 准备
 
-- [ ] 1.1 把 worktree `blowball-pgvector-migration`（评估工具与变更 `evaluate-pgvector-migration`）合并到 master，或确定在该 worktree 里继续扩展；把 `/private/tmp` 里最终那几组评估报告拷贝到持久位置，并在本变更的 design 里登记路径。
-- [ ] 1.2 把评估工具的 PostgreSQL 驱动从 lib/pq 换成 pgx v5，从 `go.mod` 移除 lib/pq。
+- [ ] 1.1 不合并 worktree `blowball-pgvector-migration`，本变更不使用其中的评估工具 `tools/pgvectoreval`；把 `/private/tmp` 里最终那几组评估报告拷贝到持久位置，并在本变更的 design 里登记路径。
+- [ ] 1.2 在 `scripts/search-eval/` 下搭阶段 0 的测试脚本，分 `postgres/` 和 `mysql/` 两个子目录，各自放建表、造数据、检索语句和计时脚本；计时区分冷缓存（见 design 对冷缓存的定义）与暖缓存，并保存 `EXPLAIN ANALYZE`。
 - [ ] 1.3 目标服务器是 Linux。按 design D11 写 `deploy/postgres/Dockerfile`（以官方 `postgres:17` 为基础加装 pg_textsearch、zhparser、citext），另做一份装 pg_search 的对照镜像；本地和目标服务器都用这两个镜像，记录全部版本号。
 
 ## 2. 阶段 0：检索扩展的线上形态测试
 
-- [ ] 2.1 给 `tools/pgvectoreval` 增加"线上形态"模式：表结构对应 `sessions` 和 `messages`，同时实现"检索投影表"与"`messages` 加 `user_id`"两种候选；查询对应 store 的检索语句（会话去重、按会话更新时间排序、游标分页）。
-- [ ] 2.2 用固定 seed 生成百万级、用户数据量偏斜的合成数据；查询集覆盖中文、英文、代码标识符、常见词，以及数据量最大的用户。
+- [ ] 2.1 写 PostgreSQL 侧的建表和检索脚本：表结构对应 `sessions` 和 `messages`，同时实现"检索投影表"与"`messages` 加 `user_id`"两种候选；pg_textsearch 和 pg_search 各有一条检索语句，语义与 store 的检索一致（会话去重、按会话更新时间排序、游标分页）。
+- [ ] 2.2 写造数据脚本，用固定 seed 生成百万级、用户数据量偏斜的数据；查询集覆盖中文、英文、代码标识符、常见词，以及数据量最大的用户。MySQL 侧用同一份分布生成同等数据量。
 - [ ] 2.3 在目标服务器上分别用 pg_textsearch 和 pg_search 运行，记录冷缓存（数据库重启并清空操作系统页缓存后的首次查询，见 design 对冷缓存的定义）与暖缓存的 p50、p95、p99、执行计划、索引构建时间、索引体积和消息写入吞吐的变化。
 - [ ] 2.4 按暖态 p95 不超过 50 ms、p99 不超过 200 ms、冷缓存下首次查询不超过 1 秒这三个目标判定，选定扩展，并确定检索实现采用投影表还是给 `messages` 加 `user_id`。
 - [ ] 2.5 把扩展结论和证据路径回写到 design.md 的 D6，并补上冷缓存首次查询的结论。
@@ -17,9 +17,9 @@
 - [ ] 3.1 在目标服务器上验证 pg_dump 逻辑备份和 pg_basebackup 物理备份的恢复，记录 RPO、RTO，确认恢复后行数一致且检索可用。
 - [ ] 3.2 验证检索扩展和 zhparser 的安装与升级路径（含 `ALTER EXTENSION ... UPDATE`），记录步骤和耗时。
 - [ ] 3.3 用流复制备库验证故障切换，并记录所选扩展能否在备库上执行检索；pg_search 社区版把"备库不可用"记为已确认的结论。
-- [ ] 3.4 在 MySQL 8.0 上用同等数据量复现 `GET /api/v1/sessions/search` 首次查询超时，记录冷态和暖态的耗时与 `EXPLAIN ANALYZE`，确认或推翻"先全库匹配再按用户过滤造成 I/O"的推断。
+- [ ] 3.4 用 `scripts/search-eval/mysql/` 的脚本，在 MySQL 8.0 上以同等数据量复现 `GET /api/v1/sessions/search` 首次查询超时，记录冷态和暖态的耗时与 `EXPLAIN ANALYZE`，确认或推翻"先全库匹配再按用户过滤造成 I/O"的推断。
 - [ ] 3.5 在临时分支上写出 PG 基线 schema 的初稿，用它试跑现有 store 测试，产出"PostgreSQL 上失败点"清单，并归类到 design D5 的各项。
-- [ ] 3.6 完成 `evaluate-pgvector-migration` 的任务 5.2 和 5.3，按证据更新该变更的报告结论。
+- [ ] 3.6 把备份恢复、扩展升级和故障切换的证据（命令、耗时、日志位置）登记到本变更的 design；`evaluate-pgvector-migration` 的任务 5.2 和 5.3 不在本变更范围内。
 - [ ] 3.7 阶段 0 评审：第 2、3 组的证据齐全并已回写 design 之后，才开始第 5 组。
 
 ## 4. 阶段 1：方言接缝（只接 MySQL，可与第 2、3 组并行）
