@@ -77,7 +77,7 @@ PostgreSQL 后端 SHALL 通过 schema 轨道在可搜索消息正文上建立 BM
 
 搜索 SHALL 使用固定 5 秒数据库 deadline，超时或取消 SHALL 返回 503 `SEARCH_UNAVAILABLE` 并记录带 trace_id 的日志；其他存储错误使用统一 500。搜索 SHALL NOT 读取 Redis 消息缓存，且一次请求 SHALL 使用固定数量 SQL 获取会话、代表命中和标题，禁止 N+1 查询。
 
-PostgreSQL 后端的实现验收 SHALL 在目标服务器上进行，数据 SHALL 采用线上形态：会话与消息的关联、百万级消息、用户数据量偏斜。查询 SHALL 覆盖中文、英文、常见词、代码标识符，以及数据量最大的用户。验收 SHALL 分别记录冷缓存与暖缓存下的延迟和执行计划，并保存结果查询的 `EXPLAIN ANALYZE` 证据。暖态延迟目标为 p95 不超过 50 ms、p99 不超过 200 ms。fake 或 SQL mock 测试 SHALL NOT 被当作性能验证。
+PostgreSQL 后端的实现验收 SHALL 在目标服务器上进行，数据 SHALL 采用线上形态：会话与消息的关联、百万级消息、用户数据量偏斜。查询 SHALL 覆盖中文、英文、常见词、代码标识符，以及数据量最大的用户。验收 SHALL 分别记录冷缓存与暖缓存下的延迟和执行计划，并保存结果查询的 `EXPLAIN ANALYZE` 证据。暖态延迟目标为 p95 不超过 50 ms、p99 不超过 200 ms；冷缓存（数据库重启且操作系统页缓存清空后）下的首次查询不超过 1 秒。fake 或 SQL mock 测试 SHALL NOT 被当作性能验证。
 
 迁移期 MySQL 后端的验收 SHALL 保持原有要求：在真实 MySQL 8.0 上验证并保存 `EXPLAIN ANALYZE` 证据。
 
@@ -91,7 +91,7 @@ PostgreSQL 后端的实现验收 SHALL 在目标服务器上进行，数据 SHAL
 - **WHEN** 实施者在包含多个用户及大量消息的目标后端数据上运行结果查询
 - **THEN** EXPLAIN ANALYZE 证据显示实际访问路径与资源消耗，并据此确认或调整查询，而非仅依赖索引存在的假设
 
-#### Scenario: 数据量大的用户冷缓存首次搜索不超时
+#### Scenario: 数据量大的用户冷缓存首次搜索在目标内完成
 
 - **WHEN** 缓存为冷，数据量最大的用户用常见词发起第一次搜索
-- **THEN** 请求在 5 秒 deadline 内返回，该次延迟和执行计划被记入验收证据
+- **THEN** 请求在 1 秒内返回，该次延迟和执行计划被记入验收证据
