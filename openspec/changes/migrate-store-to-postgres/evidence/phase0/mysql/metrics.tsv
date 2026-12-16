@@ -1,0 +1,6 @@
+metric	value
+server_version	8.0.46
+messages	1000000
+sessions	20000
+index_build_seconds	112.8630
+fulltext_index_present	1

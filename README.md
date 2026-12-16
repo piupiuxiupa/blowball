@@ -65,6 +65,8 @@ jwt:
 All values support `${VAR}` and `${VAR:default}` environment substitution.
 Models are no longer YAML keys. Apply `migrations/033_model_catalog.sql`, then
 review and load [`docs/model-catalog.example.sql`](docs/model-catalog.example.sql)
+(PostgreSQL: apply `migrations/postgres/040_baseline.sql` via `psql -f migrations/postgres/040_baseline.sql`
+and load `docs/model-catalog.example.postgres.sql`)
 (or deployment-specific INSERTs) before starting API/Agent. Every row needs a
 non-empty `display` label in addition to its unique `name` model ID; the frontend
 shows `display` and submits `name`. An empty `model_catalog_entries` table

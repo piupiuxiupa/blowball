@@ -1,0 +1,53 @@
+                                                                                                     QUERY PLAN                                                                                                     
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop Left Join  (cost=934274.79..934621.83 rows=21 width=268) (actual time=3322.597..3322.749 rows=21 loops=1)
+   Buffers: shared hit=35854, temp read=1107 written=1110
+   ->  Nested Loop  (cost=934274.50..934451.42 rows=21 width=236) (actual time=3322.578..3322.646 rows=21 loops=1)
+         Buffers: shared hit=35791, temp read=1107 written=1110
+         ->  Limit  (cost=934274.08..934274.13 rows=21 width=53) (actual time=3322.550..3322.554 rows=21 loops=1)
+               Buffers: shared hit=35707, temp read=1107 written=1110
+               ->  Sort  (cost=934274.08..934274.68 rows=239 width=53) (actual time=3209.462..3209.465 rows=21 loops=1)
+                     Sort Key: matched.update_time DESC, matched.session_id DESC
+                     Sort Method: top-N heapsort  Memory: 30kB
+                     Buffers: shared hit=35707, temp read=1107 written=1110
+                     ->  Subquery Scan on matched  (cost=932594.52..934267.64 rows=239 width=53) (actual time=3161.736..3208.730 rows=8000 loops=1)
+                           Filter: (matched.match_rank = 1)
+                           Buffers: shared hit=35701, temp read=1107 written=1110
+                           ->  WindowAgg  (cost=932594.52..933670.09 rows=47804 width=69) (actual time=3161.733..3208.345 rows=8000 loops=1)
+                                 Run Condition: (row_number() OVER (?) <= 1)
+                                 Buffers: shared hit=35701, temp read=1107 written=1110
+                                 ->  Sort  (cost=932594.50..932714.01 rows=47804 width=61) (actual time=3161.706..3202.140 rows=122000 loops=1)
+                                       Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                                       Sort Method: external merge  Disk: 8856kB
+                                       Buffers: shared hit=35701, temp read=1107 written=1110
+                                       ->  Nested Loop  (cost=0.72..927079.97 rows=47804 width=61) (actual time=1.120..3012.308 rows=122000 loops=1)
+                                             Buffers: shared hit=35698
+                                             ->  Index Scan using idx_projection_user on message_search_projection p  (cost=0.42..917609.39 rows=119511 width=53) (actual time=0.956..2952.098 rows=122000 loops=1)
+                                                   Index Cond: ((user_id)::text = '10000000-0000-0000-0000-000000000001'::text)
+                                                   Filter: (bm25_text_bm25query_score(content, 'idx_projection_bm25:common'::bm25query, (tableoid)::internal) < '0'::double precision)
+                                                   Rows Removed by Filter: 240000
+                                                   Buffers: shared hit=11698
+                                             ->  Memoize  (cost=0.30..0.34 rows=1 width=45) (actual time=0.000..0.000 rows=1 loops=122000)
+                                                   Cache Key: p.session_id
+                                                   Cache Mode: logical
+                                                   Hits: 114000  Misses: 8000  Evictions: 0  Overflows: 0  Memory Usage: 1391kB
+                                                   Buffers: shared hit=24000
+                                                   ->  Index Scan using sessions_pkey on sessions s  (cost=0.29..0.33 rows=1 width=45) (actual time=0.004..0.004 rows=1 loops=8000)
+                                                         Index Cond: ((session_id)::text = (p.session_id)::text)
+                                                         Filter: ((user_id)::text = '10000000-0000-0000-0000-000000000001'::text)
+                                                         Buffers: shared hit=24000
+         ->  Index Scan using messages_pkey on messages representative  (cost=0.42..8.44 rows=1 width=191) (actual time=0.004..0.004 rows=1 loops=21)
+               Index Cond: (id = matched.message_id)
+               Buffers: shared hit=84
+   ->  Index Scan using titles_pkey on titles t  (cost=0.29..8.11 rows=1 width=51) (actual time=0.004..0.004 rows=1 loops=21)
+         Index Cond: ((session_id)::text = (matched.session_id)::text)
+         Buffers: shared hit=63
+ Planning:
+   Buffers: shared hit=506
+ Planning Time: 5.285 ms
+ JIT:
+   Functions: 36
+   Options: Inlining true, Optimization true, Expressions true, Deforming true
+   Timing: Generation 0.891 ms (Deform 0.339 ms), Inlining 40.425 ms, Optimization 37.188 ms, Emission 35.514 ms, Total 114.017 ms
+ Execution Time: 3347.082 ms
+(50 rows)

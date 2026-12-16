@@ -41,6 +41,10 @@ runs on a fresh volume.
             migrations/035_time_filtered_list_pagination.sql; do
      mysql -h 127.0.0.1 -u blowball -p blowball < "$f"
    done
+   # PostgreSQL：040 基线包含 026–040 的最终形态，按轨道应用全部 PG 迁移
+   for f in migrations/postgres/*.sql; do
+     psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f "$f"
+   done
    ```
 
    027 marks every pre-existing occurrence `session_source=legacy_interactive`
@@ -80,6 +84,8 @@ runs on a fresh volume.
 
    ```bash
    mysql -h 127.0.0.1 -u blowball -p blowball < migrations/031_scheduled_subagent_run_timestamps.sql
+   # PostgreSQL 轨道以 040 基线起步，已包含 031 的 create_time/update_time 列
+   psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f migrations/postgres/040_baseline.sql
    ```
 
 2. **Stop the old embedded scheduler** (`scheduled_tasks.enabled: true` on the
@@ -88,6 +94,8 @@ runs on a fresh volume.
 
    ```bash
    mysql -h 127.0.0.1 -u blowball -p blowball < migrations/030_legacy_scheduled_quiesce.sql
+   # PostgreSQL 是新库轨道，没有 embedded-scheduler 遗留数据需要 quiesce；新库直接应用 040/041
+   psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f migrations/postgres/040_baseline.sql
    ```
 
    030 cancels unstarted legacy occurrences, marks started/unknown ones

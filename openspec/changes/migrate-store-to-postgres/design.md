@@ -126,7 +126,13 @@ schema 轨道放在 `migrations/postgres/`。`migrations/` 根目录只放 MySQL
 - **复制。** pg_search 社区版在备库回放 BM25 索引时让备库进程退出，要企业版才能保留流复制。pg_textsearch 的 BM25 查询在备库上正常执行。整合之后 PostgreSQL 是唯一的关系数据存储，流复制是它做备份、故障切换和读分流的基础，所以优先保留这个能力。
 - **过滤。** pg_textsearch 的过滤查询目前不是单次索引扫描完成，评估里大用户的延迟随该用户的行数增长；pg_search 的过滤在索引扫描内完成，恰好是线上检索需要的形态。
 
-因此默认选 pg_textsearch，前提是它在阶段 0 的线上形态测试里达到延迟目标；不达标就改用 pg_search，接受单节点，并在 runbook 里写明备份只能走逻辑备份或停写后的物理备份。检索语句整条由方言提供，以后换扩展只改这一处和索引 DDL。
+**阶段 0 结论（已回写）：选用 `pg_search` 0.26.5（jieba）+ 检索投影表。** 在 1,000,000 消息/20,000 会话的线上形态数据上（本地 Linux 容器，arm64，镜像同 `deploy/postgres/VERSIONS.md`）：
+
+- projection + pg_search：6 个查询暖态 p50 14.3–37.9 ms、p95 14.6–38.6 ms、p99 15.4–38.6 ms；冷缓存（数据库重启 + `drop_caches`）首次查询 159–469 ms，全部满足暖态 p95<=50 ms / p99<=200 ms / 冷态<=1 s。索引构建 6.34 s、110.4 MiB；消息写入 19,607 -> 15,152 rows/s。
+- messages 加 `user_id` + pg_search：暖态 p95 75–845 ms，宽表部分 BM25 索引的聚合扫描约 360 ms，不达标。
+- projection + pg_textsearch 1.6.1 + zhparser 2.3：用户条件无法进入单列 BM25 索引，最大用户查询 3.35–3.84 s（计划中 240,000 行被过滤器丢弃），不达标；且 zhparser 2.2->2.3 没有 `ALTER EXTENSION UPDATE` 路径。
+- 证据：`openspec/changes/migrate-store-to-postgres/evidence/phase0/`（`projection-pg_search/`、`user_id-pg_search/`、`projection-pg_textsearch/`、`mysql/`，含 metrics、warm/cold 结果与 EXPLAIN ANALYZE）。
+- pg_search 社区版代价：备库不可用（流复制备库上任何读取都被扩展拒绝，已由 `evidence/phase0-ops/streaming-replica-pg-search.txt` 确认；故障切换 promote 后读写正常）。runbook 与部署文档必须写明备份只能走逻辑备份或停写后的物理备份，以及单节点约束。检索语句整条由方言提供，以后换扩展只改这一处和索引 DDL。
 
 无论选哪个扩展，PG 上的检索都要满足一条新的要求：**用户过滤在索引访问路径内完成，不得先取回其他用户的行再过滤**。现有查询做不到这一点，因为 `messages` 上没有 `user_id`。两种实现方式，由阶段 0 的实测决定：
 
@@ -203,6 +209,20 @@ PG 的 schema SQL 只在 `migrations/postgres/`。迁移当次运行的脚本（
 - **在那个 worktree 里做阶段 0。** 本变更的阶段 0 和后面的几个阶段会落在两条线上。
 
 代价是证据格式和之前那批评估报告不一致。阶段 0 的结论统一登记在本变更的 design 里，写明数据规模、版本、阈值和原始输出的位置。
+
+## 阶段 0 证据登记
+
+背景评估最终报告：`evidence/initial-bm25-eval/`（从 `/private/tmp` 复制的四个最终目录及 manifest）。
+
+阶段 0 运行证据（完整摘要见 `evidence/phase0-ops/operations-summary.md`）：
+
+- **检索扩展选型**：`evidence/phase0/` 下三组完整 100 万消息基准与 `EXPLAIN ANALYZE`；结论见 D6（选中 pg_search + projection table）。
+- **MySQL 8.0 超时复现**：`evidence/phase0/mysql/`，1,000,000 行；暖态 1.66–7.86 s，冷态 2.52–8.43 s，4 个查询超过 5 s；计划显示 FULLTEXT 匹配 345,911 行后才按 sessions owner 过滤，确认"先全库匹配再按用户过滤造成 I/O"的推断。
+- **备份恢复（3.1）**：逻辑 `pg_dump -Fc` 3.83 s / 93,069,798 字节，`pg_restore` 恢复 24.91 s，四张表行数一致且两段式检索 21 行/16 ms；物理 `pg_basebackup -Ft -z -X stream` 11.0 s / 219,582,464 字节，恢复启动到检索成功 1.58 s，行数一致。停写窗口内 RPO=0。日志：`evidence/phase0-ops/logical-backup-restore.txt`、`physical-backup-restore.txt`。
+- **扩展安装/升级（3.2）**：pg_search 0.26.4->0.26.5 `ALTER EXTENSION UPDATE` 67 ms，全新安装 0.26.5 110 ms；vector 88 ms；citext 74 ms。pg_textsearch 0.4.0->1.6.1 65 ms；zhparser 2.2->2.3 无更新路径，只能删除重建，记录于 `evidence/phase0-ops/extension-install-upgrade-*.txt`。
+- **流复制与故障切换（3.3）**：pg_search 社区版备库拒绝所有读取（已确认，不能作为读备库；需企业版）；`pg_promote()` 后 `pg_is_in_recovery()=f`，写入和计数成功（5001 行）。日志：`evidence/phase0-ops/streaming-replica-pg-search.txt`。
+- **基线 schema 初稿失败清单（3.5）**：`evidence/phase0-baseline-failure-list.md`，按 D4/D5 分类（布尔谓词、RowsAffected 匹配/改变语义、update_time 触发器显式赋值、identity 序列、STRAIGHT_JOIN 排序、citext 大小写、测试基础设施）。
+- **阶段 0 评审（3.7）**：第 2、3 组证据齐全并回写本文件后，才进入第 5 组及后续实现。
 
 ## Risks / Trade-offs
 

@@ -1,0 +1,85 @@
+                                                                                                                                                                                                                                  QUERY PLAN                                                                                                                                                                                                                                  
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop Left Join  (cost=9.03..17.07 rows=1 width=130) (actual time=8.106..8.343 rows=17 loops=1)
+   Buffers: shared hit=272 read=14
+   CTE matched_sessions
+     ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=1 width=37) (actual time=7.963..7.967 rows=17 loops=1)
+           Backend: DataFusion
+           Indexes: idx_projection_bm25 (p)
+           Group By: session_id
+           DataFusion Physical Plan: 
+             : AggregateExec: mode=Final, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=17, output_bytes=1664.0 B, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+             :   TantivyDecodeExec: decode=[session_id], metrics=[output_rows=17, output_bytes=1136.0 B, output_batches=1]
+             :     AggregateExec: mode=Partial, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=17, output_bytes=1024.0 B, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0, skipped_aggregation_rows=0, reduction_factor=100% (17/17)]
+             :       TantivyFetchExec: fetch=[session_id], metrics=[output_rows=17, output_bytes=136.0 B, output_batches=2]
+             :         CooperativeExec
+             :           PgSearchScan: table=p, segments=5, visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"10000000-0000-0000-0000-000000000021"}}}},{"with_index":{"query":{"match":{"field":"content","value":"SearchSessionContent","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=17, output_bytes=136.0 B, output_batches=2]
+           Buffers: shared hit=178
+   CTE page
+     ->  Limit  (cost=8.74..8.74 rows=1 width=45) (actual time=8.097..8.099 rows=17 loops=1)
+           Buffers: shared hit=235
+           ->  Sort  (cost=8.74..8.74 rows=1 width=45) (actual time=8.096..8.098 rows=17 loops=1)
+                 Sort Key: s.update_time DESC, s.session_id DESC
+                 Sort Method: quicksort  Memory: 26kB
+                 Buffers: shared hit=235
+                 ->  Nested Loop  (cost=0.29..8.73 rows=1 width=45) (actual time=7.980..8.076 rows=17 loops=1)
+                       Buffers: shared hit=229
+                       ->  CTE Scan on matched_sessions ms  (cost=0.00..0.02 rows=1 width=90) (actual time=7.964..7.968 rows=17 loops=1)
+                             Buffers: shared hit=178
+                       ->  Index Scan using sessions_pkey on sessions s  (cost=0.29..8.31 rows=1 width=45) (actual time=0.006..0.006 rows=1 loops=17)
+                             Index Cond: ((session_id)::text = (ms.session_id)::text)
+                             Filter: ((user_id)::text = '10000000-0000-0000-0000-000000000021'::text)
+                             Buffers: shared hit=51
+   ->  CTE Scan on page  (cost=0.00..0.02 rows=1 width=98) (actual time=8.098..8.102 rows=17 loops=1)
+         Buffers: shared hit=235
+   ->  Index Scan using titles_pkey on titles t  (cost=0.29..8.30 rows=1 width=51) (actual time=0.014..0.014 rows=1 loops=17)
+         Index Cond: ((session_id)::text = (page.session_id)::text)
+         Buffers: shared hit=37 read=14
+ Planning:
+   Buffers: shared hit=689
+ Planning Time: 82.817 ms
+ Execution Time: 8.422 ms
+(39 rows)
+
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           QUERY PLAN                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=10.45..18.50 rows=1 width=228) (actual time=5.977..6.040 rows=17 loops=1)
+   Buffers: shared hit=242
+   ->  Subquery Scan on matched  (cost=10.02..10.06 rows=1 width=45) (actual time=5.972..5.978 rows=17 loops=1)
+         Filter: (matched.match_rank = 1)
+         Buffers: shared hit=174
+         ->  WindowAgg  (cost=10.02..10.04 rows=1 width=61) (actual time=5.971..5.977 rows=17 loops=1)
+               Run Condition: (row_number() OVER (?) <= 1)
+               Buffers: shared hit=174
+               ->  Sort  (cost=10.02..10.03 rows=1 width=53) (actual time=5.969..5.970 rows=17 loops=1)
+                     Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                     Sort Method: quicksort  Memory: 26kB
+                     Buffers: shared hit=174
+                     ->  Custom Scan (ParadeDB Base Scan) on message_search_projection p  (cost=10.00..10.01 rows=1 width=53) (actual time=5.844..5.948 rows=17 loops=1)
+                           Table: message_search_projection
+                           Index: idx_projection_bm25
+                           Segment Count: 5
+                           Segments:
+                             Included: 5
+                             Pruned: 0
+                           Heap Fetches: 17
+                           Buffer Hits:
+                             Total: 171
+                             Columnar Fields: 29
+                             Heap: 17
+                             Metadata: 16
+                             Postings: 44
+                             Term Dictionary: 28
+                             Other: 37
+                           Exec Method: NormalScanExecState
+                           Scores: false
+                           Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"10000000-0000-0000-0000-000000000021"}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["20000000-0000-0000-0000-000000019799","20000000-0000-0000-0000-000000019611","20000000-0000-0000-0000-000000019235","20000000-0000-0000-0000-000000019141","20000000-0000-0000-0000-000000018765","20000000-0000-0000-0000-000000018671","20000000-0000-0000-0000-000000018577","20000000-0000-0000-0000-000000018295","20000000-0000-0000-0000-000000018201","20000000-0000-0000-0000-000000018107","20000000-0000-0000-0000-000000017825","20000000-0000-0000-0000-000000017731","20000000-0000-0000-0000-000000017637","20000000-0000-0000-0000-000000017261","20000000-0000-0000-0000-000000017167","20000000-0000-0000-0000-000000016791","20000000-0000-0000-0000-000000016603"]}}}},{"with_index":{"query":{"match":{"field":"content","value":"SearchSessionContent","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}
+                           Buffers: shared hit=171
+   ->  Index Scan using messages_pkey on messages representative  (cost=0.42..8.44 rows=1 width=191) (actual time=0.003..0.003 rows=1 loops=17)
+         Index Cond: (id = matched.message_id)
+         Buffers: shared hit=68
+ Planning:
+   Buffers: shared hit=284
+ Planning Time: 0.681 ms
+ Execution Time: 6.096 ms
+(39 rows)

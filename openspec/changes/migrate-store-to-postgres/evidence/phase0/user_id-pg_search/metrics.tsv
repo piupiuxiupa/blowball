@@ -1,0 +1,15 @@
+metric	value
+candidate	user_id
+extension	pg_search
+server_version	17.12 (Debian 17.12-1.pgdg13+1)
+extension_version	0.26.5
+zhparser_version	
+shared_preload_libraries	pg_search
+messages	1002000
+sessions	20000
+index_build_seconds	9.4600
+index_bytes	115113984
+write_baseline_seconds	0.0650
+write_baseline_rows_per_s	15384.6
+write_indexed_seconds	0.0580
+write_indexed_rows_per_s	17241.4

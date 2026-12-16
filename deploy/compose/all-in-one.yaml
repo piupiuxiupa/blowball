@@ -32,9 +32,28 @@ services:
       MYSQL_PASSWORD: blowballpassword
     volumes:
       - mysql_data:/var/lib/mysql
+      # MySQL entrypoint processes only top-level files in initdb.d; the
+      # migrations/postgres/ subdirectory is intentionally not executed.
       - ../../migrations:/docker-entrypoint-initdb.d
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres:
+    # Migration-period PostgreSQL 17 backend (pg_search image; see
+    # deploy/postgres/VERSIONS.md). Services default to mysql until
+    # database.backend is switched to postgres in their configs.
+    image: ${POSTGRES_IMAGE:-blowball-postgres:pg17-pg-search-0.26.5}
+    environment:
+      POSTGRES_USER: blowball
+      POSTGRES_PASSWORD: blowballpassword
+      POSTGRES_DB: blowball
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U blowball -d blowball"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -172,6 +191,7 @@ services:
 
 volumes:
   mysql_data:
+  postgres_data:
   redis_data:
   minio_data:
   blowball_data:

@@ -1,0 +1,15 @@
+metric	value
+candidate	projection
+extension	pg_textsearch
+server_version	17.12 (Debian 17.12-1.pgdg13+1)
+extension_version	1.6.1
+zhparser_version	2.3
+shared_preload_libraries	pg_textsearch
+messages	1002000
+sessions	20000
+index_build_seconds	41.2670
+index_bytes	308649984
+write_baseline_seconds	0.0920
+write_baseline_rows_per_s	10869.6
+write_indexed_seconds	0.1280
+write_indexed_rows_per_s	7812.5

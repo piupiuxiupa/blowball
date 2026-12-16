@@ -6,21 +6,21 @@
 
 ## 2. 阶段 0：检索扩展的线上形态测试
 
-- [ ] 2.1 写 PostgreSQL 侧的建表和检索脚本：表结构对应 `sessions` 和 `messages`，同时实现"检索投影表"与"`messages` 加 `user_id`"两种候选；pg_textsearch 和 pg_search 各有一条检索语句，语义与 store 的检索一致（会话去重、按会话更新时间排序、游标分页）。
-- [ ] 2.2 写造数据脚本，用固定 seed 生成百万级、用户数据量偏斜的数据；查询集覆盖中文、英文、代码标识符、常见词，以及数据量最大的用户。MySQL 侧用同一份分布生成同等数据量。
-- [ ] 2.3 在目标服务器上分别用 pg_textsearch 和 pg_search 运行，记录冷缓存（数据库重启并清空操作系统页缓存后的首次查询，见 design 对冷缓存的定义）与暖缓存的 p50、p95、p99、执行计划、索引构建时间、索引体积和消息写入吞吐的变化。
-- [ ] 2.4 按暖态 p95 不超过 50 ms、p99 不超过 200 ms、冷缓存下首次查询不超过 1 秒这三个目标判定，选定扩展，并确定检索实现采用投影表还是给 `messages` 加 `user_id`。
-- [ ] 2.5 把扩展结论和证据路径回写到 design.md 的 D6，并补上冷缓存首次查询的结论。
+- [x] 2.1 写 PostgreSQL 侧的建表和检索脚本：表结构对应 `sessions` 和 `messages`，同时实现"检索投影表"与"`messages` 加 `user_id`"两种候选；pg_textsearch 和 pg_search 各有一条检索语句，语义与 store 的检索一致（会话去重、按会话更新时间排序、游标分页）。
+- [x] 2.2 写造数据脚本，用固定 seed 生成百万级、用户数据量偏斜的数据；查询集覆盖中文、英文、代码标识符、常见词，以及数据量最大的用户。MySQL 侧用同一份分布生成同等数据量。
+- [x] 2.3 在目标服务器上分别用 pg_textsearch 和 pg_search 运行，记录冷缓存（数据库重启并清空操作系统页缓存后的首次查询，见 design 对冷缓存的定义）与暖缓存的 p50、p95、p99、执行计划、索引构建时间、索引体积和消息写入吞吐的变化。
+- [x] 2.4 按暖态 p95 不超过 50 ms、p99 不超过 200 ms、冷缓存下首次查询不超过 1 秒这三个目标判定，选定扩展，并确定检索实现采用投影表还是给 `messages` 加 `user_id`。
+- [x] 2.5 把扩展结论和证据路径回写到 design.md 的 D6，并补上冷缓存首次查询的结论。
 
 ## 3. 阶段 0：运维证据、超时复现与等价性清单
 
-- [ ] 3.1 在目标服务器上验证 pg_dump 逻辑备份和 pg_basebackup 物理备份的恢复，记录 RPO、RTO，确认恢复后行数一致且检索可用。
-- [ ] 3.2 验证检索扩展和 zhparser 的安装与升级路径（含 `ALTER EXTENSION ... UPDATE`），记录步骤和耗时。
-- [ ] 3.3 用流复制备库验证故障切换，并记录所选扩展能否在备库上执行检索；pg_search 社区版把"备库不可用"记为已确认的结论。
-- [ ] 3.4 用 `scripts/search-eval/mysql/` 的脚本，在 MySQL 8.0 上以同等数据量复现 `GET /api/v1/sessions/search` 首次查询超时，记录冷态和暖态的耗时与 `EXPLAIN ANALYZE`，确认或推翻"先全库匹配再按用户过滤造成 I/O"的推断。
-- [ ] 3.5 在临时分支上写出 PG 基线 schema 的初稿，用它试跑现有 store 测试，产出"PostgreSQL 上失败点"清单，并归类到 design D5 的各项。
-- [ ] 3.6 把备份恢复、扩展升级和故障切换的证据（命令、耗时、日志位置）登记到本变更的 design；`evaluate-pgvector-migration` 的任务 5.2 和 5.3 不在本变更范围内。
-- [ ] 3.7 阶段 0 评审：第 2、3 组的证据齐全并已回写 design 之后，才开始第 5 组。
+- [x] 3.1 在目标服务器上验证 pg_dump 逻辑备份和 pg_basebackup 物理备份的恢复，记录 RPO、RTO，确认恢复后行数一致且检索可用。
+- [x] 3.2 验证检索扩展和 zhparser 的安装与升级路径（含 `ALTER EXTENSION ... UPDATE`），记录步骤和耗时。
+- [x] 3.3 用流复制备库验证故障切换，并记录所选扩展能否在备库上执行检索；pg_search 社区版把"备库不可用"记为已确认的结论。
+- [x] 3.4 用 `scripts/search-eval/mysql/` 的脚本，在 MySQL 8.0 上以同等数据量复现 `GET /api/v1/sessions/search` 首次查询超时，记录冷态和暖态的耗时与 `EXPLAIN ANALYZE`，确认或推翻"先全库匹配再按用户过滤造成 I/O"的推断。
+- [x] 3.5 在临时分支上写出 PG 基线 schema 的初稿，用它试跑现有 store 测试，产出"PostgreSQL 上失败点"清单，并归类到 design D5 的各项。
+- [x] 3.6 把备份恢复、扩展升级和故障切换的证据（命令、耗时、日志位置）登记到本变更的 design；`evaluate-pgvector-migration` 的任务 5.2 和 5.3 不在本变更范围内。
+- [x] 3.7 阶段 0 评审：第 2、3 组的证据齐全并已回写 design 之后，才开始第 5 组。
 
 ## 4. 阶段 1：方言接缝（只接 MySQL，可与第 2、3 组并行）
 
@@ -36,34 +36,34 @@
 
 ## 5. 阶段 2：PostgreSQL schema 轨道
 
-- [ ] 5.1 编写 `migrations/postgres/040_baseline.sql`：按 design D4 的类型映射转换全部 38 张表及其索引、唯一约束和外键，约束名与 MySQL 保持一致。
-- [ ] 5.2 为带 `ON UPDATE CURRENT_TIMESTAMP` 的表创建触发器（共用一个触发器函数），并用测试验证"值未变化不更新、显式赋值不覆盖"。
-- [ ] 5.3 `users.username` 使用 `citext`，并验证登录和唯一约束在大小写不同的输入下行为不变。
-- [ ] 5.4 新增 schema 对照测试：把 MySQL 轨道和 PG 轨道分别应用到最新，逐表比较列、可空性、默认值、索引、唯一约束和外键。
-- [ ] 5.5 按任务 2.4 的结论实现检索所需的表结构（投影表，或 `messages.user_id` 及其索引），放进 PG 轨道在基线之后的迁移文件。
+- [x] 5.1 编写 `migrations/postgres/040_baseline.sql`：按 design D4 的类型映射转换全部 38 张表及其索引、唯一约束和外键，约束名与 MySQL 保持一致。
+- [x] 5.2 为带 `ON UPDATE CURRENT_TIMESTAMP` 的表创建触发器（共用一个触发器函数），并用测试验证"值未变化不更新、显式赋值不覆盖"。
+- [x] 5.3 `users.username` 使用 `citext`，并验证登录和唯一约束在大小写不同的输入下行为不变。
+- [x] 5.4 新增 schema 对照测试：把 MySQL 轨道和 PG 轨道分别应用到最新，逐表比较列、可空性、默认值、索引、唯一约束和外键。
+- [x] 5.5 按任务 2.4 的结论实现检索所需的表结构（投影表，或 `messages.user_id` 及其索引），放进 PG 轨道在基线之后的迁移文件。
 
 ## 6. 阶段 2：PostgreSQL 方言与检索
 
-- [ ] 6.1 实现 PostgreSQL 方言：构造函数接受后端并用 pgx 打开连接；命名锁用 64 位键和独占连接上的 `lock_timeout`（取到后复位）；重复键按 SQLSTATE 23505 和约束名判定；自增主键用 `RETURNING id`；补齐 JSON 等价表达式。
-- [ ] 6.2 实现检索语句：使用任务 2.4 选定的扩展，用户条件参与索引访问，SQL 整条由方言提供。
-- [ ] 6.3 配置：新增 `database.backend`（缺省 mysql）和 `postgres.dsn` 及其校验；更新 api、agent、scheduler 三份 example 模板和 scheduler 的配置模块；补配置解析的单元测试。
-- [ ] 6.4 `pkg/boot`、`seed` 子命令和 scheduler 的 `main.go` 按配置选择后端，并保持原有的关闭顺序。
-- [ ] 6.5 测试基建：新增 `PG_TEST_DSN`；测试启动时把 PG 迁移轨道应用到一次性数据库；14 个带手写 DDL 的测试文件在 setup 和 cleanup 里按后端分支；`lockTestSchema` 经方言加锁。
-- [ ] 6.6 在 PG 上跑通全部真实库 store 测试；为任务 4.6 和 4.8 清单里的每一项补对照用例，在两个后端上跑同一份断言。
-- [ ] 6.7 在真实 PG 上实跑并发不变量：scheduler 的 claim、执行回执、附件配额锁、会话转换的唯一约束。
-- [ ] 6.8 大小写与时间：ID 列在 API 边界规范成小写；补一个对照测试，用同一批行比较两个后端读出的时刻和排序结果。
-- [ ] 6.9 回归：`make test`、`make lint` 通过；`MYSQL_TEST_DSN` 和 `PG_TEST_DSN` 下的真实库测试各自全部通过。
+- [x] 6.1 实现 PostgreSQL 方言：构造函数接受后端并用 pgx 打开连接；命名锁用 64 位键和独占连接上的 `lock_timeout`（取到后复位）；重复键按 SQLSTATE 23505 和约束名判定；自增主键用 `RETURNING id`；补齐 JSON 等价表达式。
+- [x] 6.2 实现检索语句：使用任务 2.4 选定的扩展，用户条件参与索引访问，SQL 整条由方言提供。
+- [x] 6.3 配置：新增 `database.backend`（缺省 mysql）和 `postgres.dsn` 及其校验；更新 api、agent、scheduler 三份 example 模板和 scheduler 的配置模块；补配置解析的单元测试。
+- [x] 6.4 `pkg/boot`、`seed` 子命令和 scheduler 的 `main.go` 按配置选择后端，并保持原有的关闭顺序。
+- [x] 6.5 测试基建：新增 `PG_TEST_DSN`；测试启动时把 PG 迁移轨道应用到一次性数据库；14 个带手写 DDL 的测试文件在 setup 和 cleanup 里按后端分支；`lockTestSchema` 经方言加锁。
+- [x] 6.6 在 PG 上跑通全部真实库 store 测试；为任务 4.6 和 4.8 清单里的每一项补对照用例，在两个后端上跑同一份断言。
+- [x] 6.7 在真实 PG 上实跑并发不变量：scheduler 的 claim、执行回执、附件配额锁、会话转换的唯一约束。
+- [x] 6.8 大小写与时间：ID 列在 API 边界规范成小写；补一个对照测试，用同一批行比较两个后端读出的时刻和排序结果。
+- [x] 6.9 回归：`make test`、`make lint` 通过；`MYSQL_TEST_DSN` 和 `PG_TEST_DSN` 下的真实库测试各自全部通过。
 
 ## 7. 阶段 3：迁移工具与部署物料
 
-- [ ] 7.1 在 `scripts/mysql-to-pg/` 写预检脚本：各表行数、时区与排序规则、超出有符号范围的值、零日期和 NUL 字节。
-- [ ] 7.2 写导出与导入脚本：schema 只由 PG 轨道生成，工具只导数据；按先 `users`、`sessions` 后其余表的顺序导入。
-- [ ] 7.3 写导入后脚本：对齐自增序列、`ANALYZE`、创建 BM25 索引。
-- [ ] 7.4 写校验脚本：逐表行数、按主键排序的校验和、序列当前值不小于最大 ID、外键完整；任一项不一致以非零状态退出。
-- [ ] 7.5 写 runbook `docs/mysql-to-postgres-migration.md`：预检、停写、导数据、校验、切换、验证、回滚，写明观察期长度和观察期内回滚的前提。
-- [ ] 7.6 写 `docs/postgres-backend.md`：扩展安装与版本、配置字段、与 MySQL 的已知行为差异、备份恢复方式（选 pg_search 时写明单节点约束）。
-- [ ] 7.7 部署物料：`deploy/postgres/Dockerfile` 与对应的 PostgreSQL compose 服务、健康检查；`docs/nacos-config.md` 增加新字段；现有文档里 9 处应用 MySQL 迁移的命令补充对应的 `psql` 命令；在 compose 里确认 MySQL 的初始化不会执行 `migrations/postgres/` 下的文件。
-- [ ] 7.8 更新 `AGENTS.md`：环境要求、启动命令、一次性 PG 容器的启动步骤，以及迁移期内改动 store 必须在两个后端上运行真实库测试。
+- [x] 7.1 在 `scripts/mysql-to-pg/` 写预检脚本：各表行数、时区与排序规则、超出有符号范围的值、零日期和 NUL 字节。
+- [x] 7.2 写导出与导入脚本：schema 只由 PG 轨道生成，工具只导数据；按先 `users`、`sessions` 后其余表的顺序导入。
+- [x] 7.3 写导入后脚本：对齐自增序列、`ANALYZE`、创建 BM25 索引。
+- [x] 7.4 写校验脚本：逐表行数、按主键排序的校验和、序列当前值不小于最大 ID、外键完整；任一项不一致以非零状态退出。
+- [x] 7.5 写 runbook `docs/mysql-to-postgres-migration.md`：预检、停写、导数据、校验、切换、验证、回滚，写明观察期长度和观察期内回滚的前提。
+- [x] 7.6 写 `docs/postgres-backend.md`：扩展安装与版本、配置字段、与 MySQL 的已知行为差异、备份恢复方式（选 pg_search 时写明单节点约束）。
+- [x] 7.7 部署物料：`deploy/postgres/Dockerfile` 与对应的 PostgreSQL compose 服务、健康检查；`docs/nacos-config.md` 增加新字段；现有文档里 9 处应用 MySQL 迁移的命令补充对应的 `psql` 命令；在 compose 里确认 MySQL 的初始化不会执行 `migrations/postgres/` 下的文件。
+- [x] 7.8 更新 `AGENTS.md`：环境要求、启动命令、一次性 PG 容器的启动步骤，以及迁移期内改动 store 必须在两个后端上运行真实库测试。
 - [ ] 7.9 在生产数据副本上完整演练一次，记录每一步的耗时并据此确定停写窗口长度；根据演练结果确定导入工具（pgloader 或 CSV 加 `COPY`）并回写 design D10。
 
 ## 8. 阶段 4：切换与观察
@@ -75,6 +75,6 @@
 
 ## 9. 规格与文档同步
 
-- [ ] 9.1 按 delta 更新主规格：`session-content-search`、`per-service-config`，新增 `database-backend`。
-- [ ] 9.2 审查其他主规格里把 MySQL 作为持久化位置的规范性表述，列出清单交给"删除 MySQL 后端"的变更处理。
-- [ ] 9.3 运行 `openspec validate --all --strict --no-interactive` 和 `git diff --check`，核对文档里的本地引用和命令。
+- [x] 9.1 按 delta 更新主规格：`session-content-search`、`per-service-config`，新增 `database-backend`。
+- [x] 9.2 审查其他主规格里把 MySQL 作为持久化位置的规范性表述，列出清单交给"删除 MySQL 后端"的变更处理。
+- [x] 9.3 运行 `openspec validate --all --strict --no-interactive` 和 `git diff --check`，核对文档里的本地引用和命令。

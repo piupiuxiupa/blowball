@@ -1,0 +1,85 @@
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   QUERY PLAN                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop Left Join  (cost=16.96..25.00 rows=1 width=130) (actual time=396.919..397.049 rows=21 loops=1)
+   Buffers: shared hit=169573 read=19286
+   CTE matched_sessions
+     ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=2 width=37) (actual time=363.752..364.405 rows=8000 loops=1)
+           Backend: DataFusion
+           Indexes: idx_messages_bm25 (m)
+           Group By: session_id
+           DataFusion Physical Plan: 
+             : AggregateExec: mode=Final, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=8.00 K, output_bytes=416.0 KB, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+             :   TantivyDecodeExec: decode=[session_id], metrics=[output_rows=8.53 K, output_bytes=443.8 KB, output_batches=2]
+             :     AggregateExec: mode=Partial, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=8.53 K, output_bytes=256.0 KB, output_batches=2, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0, skipped_aggregation_rows=0, reduction_factor=6.99% (8.53 K/122.0 K)]
+             :       TantivyFetchExec: fetch=[session_id], metrics=[output_rows=122.0 K, output_bytes=953.1 KB, output_batches=19]
+             :         CooperativeExec
+             :           PgSearchScan: table=m, segments=5, visibility=eager, query={"boolean":{"must":[{"heap_filter":{"indexed_query":{"heap_filter":{"indexed_query":{"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"10000000-0000-0000-0000-000000000001"}}}},{"with_index":{"query":{"match":{"field":"content","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"boolean":{"should":[{"boolean":{"must":[{"heap_filter":{"indexed_query":{"heap_filter":{"indexed_query":{"heap_filter":{"indexed_query":"all","always_filters":[{"heap_filter":"((role)::text = 'user'::text)"}]}},"always_filters":[{"heap_filter":"((agent)::text = 'user'::text)"}]}},"always_filters":[{"heap_filter":"((event_type)::text = 'message'::text)"}]}}]}},{"boolean":{"must":[{"heap_filter":{"indexed_query":{"heap_filter":{"indexed_query":{"heap_filter":{"indexed_query":"all","always_filters":[{"heap_filter":"((role)::text = 'assistant'::text)"}]}},"always_filters":[{"heap_filter":"((agent)::text = 'Confucius'::text)"}]}},"always_filters":[{"heap_filter":"((event_type)::text = ANY ('{message,token}'::text[]))"}]}}]}}]}}]}},"always_filters":[{"heap_filter":"((COALESCE(run_id, ''::character varying))::text = ''::text)"}]}},"always_filters":[{"heap_filter":"((COALESCE(agent_instance_id, ''::character varying))::text = ''::text)"}]}}]}}, metrics=[output_rows=122.0 K, output_bytes=953.1 KB, output_batches=19]
+           Buffers: shared hit=145722 read=19068
+   CTE page
+     ->  Limit  (cost=16.67..16.67 rows=1 width=45) (actual time=396.837..396.840 rows=21 loops=1)
+           Buffers: shared hit=169515 read=19281
+           ->  Sort  (cost=16.67..16.67 rows=1 width=45) (actual time=396.836..396.837 rows=21 loops=1)
+                 Sort Key: s.update_time DESC, s.session_id DESC
+                 Sort Method: top-N heapsort  Memory: 28kB
+                 Buffers: shared hit=169515 read=19281
+                 ->  Nested Loop  (cost=0.29..16.66 rows=1 width=45) (actual time=363.848..396.164 rows=8000 loops=1)
+                       Buffers: shared hit=169509 read=19281
+                       ->  CTE Scan on matched_sessions ms  (cost=0.00..0.04 rows=2 width=90) (actual time=363.754..365.068 rows=8000 loops=1)
+                             Buffers: shared hit=145722 read=19068
+                       ->  Index Scan using sessions_pkey on sessions s  (cost=0.29..8.31 rows=1 width=45) (actual time=0.004..0.004 rows=1 loops=8000)
+                             Index Cond: ((session_id)::text = (ms.session_id)::text)
+                             Filter: ((user_id)::text = '10000000-0000-0000-0000-000000000001'::text)
+                             Buffers: shared hit=23787 read=213
+   ->  CTE Scan on page  (cost=0.00..0.02 rows=1 width=98) (actual time=396.838..396.842 rows=21 loops=1)
+         Buffers: shared hit=169515 read=19281
+   ->  Index Scan using titles_pkey on titles t  (cost=0.29..8.30 rows=1 width=51) (actual time=0.009..0.009 rows=1 loops=21)
+         Index Cond: ((session_id)::text = (page.session_id)::text)
+         Buffers: shared hit=58 read=5
+ Planning:
+   Buffers: shared hit=695 read=52
+ Planning Time: 94.456 ms
+ Execution Time: 397.253 ms
+(39 rows)
+
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  QUERY PLAN                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=113.81..219.50 rows=7 width=228) (actual time=7.037..7.690 rows=21 loops=1)
+   Buffers: shared hit=272 read=30
+   ->  Subquery Scan on matched  (cost=113.38..160.40 rows=7 width=45) (actual time=6.974..7.019 rows=21 loops=1)
+         Filter: (matched.match_rank = 1)
+         Buffers: shared hit=182 read=9
+         ->  WindowAgg  (cost=113.38..143.60 rows=1344 width=61) (actual time=6.974..7.015 rows=21 loops=1)
+               Run Condition: (row_number() OVER (?) <= 1)
+               Buffers: shared hit=182 read=9
+               ->  Sort  (cost=113.36..116.72 rows=1344 width=53) (actual time=6.970..6.981 rows=315 loops=1)
+                     Sort Key: m.session_id, m.msg_time DESC, m.id DESC
+                     Sort Method: quicksort  Memory: 47kB
+                     Buffers: shared hit=182 read=9
+                     ->  Custom Scan (ParadeDB Base Scan) on messages m  (cost=10.00..43.52 rows=1344 width=53) (actual time=6.437..6.840 rows=315 loops=1)
+                           Table: messages
+                           Index: idx_messages_bm25
+                           Segment Count: 5
+                           Segments:
+                             Included: 5
+                             Pruned: 0
+                           Heap Fetches: 315
+                           Buffer Hits:
+                             Total: 179
+                             Columnar Fields: 4
+                             Heap: 45
+                             Metadata: 16
+                             Postings: 36
+                             Term Dictionary: 34
+                             Other: 44
+                           Exec Method: NormalScanExecState
+                           Scores: false
+                           Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"10000000-0000-0000-0000-000000000001"}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["20000000-0000-0000-0000-000000008000","20000000-0000-0000-0000-000000007999","20000000-0000-0000-0000-000000007998","20000000-0000-0000-0000-000000007997","20000000-0000-0000-0000-000000007996","20000000-0000-0000-0000-000000007995","20000000-0000-0000-0000-000000007994","20000000-0000-0000-0000-000000007993","20000000-0000-0000-0000-000000007992","20000000-0000-0000-0000-000000007991","20000000-0000-0000-0000-000000007990","20000000-0000-0000-0000-000000007989","20000000-0000-0000-0000-000000007988","20000000-0000-0000-0000-000000007987","20000000-0000-0000-0000-000000007986","20000000-0000-0000-0000-000000007985","20000000-0000-0000-0000-000000007984","20000000-0000-0000-0000-000000007983","20000000-0000-0000-0000-000000007982","20000000-0000-0000-0000-000000007981","20000000-0000-0000-0000-000000007980"]}}}},{"with_index":{"query":{"match":{"field":"content","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}
+                           Buffers: shared hit=179 read=9
+   ->  Index Scan using messages_pkey on messages representative  (cost=0.42..8.44 rows=1 width=191) (actual time=0.031..0.031 rows=1 loops=21)
+         Index Cond: (id = matched.message_id)
+         Buffers: shared hit=77 read=21
+ Planning:
+   Buffers: shared hit=192 read=35
+ Planning Time: 1.995 ms
+ Execution Time: 7.762 ms
+(39 rows)

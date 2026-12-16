@@ -59,6 +59,10 @@ export PGPASSWORD="${PGPASSWORD:-test}"
 export PGOPTIONS="-c client_min_messages=error${PGOPTIONS:+ $PGOPTIONS}"
 
 SEARCH_SQL="$SCRIPT_DIR/search_${CANDIDATE}_${EXTENSION}.sql"
+PLAN_SQL="$SEARCH_SQL"
+if [[ "$EXTENSION" == "pg_search" ]]; then
+  PLAN_SQL="$SCRIPT_DIR/plan_${CANDIDATE}_pg_search.sql"
+fi
 SETUP_SQL="$SCRIPT_DIR/setup_${EXTENSION}.sql"
 INDEX_SQL="$SCRIPT_DIR/indexes_${CANDIDATE}_${EXTENSION}.sql"
 WRITE_SQL="$SCRIPT_DIR/write_bench_${CANDIDATE}.sql"
@@ -69,6 +73,20 @@ mkdir -p "$OUTPUT_DIR/plans" "$OUTPUT_DIR/tmp"
 now_ms() { date +%s%3N; }
 extract_exec_ms() {
   awk -F': ' '/Execution Time:/ { v = $2; gsub(/ ms.*/, "", v); val = v } END { print val }'
+}
+sum_exec_ms() {
+  awk -F': ' '/Execution Time:/ { v = $2; gsub(/ ms.*/, "", v); sum += v } END { printf "%.3f", sum }'
+}
+measure_output_ms() {
+  if [[ "$EXTENSION" == "pg_search" ]]; then
+    awk -F': ' '/^Time: / { v = $2; gsub(/ ms.*/, "", v); sum += v } END { printf "%.3f", sum }'
+  else
+    extract_exec_ms
+  fi
+}
+run_search() { # user query after_id after_time
+  "${PSQL[@]}" -v user_id="$1" -v q="$2" -v after_id="$3" -v after_time="$4" \
+    -v limit="$((LIMIT_RESULTS + 1))" -f "$SEARCH_SQL"
 }
 percentile() {
   local p=$1 file=$2
@@ -182,19 +200,26 @@ while IFS=$'\t' read -r qid userref query || [[ -n "${qid:-}" ]]; do
   [[ -z "${qid:-}" ]] && continue
   user=$(resolve_user "$userref")
   for _ in $(seq 1 "$WARMUP"); do
-    "${PSQL[@]}" -v user_id="$user" -v q="$query" -v after_id='' -v after_time='' \
-      -v limit="$((LIMIT_RESULTS + 1))" -f "$SEARCH_SQL" >/dev/null
+    run_search "$user" "$query" '' '' >/dev/null
   done
   : >"$OUTPUT_DIR/tmp/${qid}.ms"
   plan_saved=0
   for _ in $(seq 1 "$WARM_RUNS"); do
-    out=$("${PSQL[@]}" -v user_id="$user" -v q="$query" -v after_id='' -v after_time='' \
-      -v limit="$((LIMIT_RESULTS + 1))" -f "$SEARCH_SQL")
-    if (( plan_saved == 0 )); then
-      printf '%s\n' "$out" >"$OUTPUT_DIR/plans/warm_${qid}.txt"
-      plan_saved=1
+    if [[ "$EXTENSION" == "pg_search" ]]; then
+      out=$("${PSQL[@]}" -v user_id="$user" -v q="$query" -v after_id='' -v after_time='' \
+        -v limit="$((LIMIT_RESULTS + 1))" -f "$PLAN_SQL")
+      if (( plan_saved == 0 )); then
+        printf '%s\n' "$out" >"$OUTPUT_DIR/plans/warm_${qid}.txt"
+      fi
+      ms=$(printf '%s\n' "$out" | sum_exec_ms)
+    else
+      out=$(run_search "$user" "$query" '' '')
+      if (( plan_saved == 0 )); then
+        printf '%s\n' "$out" >"$OUTPUT_DIR/plans/warm_${qid}.txt"
+      fi
+      ms=$(printf '%s\n' "$out" | extract_exec_ms)
     fi
-    ms=$(printf '%s\n' "$out" | extract_exec_ms)
+    plan_saved=1
     printf '%s\n' "$ms" >>"$OUTPUT_DIR/tmp/${qid}.ms"
   done
   p50=$(percentile 50 "$OUTPUT_DIR/tmp/${qid}.ms")
@@ -215,11 +240,10 @@ if [[ "$RUN_COLD" == "1" ]]; then
     for run in $(seq 1 "$COLD_RUNS"); do
       bash -c "$COLD_RESET_CMD" >"$OUTPUT_DIR/cold_reset_${qid}_${run}.log" 2>&1
       start=$(now_ms)
-      out=$("${PSQL[@]}" -v user_id="$user" -v q="$query" -v after_id='' -v after_time='' \
-        -v limit="$((LIMIT_RESULTS + 1))" -f "$SEARCH_SQL")
+      out=$(run_search "$user" "$query" '' '')
       end=$(now_ms)
       printf '%s\n' "$out" >"$OUTPUT_DIR/plans/cold_${qid}_${run}.txt"
-      exec_ms=$(printf '%s\n' "$out" | extract_exec_ms)
+      exec_ms=$(printf '%s\n' "$out" | measure_output_ms)
       printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$qid" "$user" "$query" "$exec_ms" "$((end - start))" "$run" >>"$OUTPUT_DIR/cold_results.tsv"
     done

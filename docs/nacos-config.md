@@ -88,8 +88,12 @@ server:
   port: 8080
 auth:
   password_required: true
+database:
+  backend: "${DATABASE_BACKEND:mysql}"   # mysql (default) | postgres
+postgres:
+  dsn: "${POSTGRES_DSN:}"                 # required when database.backend=postgres
 mysql:
-  dsn: "${MYSQL_DSN}"
+  dsn: "${MYSQL_DSN}"                     # required when database.backend=mysql; may be kept for rollback
 redis:
   addr: "${REDIS_ADDR:redis.example.invalid:6379}"
   password: "${REDIS_PASSWORD:}"
@@ -115,6 +119,10 @@ logging:
 ```yaml
 server:
   agent_port: 8081
+database:
+  backend: "${DATABASE_BACKEND:mysql}"
+postgres:
+  dsn: "${POSTGRES_DSN:}"
 mysql:
   dsn: "${MYSQL_DSN}"
 redis:
@@ -156,6 +164,10 @@ logging:
 ### `blowball-scheduler.yaml`
 
 ```yaml
+database:
+  backend: "${SCHEDULER_DATABASE_BACKEND:mysql}"
+postgres:
+  dsn: "${SCHEDULER_POSTGRES_DSN:}"
 mysql:
   dsn: "${SCHEDULER_MYSQL_DSN}"
 rpc:
@@ -212,6 +224,21 @@ Scheduler 当前对两个 main-service 连接使用同一 TLS 配置；根据现
 ### 会话审计日志配置
 
 `session_logging` 是 Agent 独占配置，API 配置出现该节会拒绝加载。省略时默认 `local`；切换为 `doris` 前必须先完成 [session-audit-logging.md](session-audit-logging.md) 中的 Doris 4.1.0 建表、最小权限和 Redis 持久化准备。Nacos 只在启动时读取该节，修改后必须重启 Agent。回滚到不认识该节的旧二进制前，先从回滚 YAML 中移除 `session_logging`；Doris pending 的排空与恢复按运维文档执行。
+
+### 数据库后端配置字段
+
+迁移期新增的共享字段（api、agent、scheduler 三份配置同名字段，**必须一致**）：
+
+| 字段 | 规则 |
+| --- | --- |
+| `database.backend` | `mysql`（缺省，可省略整段）或 `postgres`；其他值加载失败并指出该字段 |
+| `postgres.dsn` | `database.backend=postgres` 时必填；省略 backend 或设为 mysql 时不要求 |
+| `mysql.dsn` | `database.backend=mysql` 时必填（沿用旧校验）；设为 postgres 时可省略，也可保留用于回滚 |
+
+三个服务各自加载自己的 YAML，系统不做运行时跨文件校验；切换或回滚时只改这三份
+配置的 `database.backend` 并重启服务。PostgreSQL 连接参数、镜像和已知行为差异见
+[postgres-backend.md](postgres-backend.md)，切换流程见
+[mysql-to-postgres-migration.md](mysql-to-postgres-migration.md)。
 
 ## 发布、重启与回滚
 

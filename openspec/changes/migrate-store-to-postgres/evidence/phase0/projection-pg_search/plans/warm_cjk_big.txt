@@ -1,0 +1,89 @@
+                                                                                                                                                                                                                               QUERY PLAN                                                                                                                                                                                                                                
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop Left Join  (cost=1404.43..1574.96 rows=21 width=130) (actual time=30.276..30.388 rows=21 loops=1)
+   Buffers: shared hit=12081 read=4
+   CTE matched_sessions
+     ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=20039 width=37) (actual time=26.083..26.673 rows=8000 loops=1)
+           Backend: DataFusion
+           Indexes: idx_projection_bm25 (p)
+           Group By: session_id
+           DataFusion Physical Plan: 
+             : AggregateExec: mode=Final, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=8.00 K, output_bytes=416.0 KB, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+             :   TantivyDecodeExec: decode=[session_id], metrics=[output_rows=8.95 K, output_bytes=621.3 KB, output_batches=2]
+             :     AggregateExec: mode=Partial, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=8.95 K, output_bytes=256.0 KB, output_batches=2, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0, skipped_aggregation_rows=0, reduction_factor=7.07% (8.95 K/126.5 K)]
+             :       TantivyFetchExec: fetch=[session_id], metrics=[output_rows=126.5 K, output_bytes=988.5 KB, output_batches=19]
+             :         CooperativeExec
+             :           PgSearchScan: table=p, segments=5, visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"10000000-0000-0000-0000-000000000001"}}}},{"with_index":{"query":{"match":{"field":"content","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=126.5 K, output_bytes=988.5 KB, output_batches=19]
+           Buffers: shared hit=11631
+   CTE page
+     ->  Limit  (cost=1404.09..1404.14 rows=21 width=45) (actual time=30.238..30.240 rows=21 loops=1)
+           Buffers: shared hit=12022
+           ->  Sort  (cost=1404.09..1424.09 rows=8000 width=45) (actual time=30.237..30.239 rows=21 loops=1)
+                 Sort Key: s.update_time DESC, s.session_id DESC
+                 Sort Method: top-N heapsort  Memory: 28kB
+                 Buffers: shared hit=12022
+                 ->  Hash Join  (cost=735.00..1188.39 rows=8000 width=45) (actual time=27.524..29.612 rows=8000 loops=1)
+                       Hash Cond: ((ms.session_id)::text = (s.session_id)::text)
+                       Buffers: shared hit=12016
+                       ->  CTE Scan on matched_sessions ms  (cost=0.00..400.78 rows=20039 width=90) (actual time=26.085..27.288 rows=8000 loops=1)
+                             Buffers: shared hit=11631
+                       ->  Hash  (cost=635.00..635.00 rows=8000 width=45) (actual time=1.433..1.433 rows=8000 loops=1)
+                             Buckets: 8192  Batches: 1  Memory Usage: 689kB
+                             Buffers: shared hit=385
+                             ->  Seq Scan on sessions s  (cost=0.00..635.00 rows=8000 width=45) (actual time=0.010..0.945 rows=8000 loops=1)
+                                   Filter: ((user_id)::text = '10000000-0000-0000-0000-000000000001'::text)
+                                   Rows Removed by Filter: 12000
+                                   Buffers: shared hit=385
+   ->  CTE Scan on page  (cost=0.00..0.42 rows=21 width=98) (actual time=30.239..30.242 rows=21 loops=1)
+         Buffers: shared hit=12022
+   ->  Index Scan using titles_pkey on titles t  (cost=0.29..8.11 rows=1 width=51) (actual time=0.006..0.006 rows=1 loops=21)
+         Index Cond: ((session_id)::text = (page.session_id)::text)
+         Buffers: shared hit=59 read=4
+ Planning:
+   Buffers: shared hit=689
+ Planning Time: 83.129 ms
+ Execution Time: 30.533 ms
+(43 rows)
+
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   QUERY PLAN                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=47.76..91.07 rows=3 width=228) (actual time=6.473..6.536 rows=21 loops=1)
+   Buffers: shared hit=255
+   ->  Subquery Scan on matched  (cost=47.33..65.74 rows=3 width=45) (actual time=6.468..6.508 rows=21 loops=1)
+         Filter: (matched.match_rank = 1)
+         Buffers: shared hit=171
+         ->  WindowAgg  (cost=47.33..59.17 rows=526 width=61) (actual time=6.468..6.506 rows=21 loops=1)
+               Run Condition: (row_number() OVER (?) <= 1)
+               Buffers: shared hit=171
+               ->  Sort  (cost=47.33..48.65 rows=526 width=53) (actual time=6.466..6.475 rows=328 loops=1)
+                     Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                     Sort Method: quicksort  Memory: 48kB
+                     Buffers: shared hit=171
+                     ->  Custom Scan (ParadeDB Base Scan) on message_search_projection p  (cost=10.00..23.56 rows=526 width=53) (actual time=6.005..6.298 rows=328 loops=1)
+                           Table: message_search_projection
+                           Index: idx_projection_bm25
+                           Segment Count: 5
+                           Segments:
+                             Included: 5
+                             Pruned: 0
+                           Heap Fetches: 328
+                           Buffer Hits:
+                             Total: 168
+                             Columnar Fields: 12
+                             Heap: 30
+                             Metadata: 16
+                             Postings: 45
+                             Term Dictionary: 28
+                             Other: 37
+                           Exec Method: NormalScanExecState
+                           Scores: false
+                           Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"10000000-0000-0000-0000-000000000001"}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["20000000-0000-0000-0000-000000008000","20000000-0000-0000-0000-000000007999","20000000-0000-0000-0000-000000007998","20000000-0000-0000-0000-000000007997","20000000-0000-0000-0000-000000007996","20000000-0000-0000-0000-000000007995","20000000-0000-0000-0000-000000007994","20000000-0000-0000-0000-000000007993","20000000-0000-0000-0000-000000007992","20000000-0000-0000-0000-000000007991","20000000-0000-0000-0000-000000007990","20000000-0000-0000-0000-000000007989","20000000-0000-0000-0000-000000007988","20000000-0000-0000-0000-000000007987","20000000-0000-0000-0000-000000007986","20000000-0000-0000-0000-000000007985","20000000-0000-0000-0000-000000007984","20000000-0000-0000-0000-000000007983","20000000-0000-0000-0000-000000007982","20000000-0000-0000-0000-000000007981","20000000-0000-0000-0000-000000007980"]}}}},{"with_index":{"query":{"match":{"field":"content","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}
+                           Buffers: shared hit=168
+   ->  Index Scan using messages_pkey on messages representative  (cost=0.42..8.44 rows=1 width=191) (actual time=0.001..0.001 rows=1 loops=21)
+         Index Cond: (id = matched.message_id)
+         Buffers: shared hit=84
+ Planning:
+   Buffers: shared hit=290
+ Planning Time: 0.752 ms
+ Execution Time: 6.592 ms
+(39 rows)

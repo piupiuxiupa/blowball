@@ -28,6 +28,9 @@ publishing the new route:
 
 ```bash
 mysql -h <host> -u <user> -p <database> < migrations/036_session_content_search.sql
+# PostgreSQL: 先应用 040 基线，再应用 041 检索投影 + pg_search BM25 索引
+psql -h <host> -U <user> -d <database> -v ON_ERROR_STOP=1 -f migrations/postgres/040_baseline.sql
+psql -h <host> -U <user> -d <database> -v ON_ERROR_STOP=1 -f migrations/postgres/041_message_search_projection.sql
 ```
 
 The migration creates `idx_messages_content_ngram` directly on

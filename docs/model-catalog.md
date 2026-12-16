@@ -22,6 +22,8 @@ MySQL 是模型目录、默认模型、默认 reasoning effort、标题模型、
 mysql -h 127.0.0.1 -u root -p blowball < migrations/033_model_catalog.sql
 mysql -h 127.0.0.1 -u root -p blowball < migrations/037_model_catalog_entry_connections.sql
 mysql -h 127.0.0.1 -u root -p blowball < migrations/039_model_catalog_entry_protocol.sql
+# PostgreSQL 新库：040 基线已包含 033/037/039 全部表结构（以及 041 检索结构）
+for f in migrations/postgres/*.sql; do psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f "$f"; done
 ```
 
 037 和 039 都是加法变更：既有条目的 `base_url`/`api_key`/`protocol` 自动为 `''`，继续沿用原全局连接和 Chat Completions 行为。旧二进制使用显式列查询，因此回滚旧代码时可以保留这些新增列。
@@ -30,6 +32,8 @@ mysql -h 127.0.0.1 -u root -p blowball < migrations/039_model_catalog_entry_prot
 
 ```bash
 mysql -h 127.0.0.1 -u root -p blowball < docs/model-catalog.example.sql
+# PostgreSQL 等价示例（布尔值为 TRUE/FALSE、无反引号）
+psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f docs/model-catalog.example.postgres.sql
 ```
 
 示例故意使用 **INSERT-only**：重名会报错，不会通过 UPSERT 覆盖已有生产行。执行前逐项替换模型名、配额、能力、顺序和默认项。`model_catalog_entries` 为空时 API/Agent 拒绝启动，这是预期行为。`blowball-api seed` 只加载配置，不要求模型表非空，因此可先创建用户，再准备目录。

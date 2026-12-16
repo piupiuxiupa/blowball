@@ -11,6 +11,7 @@ services:
       - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
+      # Only top-level files are executed; migrations/postgres/ is ignored.
       - ./migrations:/docker-entrypoint-initdb.d
   redis:
     image: redis:7-alpine

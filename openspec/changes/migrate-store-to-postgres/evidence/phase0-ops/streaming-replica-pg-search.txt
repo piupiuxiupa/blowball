@@ -1,0 +1,28 @@
+streaming_replica_pg_search_test
+wal_settings=replica 10 
+replica_in_recovery=t
+primary_rows=5000
+replica_rows=ERROR:  Serving reads from a standby requires write-ahead log (WAL) integration, which is supported on ParadeDB Enterprise, not ParadeDB Community
+DETAIL:  ParadeDB Enterprise is commercially licensed and included with ParadeDB Cloud. To self-host ParadeDB Enterprise, contact sales@paradedb.com.
+replica_search=ERROR:  Serving reads from a standby requires write-ahead log (WAL) integration, which is supported on ParadeDB Enterprise, not ParadeDB Community
+DETAIL:  ParadeDB Enterprise is commercially licensed and included with ParadeDB Cloud. To self-host ParadeDB Enterprise, contact sales@paradedb.com.
+replica_status=Up 4 seconds
+replica_logs_tail:
+2026-12-16 08:51:17.809 UTC [1] LOG:  listening on Unix socket "/var/run/postgresql/.s.PGSQL.5432"
+2026-12-16 08:51:17.811 UTC [30] LOG:  database system was interrupted; last known up at 2026-12-16 08:51:16 UTC
+2026-12-16 08:51:17.938 UTC [30] LOG:  starting backup recovery with redo LSN 0/2000028, checkpoint LSN 0/20AE700, on timeline ID 1
+2026-12-16 08:51:17.938 UTC [30] LOG:  entering standby mode
+2026-12-16 08:51:17.941 UTC [30] LOG:  redo starts at 0/2000028
+2026-12-16 08:51:17.945 UTC [30] LOG:  completed backup recovery with redo LSN 0/2000028 and end LSN 0/20AE7A0
+2026-12-16 08:51:17.945 UTC [30] LOG:  consistent recovery state reached at 0/20AE7A0
+2026-12-16 08:51:17.945 UTC [1] LOG:  database system is ready to accept read-only connections
+2026-12-16 08:51:17.950 UTC [31] LOG:  started streaming WAL from primary at 0/3000000 on timeline 1
+2026-12-16 08:51:22.036 UTC [52] ERROR:  Serving reads from a standby requires write-ahead log (WAL) integration, which is supported on ParadeDB Enterprise, not ParadeDB Community
+2026-12-16 08:51:22.036 UTC [52] DETAIL:  ParadeDB Enterprise is commercially licensed and included with ParadeDB Cloud. To self-host ParadeDB Enterprise, contact sales@paradedb.com.
+2026-12-16 08:51:22.036 UTC [52] STATEMENT:  SELECT count(*) FROM msg;
+2026-12-16 08:51:22.075 UTC [59] ERROR:  Serving reads from a standby requires write-ahead log (WAL) integration, which is supported on ParadeDB Enterprise, not ParadeDB Community
+2026-12-16 08:51:22.075 UTC [59] DETAIL:  ParadeDB Enterprise is commercially licensed and included with ParadeDB Cloud. To self-host ParadeDB Enterprise, contact sales@paradedb.com.
+2026-12-16 08:51:22.075 UTC [59] STATEMENT:  SELECT count(*) FROM msg WHERE user_id === 'u1' AND content ||| 'common';
+post_promote_in_recovery=f
+post_promote_write=INSERT 0 1
+5001

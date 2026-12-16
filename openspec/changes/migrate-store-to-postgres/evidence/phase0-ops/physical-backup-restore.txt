@@ -1,0 +1,7 @@
+physical_backup_pg_basebackup
+basebackup_ms=11003
+basebackup_bytes=219582464
+restore_start_to_search_ms=1581
+restore_counts=1002000|20000|20000|902000
+restored_search_rows=21
+image=blowball-postgres:pg17-pg-search-0.26.5

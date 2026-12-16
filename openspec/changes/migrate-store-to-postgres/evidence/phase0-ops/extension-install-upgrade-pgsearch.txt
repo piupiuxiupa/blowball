@@ -1,0 +1,8 @@
+extension_install_upgrade_pg_search_image
+create_vector_ms=88
+create_pg_search_0264_ms=110
+update_pg_search_0265_ms=67
+create_citext_ms=74
+versions=citext=1.6,pg_search=0.26.5,vector=0.8.6
+1
+fresh_install_0265=0.26.5

@@ -62,6 +62,8 @@ apply `012` by hand**:
 
 ```bash
 mysql -h <host> -u <user> -p <blowball> < migrations/012_client_msg_id.sql
+# PostgreSQL: 040 基线已包含 012 的列与唯一索引（新库按顺序应用 PG 轨道）
+for f in migrations/postgres/*.sql; do psql -h <host> -U <user> -d blowball -v ON_ERROR_STOP=1 -f "$f"; done
 ```
 
 Legacy rows keep `NULL` (MySQL UNIQUE indexes allow repeated NULLs), so old

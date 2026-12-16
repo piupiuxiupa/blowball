@@ -43,10 +43,15 @@ For repositories with a root `.codegraph/` index, use `codegraph_explore` (or `c
 
 ## Build, Test, and Development Commands
 
-Requires Go 1.26.2+, MySQL 8.0, and Redis 7. `protoc` is needed only for `make proto`.
+Requires Go 1.26.2+, MySQL 8.0, PostgreSQL 17 (the repository-pinned image in
+`deploy/postgres/`), and Redis 7. `protoc` is needed only for `make proto`.
 
 ```bash
 docker compose -f deploy/compose/mysql-redis.yaml up -d   # Local MySQL and Redis
+# One-time PostgreSQL container for migration-period work (pg_search image):
+docker build -f deploy/postgres/Dockerfile.pg_search -t blowball-postgres:pg17-pg-search-0.26.5 .
+docker run -d --name blowball-pg -e POSTGRES_PASSWORD=test -p 5432:5432 \
+  blowball-postgres:pg17-pg-search-0.26.5
 cp services/apiserver/config.example.yaml services/apiserver/config.yaml
 cp services/agent/config.example.yaml services/agent/config.yaml
 cp services/scheduler/config.example.yaml services/scheduler/config.yaml
@@ -62,6 +67,25 @@ go test ./test/integration/...
 ./bin/blowball-api seed -f services/apiserver/config.yaml --username alice
 ```
 
+Real-database store tests are opt-in via environment variables and must be run
+against both backends during the migration:
+
+```bash
+# MySQL 8.0 test database (multiStatements is required by test fixtures)
+MYSQL_TEST_DSN='root:root@tcp(127.0.0.1:3306)/blowball_test?parseTime=true&loc=UTC&charset=utf8mb4&multiStatements=true' \
+  go test ./pkg/store/mysql ./services/scheduler/internal/store ./services/scheduler ./pkg/boot ./services/apiserver
+# PostgreSQL 17 disposable database (tests create/drop their own databases and apply migrations/postgres)
+PG_TEST_DSN='postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable' \
+  go test ./pkg/store/mysql ./services/scheduler/internal/store ./services/scheduler ./pkg/boot ./services/apiserver
+```
+
+During the migration-period dual-backend coexistence, any change to the store
+layers (`pkg/store/mysql`, `services/scheduler/internal/store`, dialect/search
+SQL, or `migrations/postgres/`) MUST run the real-database tests on both MySQL
+and PostgreSQL (both `MYSQL_TEST_DSN` and `PG_TEST_DSN` suites) before
+committing. See `docs/postgres-backend.md` and
+`docs/mysql-to-postgres-migration.md` for deployment and migration runbooks.
+
 For a full container stack instead of local binaries, use `docker compose -f deploy/compose/all-in-one.yaml up -d --build`.
 
 Apply new SQL migrations manually to existing databases; the Docker initdb mount runs only on a fresh volume. Consult the relevant runbook for migration ordering, real-database performance gates, and rollback.
@@ -70,7 +94,8 @@ Apply new SQL migrations manually to existing databases; the Docker initdb mount
 
 - Use Go 1.26 idioms and `gofmt` formatting. Name source files `lower_snake.go`, tests `*_test.go`, and migrations `NNN_description.sql`.
 - Prefer small, layer-appropriate interfaces. Document public identifiers when their purpose is not obvious.
-- Preserve existing store contracts: MySQL and filesystem stores return `(nil, nil)` for missing records.
+- Preserve existing store contracts: relational and filesystem stores return `(nil, nil)` for missing records.
+- Store SQL stays in a single source; backend differences belong only in `pkg/store/dialect` (`mysql` default; `postgres` uses pgx).
 - Use `logger.FromContext(ctx)` for request/turn-path logging so contextual fields are retained.
 - Check Gin static/wildcard route conflicts when extending routes.
 - When retiring configuration keys, retain explicit rejection with migration guidance rather than silently accepting them.

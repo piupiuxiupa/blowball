@@ -1,0 +1,8 @@
+logical_backup_pg_dump
+dump_ms=3831
+dump_bytes=93069798
+restore_ms=24909
+orig_counts=1002000|20000|20000|902000
+restore_counts=1002000|20000|20000|902000
+restored_search_rows=21
+dump_sha256=b78b30d14f91b824135c25e7e213c8863662cda5e87f9049bc9d0ebeb70a3741

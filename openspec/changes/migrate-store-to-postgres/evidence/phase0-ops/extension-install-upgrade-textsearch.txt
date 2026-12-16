@@ -1,0 +1,13 @@
+extension_install_upgrade_pg_textsearch_image
+create_pg_textsearch_040_ms=71
+update_pg_textsearch_161_ms=65
+create_citext_ms=66
+create_zhparser_23_ms=67
+zhparser_22_install_for_upgrade_probe_ms=66
+zhparser_update_22_to_23=ERROR:  extension "zhparser" has no update path from version "2.2" to version "2.3" 
+zhparser_back_to_23_ms=64
+versions=citext=1.6,pg_textsearch=1.6.1,zhparser=2.3
+-------------------
+ '季度':1 '报告':2
+(1 row)
+
