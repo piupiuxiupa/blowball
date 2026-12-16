@@ -13,3 +13,4 @@ tmp/
 .codex/
 /blowball
 .superpowers/
+scripts/search-eval/out/

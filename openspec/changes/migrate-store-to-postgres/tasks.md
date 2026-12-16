@@ -1,8 +1,8 @@
 ## 1. 阶段 0 准备
 
-- [ ] 1.1 不合并 worktree `blowball-pgvector-migration`，本变更不使用其中的评估工具 `tools/pgvectoreval`；把 `/private/tmp` 里最终那几组评估报告拷贝到持久位置，并在本变更的 design 里登记路径。
-- [ ] 1.2 在 `scripts/search-eval/` 下搭阶段 0 的测试脚本，分 `postgres/` 和 `mysql/` 两个子目录，各自放建表、造数据、检索语句和计时脚本；计时区分冷缓存（见 design 对冷缓存的定义）与暖缓存，并保存 `EXPLAIN ANALYZE`。
-- [ ] 1.3 目标服务器是 Linux。按 design D11 写 `deploy/postgres/Dockerfile`（以官方 `postgres:17` 为基础加装 pg_textsearch、zhparser、citext），另做一份装 pg_search 的对照镜像；本地和目标服务器都用这两个镜像，记录全部版本号。
+- [x] 1.1 不合并 worktree `blowball-pgvector-migration`，本变更不使用其中的评估工具 `tools/pgvectoreval`；把 `/private/tmp` 里最终那几组评估报告拷贝到持久位置，并在本变更的 design 里登记路径。
+- [x] 1.2 在 `scripts/search-eval/` 下搭阶段 0 的测试脚本，分 `postgres/` 和 `mysql/` 两个子目录，各自放建表、造数据、检索语句和计时脚本；计时区分冷缓存（见 design 对冷缓存的定义）与暖缓存，并保存 `EXPLAIN ANALYZE`。
+- [x] 1.3 目标服务器是 Linux。按 design D11 写 `deploy/postgres/Dockerfile`（以官方 `postgres:17` 为基础加装 pg_textsearch、zhparser、citext），另做一份装 pg_search 的对照镜像；本地和目标服务器都用这两个镜像，记录全部版本号。
 
 ## 2. 阶段 0：检索扩展的线上形态测试
 

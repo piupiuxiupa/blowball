@@ -1,0 +1,39 @@
+{
+  "duration_seconds": 2,
+  "baseline_write_p50_ms": 0.489083,
+  "baseline_write_p95_ms": 1.037792,
+  "mixed_write_p50_ms": 0.826375,
+  "mixed_write_p95_ms": 1.633542,
+  "write_p95_regression_pct": 57.40553020258395,
+  "baseline_rows_per_second": 3344.2571904216093,
+  "mixed_rows_per_second": 2065.868762565844,
+  "vector_p50_ms": 1.301625,
+  "vector_p95_ms": 2.626167,
+  "vector_queries": 2640,
+  "baseline_wal_bytes": 1591992,
+  "mixed_wal_bytes": 984616,
+  "resources_before": {
+    "transactions_committed": 106600,
+    "blocks_read": 564,
+    "blocks_hit": 2146062,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  },
+  "resources_after_baseline": {
+    "transactions_committed": 120287,
+    "blocks_read": 565,
+    "blocks_hit": 2187850,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  },
+  "resources_after_mixed": {
+    "transactions_committed": 133859,
+    "blocks_read": 565,
+    "blocks_hit": 2649957,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  }
+}

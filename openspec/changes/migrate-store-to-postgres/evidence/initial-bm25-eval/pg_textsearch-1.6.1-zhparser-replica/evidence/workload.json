@@ -1,0 +1,42 @@
+{
+  "duration_seconds": 2,
+  "baseline_write_p50_ms": 0.5335,
+  "baseline_write_p95_ms": 0.679208,
+  "mixed_write_p50_ms": 0.904375,
+  "mixed_write_p95_ms": 1.208125,
+  "write_p95_regression_pct": 77.87261045217369,
+  "baseline_rows_per_second": 3598.0672945791393,
+  "mixed_rows_per_second": 2078.5860401737464,
+  "vector_p50_ms": 1.357458,
+  "vector_p95_ms": 1.717709,
+  "vector_queries": 2807,
+  "baseline_wal_bytes": 1712648,
+  "mixed_wal_bytes": 993224,
+  "replica_used": true,
+  "replica_lag_samples": 40,
+  "max_replica_lag_bytes": 336,
+  "resources_before": {
+    "transactions_committed": 24538,
+    "blocks_read": 480,
+    "blocks_hit": 205293,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  },
+  "resources_after_baseline": {
+    "transactions_committed": 38951,
+    "blocks_read": 481,
+    "blocks_hit": 236557,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  },
+  "resources_after_mixed": {
+    "transactions_committed": 47367,
+    "blocks_read": 481,
+    "blocks_hit": 254259,
+    "temp_files": 0,
+    "temp_bytes": 0,
+    "deadlocks": 0
+  }
+}

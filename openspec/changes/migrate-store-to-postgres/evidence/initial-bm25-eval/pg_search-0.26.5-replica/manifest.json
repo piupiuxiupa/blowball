@@ -1,0 +1,79 @@
+{
+  "schema_version": "pgvector-eval/v1",
+  "run_id": "local-bm25-paradedb-replica-20261216",
+  "seed": 20261216,
+  "environment": {
+    "topology": "self-managed",
+    "postgresql_version": "17",
+    "pgvector_version": "0.8.6"
+  },
+  "databases": {
+    "mysql_dsn_env": "PGVECTOR_EVAL_MYSQL_DSN",
+    "postgres_dsn_env": "PGVECTOR_EVAL_POSTGRES_DSN",
+    "postgres_read_dsn_env": "PGVECTOR_EVAL_POSTGRES_READ_DSN"
+  },
+  "corpus": {
+    "kind": "synthetic",
+    "query_set": "exact_semantic_common",
+    "owners": 4,
+    "sources_per_owner": 1024,
+    "shared_sources": 2,
+    "max_chunk_runes": 120,
+    "chunk_overlap_runes": 16
+  },
+  "embedding": {
+    "provider": "synthetic",
+    "model": "synthetic-topic-v1",
+    "dimension": 128,
+    "preprocessing_version": "none",
+    "timeout_seconds": 10
+  },
+  "bm25": {
+    "provider": "pg_search",
+    "extension_version": "0.26.5",
+    "tokenizer": "jieba"
+  },
+  "retrieval": {
+    "top_k": 5,
+    "candidate_depth": 40,
+    "vector_type": "vector",
+    "index_type": "hnsw",
+    "query_timeout_ms": 5000,
+    "hnsw": {
+      "m": 16,
+      "ef_construction": 64,
+      "ef_search": 80
+    },
+    "ivfflat": {
+      "lists": 10,
+      "probes": 4
+    },
+    "hybrid": {
+      "rrf_k": 60,
+      "keyword_weight": 1,
+      "vector_weight": 1
+    }
+  },
+  "thresholds": {
+    "min_vector_recall_at_k": 0.6,
+    "min_hybrid_recall_at_k": 0.7,
+    "min_bm25_recall_at_k": 0.6,
+    "min_bm25_hybrid_recall_at_k": 0.7,
+    "max_p95_latency_ms": 250,
+    "max_ann_recall_drop": 0.5,
+    "max_oltp_p95_regression_pct": 200,
+    "max_index_bytes": 536870912,
+    "max_rpo_seconds": 0,
+    "max_rto_seconds": 300,
+    "max_replica_lag_bytes": 4194304
+  },
+  "workload": {
+    "duration_seconds": 2,
+    "writers": 2,
+    "vector_readers": 2
+  },
+  "safety": {
+    "disposable_databases": true,
+    "drop_evaluation_objects": true
+  }
+}

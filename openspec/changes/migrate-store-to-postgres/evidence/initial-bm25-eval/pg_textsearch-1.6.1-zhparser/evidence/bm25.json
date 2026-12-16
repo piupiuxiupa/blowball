@@ -1,0 +1,108 @@
+{
+  "build_duration_seconds": 0.017316167,
+  "rebuild_duration_seconds": 0.011859875,
+  "index_bytes": 147456,
+  "plan_forced": true,
+  "query_plan": [
+    {
+      "JIT": {
+        "Functions": 11,
+        "Options": {
+          "Deforming": true,
+          "Expressions": true,
+          "Inlining": true,
+          "Optimization": true
+        }
+      },
+      "Plan": {
+        "Async Capable": false,
+        "Node Type": "Limit",
+        "Parallel Aware": false,
+        "Plan Rows": 3,
+        "Plan Width": 48,
+        "Plans": [
+          {
+            "Async Capable": false,
+            "Node Type": "Sort",
+            "Parallel Aware": false,
+            "Parent Relationship": "Outer",
+            "Plan Rows": 3,
+            "Plan Width": 48,
+            "Plans": [
+              {
+                "Async Capable": false,
+                "Group Key": [
+                  "ranked.source_id"
+                ],
+                "Node Type": "Aggregate",
+                "Parallel Aware": false,
+                "Parent Relationship": "Outer",
+                "Partial Mode": "Simple",
+                "Plan Rows": 3,
+                "Plan Width": 48,
+                "Planned Partitions": 0,
+                "Plans": [
+                  {
+                    "Alias": "ranked",
+                    "Async Capable": false,
+                    "Filter": "(ranked.distance \u003c '0'::double precision)",
+                    "Node Type": "Subquery Scan",
+                    "Parallel Aware": false,
+                    "Parent Relationship": "Outer",
+                    "Plan Rows": 3,
+                    "Plan Width": 40,
+                    "Plans": [
+                      {
+                        "Async Capable": false,
+                        "Node Type": "Limit",
+                        "Parallel Aware": false,
+                        "Parent Relationship": "Subquery",
+                        "Plan Rows": 9,
+                        "Plan Width": 40,
+                        "Plans": [
+                          {
+                            "Alias": "c",
+                            "Async Capable": false,
+                            "Filter": "(owner_id = 'owner-000'::text)",
+                            "Index Name": "idx_chunks_bm25",
+                            "Node Type": "Index Scan",
+                            "Order By": "(content \u003c@\u003e 'idx_chunks_bm25:[query]'::bm25query)",
+                            "Parallel Aware": false,
+                            "Parent Relationship": "Outer",
+                            "Plan Rows": 9,
+                            "Plan Width": 40,
+                            "Relation Name": "chunks",
+                            "Scan Direction": "Forward",
+                            "Startup Cost": 0.01,
+                            "Total Cost": 261.32
+                          }
+                        ],
+                        "Startup Cost": 0.01,
+                        "Total Cost": 261.32
+                      }
+                    ],
+                    "Startup Cost": 0.01,
+                    "Total Cost": 261.43
+                  }
+                ],
+                "Startup Cost": 261.45,
+                "Strategy": "Hashed",
+                "Total Cost": 261.49
+              }
+            ],
+            "Sort Key": [
+              "(min(ranked.distance))",
+              "ranked.source_id"
+            ],
+            "Startup Cost": 10000000261.51,
+            "Total Cost": 10000000261.52
+          }
+        ],
+        "Startup Cost": 10000000261.51,
+        "Total Cost": 10000000261.52
+      }
+    }
+  ],
+  "replica_configured": false,
+  "replica_used": false
+}

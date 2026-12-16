@@ -17,6 +17,8 @@ api、agent、scheduler 三个服务共用同一个数据库（`scheduled_*` 表
 
 这里的"冷缓存"指数据库重启、并且操作系统页缓存也已清空之后的状态：索引和数据页都还在磁盘上，第一次查询要把它们读进内存，所以最慢；读过之后页留在内存里（暖缓存），后面的查询快。只重启数据库不够，操作系统仍然缓存着数据文件，Linux 上要配合 `drop_caches` 才能测到真正的第一次查询。线上"第一次超时、第二次很快"描述的正是冷缓存这一次，所以它要单独计时、单独定目标：不超过 1 秒。
 
+前期 BM25 评估的最终报告已从 `/private/tmp` 复制到本变更的持久证据目录 `openspec/changes/migrate-store-to-postgres/evidence/initial-bm25-eval/`：`pg_search-0.26.5/`、`pg_search-0.26.5-replica/`、`pg_textsearch-1.6.1-zhparser/`、`pg_textsearch-1.6.1-zhparser-replica/`，每个目录包含 `report.md`、`report.json`、`manifest.json` 和 `evidence/` 原始输出。阶段 0 的线上形态测试与运维证据将登记在同一 `evidence/` 目录下，并在结论小节记录具体路径。
+
 ## Goals / Non-Goals
 
 **Goals:**
