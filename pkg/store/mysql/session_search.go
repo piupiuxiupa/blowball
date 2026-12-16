@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/lush/blowball/pkg/cursor"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // sessionContentSearchRow is the internal representative row. Content never
@@ -26,42 +28,28 @@ type sessionContentSearchRow struct {
 	Content    string    `db:"content"`
 }
 
-// sessionContentSearchSQL uses one fixed query. It ranks message IDs and applies
-// keyset pagination before reading representative bodies or titles. The inner
-// owner predicate is part of the messages/sessions join, not a Go-side filter.
+type sessionSearchPageRow struct {
+	SessionID  string    `db:"session_id"`
+	UpdateTime time.Time `db:"update_time"`
+	Title      string    `db:"title"`
+}
+
+type sessionSearchRepresentativeRow struct {
+	SessionID string    `db:"session_id"`
+	MessageID int64     `db:"message_id"`
+	TraceID   string    `db:"trace_id"`
+	MsgIndex  int       `db:"msg_index"`
+	MsgTime   time.Time `db:"msg_time"`
+	Role      string    `db:"role"`
+	Content   string    `db:"content"`
+}
+
+// sessionContentSearchSQL returns the MySQL single-statement search SQL.
+// Kept as a package helper for the existing SQL-shape tests.
 func sessionContentSearchSQL(t Tables) string {
-	return `SELECT page.session_id AS session_id, page.update_time AS update_time,
-       COALESCE(t.title, '') AS title,
-       representative.id AS message_id, representative.trace_id AS trace_id,
-       representative.msg_index AS msg_index, representative.msg_time AS msg_time,
-       representative.role AS role, representative.content AS content
-FROM (
-    SELECT matched.session_id AS session_id, matched.update_time AS update_time,
-           matched.message_id AS message_id
-    FROM (
-        SELECT m.session_id AS session_id, s.update_time AS update_time,
-               m.id AS message_id,
-               ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.msg_time DESC, m.id DESC) AS match_rank
-        FROM ` + t.Messages + ` m
-        INNER JOIN ` + t.Sessions + ` s
-            ON s.session_id = m.session_id AND s.user_id = ?
-        WHERE MATCH(m.content) AGAINST (? IN NATURAL LANGUAGE MODE)
-          AND (
-              (m.role = 'user' AND m.agent = 'user' AND m.event_type = 'message')
-              OR
-              (m.role = 'assistant' AND m.agent = 'Confucius' AND m.event_type IN ('message', 'token'))
-          )
-          AND COALESCE(m.run_id, '') = ''
-          AND COALESCE(m.agent_instance_id, '') = ''
-    ) matched
-    WHERE matched.match_rank = 1
-      AND (? = '' OR matched.update_time < ? OR (matched.update_time = ? AND matched.session_id < ?))
-    ORDER BY matched.update_time DESC, matched.session_id DESC
-    LIMIT ?
-) page
-INNER JOIN ` + t.Messages + ` representative ON representative.id = page.message_id
-LEFT JOIN ` + t.Titles + ` t ON t.session_id = page.session_id
-ORDER BY page.update_time DESC, page.session_id DESC`
+	return dialect.MySQL().SessionContentSearch(dialect.SessionSearchTables{
+		Sessions: t.Sessions, Messages: t.Messages, Titles: t.Titles, Projection: t.SearchProjection,
+	}).Single
 }
 
 // SearchSessionContent searches only the interactive table group. The caller
@@ -82,7 +70,19 @@ func (s *SessionStore) SearchSessionContent(ctx context.Context, userID string, 
 		return nil, "", fmt.Errorf("mysql.SearchSessionContent: invalid keyset position")
 	}
 
-	query := sessionContentSearchSQL(s.tables)
+	queries := s.db.d.SessionContentSearch(dialect.SessionSearchTables{
+		Sessions: s.tables.Sessions, Messages: s.tables.Messages, Titles: s.tables.Titles, Projection: s.tables.SearchProjection,
+	})
+	if queries.Single != "" {
+		return s.searchSessionContentSingle(ctx, userID, queryText, limit, params, queries.Single)
+	}
+	if queries.Page == "" || queries.Representative == "" {
+		return nil, "", fmt.Errorf("mysql.SearchSessionContent: backend search queries are incomplete")
+	}
+	return s.searchSessionContentTwoStep(ctx, userID, queryText, limit, params, queries)
+}
+
+func (s *SessionStore) searchSessionContentSingle(ctx context.Context, userID, queryText string, limit int, params model.SessionContentSearchParams, query string) ([]model.SessionContentSearchResult, string, error) {
 	// The first argument to the outer predicate is an empty string for page one;
 	// keeping the predicate in the fixed SQL avoids building a second query shape.
 	afterID := params.AfterSessionID
@@ -119,16 +119,101 @@ func (s *SessionStore) SearchSessionContent(ctx context.Context, userID string, 
 	}
 
 	last := rows[len(rows)-1]
-	next, err := cursor.EncodeSessionSearch(cursor.SessionSearchCursor{
-		Version:    cursor.SessionSearchCursorVersion,
-		QueryHash:  cursor.SessionSearchQueryHash(queryText),
-		UpdateTime: last.UpdateTime,
-		SessionID:  last.SessionID,
-	})
+	next, err := encodeSessionSearchCursor(queryText, last.UpdateTime, last.SessionID)
 	if err != nil {
 		return nil, "", fmt.Errorf("mysql.SearchSessionContent: encode next cursor: %w", err)
 	}
 	return results, next, nil
+}
+
+// searchSessionContentTwoStep implements the PostgreSQL fixed-two-statement
+// search: statement 1 selects the ordered page of matched sessions via the
+// pg_search aggregate scan; statement 2 fetches the latest matching message
+// for those session ids in one term-array BM25 scan. A read-only repeatable
+// read snapshot keeps both statements consistent.
+func (s *SessionStore) searchSessionContentTwoStep(ctx context.Context, userID, queryText string, limit int, params model.SessionContentSearchParams, queries dialect.SessionSearchQueries) ([]model.SessionContentSearchResult, string, error) {
+	tx, err := s.db.BeginTxx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, "", fmt.Errorf("mysql.SearchSessionContent: begin read tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	afterID := params.AfterSessionID
+	afterTime := ""
+	if afterID != "" {
+		afterTime = params.AfterUpdateTime.UTC().Format(time.RFC3339Nano)
+	}
+	pageArgs := []any{userID, queryText, userID, afterID, afterTime, afterTime, afterID, limit + 1}
+	logQuery(ctx, "session.content_search.page", queries.Page, pageArgs...)
+	var pageRows []sessionSearchPageRow
+	if err := tx.SelectContext(ctx, &pageRows, queries.Page, pageArgs...); err != nil {
+		return nil, "", err
+	}
+	if len(pageRows) == 0 {
+		return []model.SessionContentSearchResult{}, "", nil
+	}
+	hasMore := len(pageRows) > limit
+	if hasMore {
+		pageRows = pageRows[:limit]
+	}
+
+	ids := make([]string, 0, len(pageRows))
+	for _, row := range pageRows {
+		ids = append(ids, row.SessionID)
+	}
+	repArgs := []any{userID, queryText, dialect.TextArrayLiteral(ids)}
+	logQuery(ctx, "session.content_search.representatives", queries.Representative, repArgs...)
+	var repRows []sessionSearchRepresentativeRow
+	if err := tx.SelectContext(ctx, &repRows, queries.Representative, repArgs...); err != nil {
+		return nil, "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, "", fmt.Errorf("mysql.SearchSessionContent: commit read tx: %w", err)
+	}
+
+	reps := make(map[string]sessionSearchRepresentativeRow, len(repRows))
+	for _, row := range repRows {
+		reps[row.SessionID] = row
+	}
+	results := make([]model.SessionContentSearchResult, 0, len(pageRows))
+	for _, page := range pageRows {
+		rep, ok := reps[page.SessionID]
+		if !ok {
+			continue
+		}
+		results = append(results, model.SessionContentSearchResult{
+			SessionID:  page.SessionID,
+			Title:      page.Title,
+			UpdateTime: page.UpdateTime.UTC(),
+			Match: model.SessionContentSearchMatch{
+				MessageID: rep.MessageID,
+				TraceID:   rep.TraceID,
+				MsgIndex:  rep.MsgIndex,
+				MsgTime:   rep.MsgTime.UTC(),
+				Role:      rep.Role,
+				Snippet:   sessionContentSnippet(rep.Content, queryText),
+			},
+		})
+	}
+	if !hasMore {
+		return results, "", nil
+	}
+
+	last := pageRows[len(pageRows)-1]
+	next, err := encodeSessionSearchCursor(queryText, last.UpdateTime, last.SessionID)
+	if err != nil {
+		return nil, "", fmt.Errorf("mysql.SearchSessionContent: encode next cursor: %w", err)
+	}
+	return results, next, nil
+}
+
+func encodeSessionSearchCursor(queryText string, updateTime time.Time, sessionID string) (string, error) {
+	return cursor.EncodeSessionSearch(cursor.SessionSearchCursor{
+		Version:    cursor.SessionSearchCursorVersion,
+		QueryHash:  cursor.SessionSearchQueryHash(queryText),
+		UpdateTime: updateTime,
+		SessionID:  sessionID,
+	})
 }
 
 // SearchSessionContent searches the interactive messages table.

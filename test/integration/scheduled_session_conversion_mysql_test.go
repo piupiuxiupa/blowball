@@ -3,7 +3,6 @@ package integration
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/lush/blowball/pkg/modelcatalog"
@@ -31,9 +30,11 @@ import (
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/run"
 	"github.com/lush/blowball/pkg/service"
+	"github.com/lush/blowball/pkg/store/dialect"
 	"github.com/lush/blowball/pkg/store/fs"
 	mysqlstore "github.com/lush/blowball/pkg/store/mysql"
 	redisstore "github.com/lush/blowball/pkg/store/redis"
+	"github.com/lush/blowball/pkg/store/testsupport"
 	"github.com/lush/blowball/pkg/stream"
 	"github.com/lush/blowball/pkg/tool/skill"
 )
@@ -85,18 +86,20 @@ type conversionMySQLEnv struct {
 func newConversionMySQLEnv(t *testing.T, llm *scriptedLLMClient) *conversionMySQLEnv {
 	t.Helper()
 	t.Cleanup(func() { goleak.VerifyNone(t) })
-	dsn := os.Getenv("MYSQL_TEST_DSN")
+	dsn := testsupport.TestDSN("integration_conversion")
 	if dsn == "" {
-		t.Skip("MYSQL_TEST_DSN not set; skipping real-MySQL conversion integration test")
+		t.Skip("MYSQL_TEST_DSN/PG_TEST_DSN not set; skipping real-database conversion integration test")
 	}
-	store, err := mysqlstore.New(dsn)
+	backend := dialect.MySQLBackend
+	if testsupport.IsPostgres() {
+		backend = dialect.PostgresBackend
+	}
+	store, err := mysqlstore.NewForBackend(backend, dsn)
 	require.NoError(t, err)
 	ctx := context.Background()
 	conn, err := store.DB().Connx(ctx)
 	require.NoError(t, err)
-	var locked sql.NullInt64
-	require.NoError(t, conn.GetContext(ctx, &locked, "SELECT GET_LOCK('blowball_test_store_schema', 60)"))
-	require.True(t, locked.Valid && locked.Int64 == 1)
+	require.NoError(t, store.Dialect().AcquireNamedLock(ctx, conn, "blowball_test_store_schema", 60*time.Second))
 	drop := func() {
 		_, _ = conn.ExecContext(context.Background(), "SET FOREIGN_KEY_CHECKS=0")
 		for _, table := range conversionIntegrationTables {
@@ -104,16 +107,21 @@ func newConversionMySQLEnv(t *testing.T, llm *scriptedLLMClient) *conversionMySQ
 		}
 		_, _ = conn.ExecContext(context.Background(), "SET FOREIGN_KEY_CHECKS=1")
 	}
-	drop()
-	for _, file := range conversionIntegrationSchema {
-		applyConversionIntegrationSQL(t, store, "../../migrations/"+file)
-	}
 	t.Cleanup(func() {
-		drop()
-		_, _ = conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK('blowball_test_store_schema')")
+		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = store.Dialect().ReleaseNamedLock(releaseCtx, conn, "blowball_test_store_schema")
 		_ = conn.Close()
 		_ = store.Close()
 	})
+	if testsupport.IsPostgres() {
+		testsupport.ResetPostgresSchema(t, dsn)
+	} else {
+		drop()
+		for _, file := range conversionIntegrationSchema {
+			applyConversionIntegrationSQL(t, store, "../../migrations/"+file)
+		}
+	}
 	_, err = store.DB().ExecContext(ctx, "INSERT INTO users (user_id, username, password) VALUES (?, 'conversion-user', 'not-used')", conversionIntegrationUserID)
 	require.NoError(t, err)
 
@@ -187,7 +195,7 @@ func seedConversionIntegrationSource(t *testing.T, env *conversionMySQLEnv, with
 	ctx := context.Background()
 	_, err := env.store.DB().ExecContext(ctx, `INSERT INTO scheduled_sessions
 		(session_id, user_id, task_id, occurrence_id, run_id, trace_id, context_compacted)
-		VALUES (?, ?, 'task-1', 'occurrence-1', 'scheduled-run-1', 'scheduled-trace', 1)`, conversionIntegrationSourceID, conversionIntegrationUserID)
+		VALUES (?, ?, 'task-1', 'occurrence-1', 'scheduled-run-1', 'scheduled-trace', TRUE)`, conversionIntegrationSourceID, conversionIntegrationUserID)
 	require.NoError(t, err)
 	base := time.Date(2026, 3, 4, 5, 6, 7, 123000000, time.UTC)
 	trace1 := "50000000-0000-7000-8000-000000000001"

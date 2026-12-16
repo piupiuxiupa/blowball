@@ -16,6 +16,7 @@ import (
 	"github.com/lush/blowball/pkg/boot"
 	"github.com/lush/blowball/pkg/config"
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 	mysqlstore "github.com/lush/blowball/pkg/store/mysql"
 )
 
@@ -90,9 +91,17 @@ Flags:
 		return fmt.Errorf("loading config: %w", err)
 	}
 	fmt.Fprintf(os.Stderr, "config   : %s\n", source)
-	store, err := mysqlstore.New(cfg.MySQL.DSN)
+	backend, err := cfg.Database.BackendValue()
 	if err != nil {
-		return fmt.Errorf("connecting to MySQL: %w", err)
+		return fmt.Errorf("selecting database backend: %w", err)
+	}
+	dsn := cfg.MySQL.DSN
+	if backend == config.DatabaseBackendPostgres {
+		dsn = cfg.Postgres.DSN
+	}
+	store, err := mysqlstore.NewForBackend(dialect.Backend(backend), dsn)
+	if err != nil {
+		return fmt.Errorf("connecting to database: %w", err)
 	}
 	defer func() {
 		if cerr := store.Close(); cerr != nil {

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/testsupport"
 )
 
 // scheduledSchemaFiles are the production migrations that define the task
@@ -38,10 +39,16 @@ func setupScheduledStore(t *testing.T) (*Store, *SessionStore, func()) {
 	if dsn == "" {
 		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed store test")
 	}
-	store, err := New(dsn)
+	store, err := openTestStore(t, dsn)
 	require.NoError(t, err)
 	lockTestSchema(t, store)
 	ctx := context.Background()
+
+	if testBackendIsPostgres() {
+		testsupport.ResetPostgresSchema(t, dsn)
+		_, _ = store.db.ExecContext(ctx, "ALTER TABLE sessions DROP CONSTRAINT IF EXISTS fk_sessions_user")
+		return store, store.ForSource(model.SessionSourceScheduled), func() { _ = store.Close() }
+	}
 
 	if _, err := store.db.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=0"); err != nil {
 		require.NoError(t, err)
@@ -454,6 +461,9 @@ func TestListScheduledSessionsOwnerScoped(t *testing.T) {
 }
 
 func TestScheduledSubAgentRunTimestampsMigration_UpgradesExistingRows(t *testing.T) {
+	if testBackendIsPostgres() {
+		t.Skip("MySQL migration file test; PostgreSQL migration track is applied by testsupport")
+	}
 	store, scheduled, cleanup := setupScheduledStore(t)
 	defer cleanup()
 	ctx := t.Context()

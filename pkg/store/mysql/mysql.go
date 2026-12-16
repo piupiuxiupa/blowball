@@ -35,6 +35,15 @@ func New(dsn string) (*Store, error) {
 	return NewWithDialect(dsn, dialect.MySQL())
 }
 
+// NewForBackend opens a store for the selected backend and DSN.
+func NewForBackend(backend dialect.Backend, dsn string) (*Store, error) {
+	d, err := dialect.ForBackend(backend)
+	if err != nil {
+		return nil, fmt.Errorf("mysql connect: %w", err)
+	}
+	return NewWithDialect(dsn, d)
+}
+
 // NewWithDialect opens a store using the supplied dialect and its driver. The
 // migration-period MySQL path keeps using New(dsn).
 func NewWithDialect(dsn string, d dialect.Dialect) (*Store, error) {
@@ -60,8 +69,8 @@ func (s *Store) Close() error {
 // DB exposes the wrapped *sqlx.DB so higher layers (e.g. migrations or debug
 // tooling) can run ad-hoc queries. Service code should prefer the typed
 // methods on Store.
-func (s *Store) DB() *sqlx.DB {
-	return s.db.DB
+func (s *Store) DB() *DB {
+	return s.db
 }
 
 // Dialect returns the store's SQL dialect.

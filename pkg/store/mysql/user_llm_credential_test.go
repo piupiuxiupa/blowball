@@ -20,9 +20,25 @@ func setupCredentialTestStore(t *testing.T) (*Store, func()) {
 		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed store test")
 	}
 
-	store, err := New(dsn)
+	store, err := openTestStore(t, dsn)
 	require.NoError(t, err)
 	lockTestSchema(t, store)
+	if testBackendIsPostgres() {
+		_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS user_llm_credentials CASCADE")
+		_, err = store.db.ExecContext(context.Background(), `
+CREATE TABLE user_llm_credentials (
+ user_id varchar(64) PRIMARY KEY,
+ api_key varchar(512) NOT NULL,
+ update_time timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+ create_time timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+);
+CREATE TRIGGER trg_user_llm_credentials_update_time BEFORE UPDATE ON user_llm_credentials FOR EACH ROW EXECUTE FUNCTION blowball_touch_update_time('millisecond')`)
+		require.NoError(t, err)
+		return store, func() {
+			_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS user_llm_credentials CASCADE")
+			_ = store.Close()
+		}
+	}
 
 	cleanup := func() {
 		_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS user_llm_credentials")

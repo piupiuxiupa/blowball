@@ -36,6 +36,8 @@ const (
 type Config struct {
 	Server             ServerConfig             `yaml:"server"`
 	OpenAI             OpenAIConfig             `yaml:"openai"`
+	Database           DatabaseConfig           `yaml:"database"`
+	Postgres           PostgresConfig           `yaml:"postgres"`
 	MySQL              MySQLConfig              `yaml:"mysql"`
 	Redis              RedisConfig              `yaml:"redis"`
 	Auth               AuthConfig               `yaml:"auth"`
@@ -903,6 +905,66 @@ func (o OpenAIConfig) validate() error {
 		return fmt.Errorf("openai.stream_idle_timeout: must be a positive duration or 0 (0 disables the stream idle watchdog; got %s)", o.StreamIdleTimeout)
 	}
 	return nil
+}
+
+// Database backend names accepted by database.backend.
+const (
+	DatabaseBackendMySQL    = "mysql"
+	DatabaseBackendPostgres = "postgres"
+)
+
+// DatabaseConfig selects the relational store backend. Omitting backend keeps
+// the migration-period MySQL default.
+type DatabaseConfig struct {
+	Backend string `yaml:"backend"`
+}
+
+// ApplyDefaults normalizes an omitted backend to mysql.
+func (d *DatabaseConfig) ApplyDefaults() {
+	d.Backend = strings.ToLower(strings.TrimSpace(d.Backend))
+	if d.Backend == "" {
+		d.Backend = DatabaseBackendMySQL
+	}
+}
+
+// BackendValue returns the normalized backend or a validation error.
+func (d DatabaseConfig) BackendValue() (string, error) {
+	backend := strings.ToLower(strings.TrimSpace(d.Backend))
+	if backend == "" {
+		backend = DatabaseBackendMySQL
+	}
+	switch backend {
+	case DatabaseBackendMySQL, DatabaseBackendPostgres:
+		return backend, nil
+	default:
+		return "", fmt.Errorf("database.backend %q is not supported (only mysql or postgres)", d.Backend)
+	}
+}
+
+// Validate enforces the backend-specific DSN requirement: mysql.dsn is required
+// for the mysql backend; postgres.dsn is required for postgres; mysql.dsn may
+// be omitted or kept for rollback when postgres is selected.
+func (d DatabaseConfig) Validate(mysqlDSN, postgresDSN string) error {
+	backend, err := d.BackendValue()
+	if err != nil {
+		return err
+	}
+	switch backend {
+	case DatabaseBackendMySQL:
+		if strings.TrimSpace(mysqlDSN) == "" {
+			return fmt.Errorf("mysql.dsn must be non-empty")
+		}
+	case DatabaseBackendPostgres:
+		if strings.TrimSpace(postgresDSN) == "" {
+			return fmt.Errorf("postgres.dsn must be non-empty")
+		}
+	}
+	return nil
+}
+
+// PostgresConfig holds the PostgreSQL connection settings.
+type PostgresConfig struct {
+	DSN string `yaml:"dsn"`
 }
 
 // MySQLConfig holds MySQL connection settings.
@@ -1905,6 +1967,7 @@ func parse(data []byte, source string, role Role) (*Config, error) {
 		return nil, fmt.Errorf("parse config %q: %w", source, err)
 	}
 
+	cfg.Database.ApplyDefaults()
 	cfg.Logging.applyDefaults()
 	cfg.SessionLogging.applyDefaults()
 	cfg.OnlyOffice.applyDefaults()
@@ -2035,8 +2098,8 @@ func (c *Config) validate() error {
 	if strings.TrimSpace(c.JWT.Secret) == "" {
 		return fmt.Errorf("config validation error: jwt.secret must be non-empty")
 	}
-	if strings.TrimSpace(c.MySQL.DSN) == "" {
-		return fmt.Errorf("config validation error: mysql.dsn must be non-empty")
+	if err := c.Database.Validate(c.MySQL.DSN, c.Postgres.DSN); err != nil {
+		return fmt.Errorf("config validation error: %w", err)
 	}
 	if err := c.Logging.validate(); err != nil {
 		return fmt.Errorf("config validation error: %w", err)

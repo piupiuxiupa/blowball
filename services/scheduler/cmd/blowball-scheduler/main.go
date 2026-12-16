@@ -26,6 +26,7 @@ import (
 	"github.com/lush/blowball/pkg/configsource"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/rpcx"
+	"github.com/lush/blowball/pkg/store/dialect"
 	"github.com/lush/blowball/services/scheduler/internal/config"
 	"github.com/lush/blowball/services/scheduler/internal/rpc"
 	"github.com/lush/blowball/services/scheduler/internal/rpcclient"
@@ -100,7 +101,15 @@ func run() error {
 	}
 	log.Info("scheduler starting", zap.String("role", "scheduler"), zap.String("listen", cfg.RPC.Listen), zap.String("config", source))
 
-	st, err := store.New(cfg.MySQL.DSN)
+	backend, err := cfg.Database.BackendValue()
+	if err != nil {
+		return fmt.Errorf("scheduler: %w", err)
+	}
+	dsn := cfg.MySQL.DSN
+	if backend == "postgres" {
+		dsn = cfg.Postgres.DSN
+	}
+	st, err := store.NewForBackend(dialect.Backend(backend), dsn)
 	if err != nil {
 		return err
 	}

@@ -140,7 +140,7 @@ func (s *SessionStore) LatestCompaction(ctx context.Context, sessionID string) (
 // UpdateSessionCompacted marks the source's session row as compacted. It is
 // the LAST step of the compaction write order.
 func (s *SessionStore) UpdateSessionCompacted(ctx context.Context, sessionID string) error {
-	query := `UPDATE ` + s.tables.Sessions + ` SET context_compacted = 1 WHERE session_id = ?`
+	query := `UPDATE ` + s.tables.Sessions + ` SET context_compacted = TRUE WHERE session_id = ?`
 	logQuery(ctx, "compaction.update_session_flag", query, sessionID)
 	_, err := s.db.ExecContext(ctx, query, sessionID)
 	return err

@@ -21,9 +21,28 @@ func setupAttachmentStore(t *testing.T) (*Store, func()) {
 	if dsn == "" {
 		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed store test")
 	}
-	store, err := New(dsn)
+	store, err := openTestStore(t, dsn)
 	require.NoError(t, err)
 	lockTestSchema(t, store)
+	if testBackendIsPostgres() {
+		_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS attachments CASCADE")
+		_, err = store.db.ExecContext(context.Background(), `
+CREATE TABLE attachments (
+ id varchar(36) PRIMARY KEY,
+ user_id varchar(36) NOT NULL,
+ session_id varchar(36) NULL,
+ filename varchar(255) NOT NULL,
+ mime varchar(64) NOT NULL,
+ size bigint NOT NULL,
+ message_id bigint NULL,
+ create_time timestamptz(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+)`)
+		require.NoError(t, err)
+		return store, func() {
+			_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS attachments CASCADE")
+			_ = store.Close()
+		}
+	}
 	cleanup := func() {
 		_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS attachments")
 		_ = store.Close()

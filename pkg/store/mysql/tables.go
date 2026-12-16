@@ -20,6 +20,7 @@ type Tables struct {
 	SubAgentInstances  string
 	SubAgentRuns       string
 	Attachments        string
+	SearchProjection   string
 
 	// Archive mirrors used by DeleteSession.
 	SessionsDeleted    string
@@ -43,6 +44,7 @@ var interactiveTables = Tables{
 	SubAgentInstances:  "subagent_instances",
 	SubAgentRuns:       "subagent_runs",
 	Attachments:        "attachments",
+	SearchProjection:   "message_search_projection",
 
 	SessionsDeleted:    "sessions_deleted",
 	MessagesDeleted:    "messages_deleted",

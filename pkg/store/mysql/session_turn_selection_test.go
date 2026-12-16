@@ -20,6 +20,9 @@ const citeSourcesMigration = "../../../migrations/040_session_cite_sources.sql"
 // pre-038 schemas: both tables gain the nullable string columns plus a
 // non-nullable cite_sources flag, and pre-existing rows keep their defaults.
 func TestSessionTurnSelectionMigration(t *testing.T) {
+	if testBackendIsPostgres() {
+		t.Skip("MySQL migration file test; PostgreSQL migration track is applied by testsupport")
+	}
 	if _, err := os.Stat(turnSelectionMigration); err != nil {
 		t.Fatalf("turn-selection migration is missing: %v", err)
 	}
@@ -36,7 +39,7 @@ func TestSessionTurnSelectionMigration(t *testing.T) {
 		{name: "existing schema", existing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store, err := New(dsn)
+			store, err := openTestStore(t, dsn)
 			require.NoError(t, err)
 			lockTestSchema(t, store)
 			ctx := context.Background()

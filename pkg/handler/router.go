@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/lush/blowball/pkg/middleware"
 )
 
 // RouteDeps bundles every handler and middleware dependency the route
@@ -241,6 +243,7 @@ func RegisterHealthz(r *gin.Engine) {
 // OnlyOffice-callback routes.
 func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 	v1 := r.Group("/api/v1")
+	v1.Use(middleware.NormalizeIDPathParams())
 	v1.POST("/auth/login", deps.Login)
 
 	authed := v1.Group("/")
@@ -369,6 +372,7 @@ func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 // lets the api role run with no dependency on the agent layer.
 func RegisterAgentRoutes(r *gin.Engine, deps RouteDeps) {
 	v1 := r.Group("/api/v1")
+	v1.Use(middleware.NormalizeIDPathParams())
 	authed := v1.Group("/")
 	authed.Use(deps.AuthMW)
 

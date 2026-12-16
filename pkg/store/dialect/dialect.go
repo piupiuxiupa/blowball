@@ -63,6 +63,10 @@ type Dialect interface {
 	UseIndex(table, alias, index string) string
 	// StraightJoin returns the join keyword used to preserve join order.
 	StraightJoin() string
+	// OuterOrderBy returns an ORDER BY suffix needed on backends whose join
+	// does not preserve the derived table's order. MySQL keeps "" (STRAIGHT_JOIN
+	// already fixes the order and legacy SQL must stay byte-identical).
+	OuterOrderBy(orderBy string) string
 
 	// AcquireNamedLock takes an exclusive connection-scoped lock, returning
 	// ErrLockTimeout on timeout. ReleaseNamedLock unlocks it.
@@ -99,4 +103,22 @@ type Dialect interface {
 	// JSONExtractText extracts a top-level string member from a JSON expression
 	// and returns it unquoted (NULL for non-JSON input).
 	JSONExtractText(expr, key string) string
+
+	// SessionContentSearch returns the full-text session search SQL for the
+	// backend. MySQL returns Single (one statement); PostgreSQL returns Page +
+	// Representative (two fixed statements using the search projection).
+	SessionContentSearch(tables SessionSearchTables) SessionSearchQueries
+}
+
+// SessionSearchTables holds the physical table names used by session search.
+type SessionSearchTables struct {
+	Sessions, Messages, Titles, Projection string
+}
+
+// SessionSearchQueries is either a single MySQL statement or the two fixed
+// PostgreSQL statements (page sessions + representatives).
+type SessionSearchQueries struct {
+	Single         string
+	Page           string
+	Representative string
 }

@@ -2,7 +2,6 @@ package scheduler_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"github.com/lush/blowball/pkg/modelcatalog"
 	"os"
@@ -19,7 +18,9 @@ import (
 	"github.com/lush/blowball/pkg/rpcx"
 	"github.com/lush/blowball/pkg/schedule"
 	"github.com/lush/blowball/pkg/scheduledruntime"
+	"github.com/lush/blowball/pkg/store/dialect"
 	mysqlstore "github.com/lush/blowball/pkg/store/mysql"
+	"github.com/lush/blowball/pkg/store/testsupport"
 	"github.com/lush/blowball/pkg/turn"
 	"github.com/lush/blowball/services/scheduler/internal/scheduler"
 	"github.com/lush/blowball/services/scheduler/internal/store"
@@ -40,16 +41,28 @@ var schemaTables = []string{
 
 func setupIntegration(t *testing.T) (*store.Store, *mysqlstore.Store) {
 	t.Helper()
-	dsn := os.Getenv("MYSQL_TEST_DSN")
+	dsn := testsupport.TestDSN("scheduler_integration")
 	if dsn == "" {
-		t.Skip("MYSQL_TEST_DSN not set; skipping cross-service scheduler integration test")
+		t.Skip("MYSQL_TEST_DSN/PG_TEST_DSN not set; skipping cross-service scheduler integration test")
 	}
-	st, err := store.New(dsn)
+	backend := dialect.MySQLBackend
+	if testsupport.IsPostgres() {
+		backend = dialect.PostgresBackend
+	}
+	st, err := store.NewForBackend(backend, dsn)
 	require.NoError(t, err)
 	lockIntegrationSchema(t, st)
-	main, err := mysqlstore.New(dsn)
+	main, err := mysqlstore.NewForBackend(backend, dsn)
 	require.NoError(t, err)
 	ctx := context.Background()
+	if testsupport.IsPostgres() {
+		testsupport.ResetPostgresSchema(t, dsn)
+		t.Cleanup(func() {
+			_ = st.Close()
+			_ = main.Close()
+		})
+		return st, main
+	}
 	_, _ = st.DB().ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=0")
 	for _, tbl := range schemaTables {
 		_, _ = st.DB().ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl)
@@ -113,13 +126,11 @@ func lockIntegrationSchema(t *testing.T, st *store.Store) {
 	ctx := context.Background()
 	conn, err := st.DB().Connx(ctx)
 	require.NoError(t, err)
-	var acquired sql.NullInt64
-	require.NoError(t, conn.GetContext(ctx, &acquired, "SELECT GET_LOCK(?, 60)", integrationSchemaLock))
-	require.True(t, acquired.Valid && acquired.Int64 == 1, "could not acquire the MySQL test schema lock")
+	require.NoError(t, st.Dialect().AcquireNamedLock(ctx, conn, integrationSchemaLock, 60*time.Second), "could not acquire the test schema lock")
 	t.Cleanup(func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = conn.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", integrationSchemaLock)
+		_ = st.Dialect().ReleaseNamedLock(releaseCtx, conn, integrationSchemaLock)
 		_ = conn.Close()
 	})
 }

@@ -22,6 +22,15 @@ logging:
 # The Scheduler requires its own DSN with write access limited to the two
 # scheduler-owned tables (see docs/scheduled-tasks.md). Keep the password in
 # the environment; never commit a literal secret.
+# Shared relational database backend selection. MUST MATCH the api and agent
+# service configs: all three services must select the same backend.
+database:
+  backend: "${SCHEDULER_DATABASE_BACKEND:mysql}"
+# PostgreSQL connection; required when database.backend is postgres.
+postgres:
+  dsn: "${SCHEDULER_POSTGRES_DSN:postgres://blowball:change-me@127.0.0.1:5432/blowball?sslmode=disable&connect_timeout=5}"
+# MySQL connection; required when database.backend is mysql. When postgres is
+# selected this section may be omitted or kept for rollback.
 mysql:
   dsn: "${SCHEDULER_MYSQL_DSN:blowball:change-me@tcp(127.0.0.1:3306)/blowball?parseTime=true&loc=UTC}"
 

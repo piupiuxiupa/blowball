@@ -40,6 +40,7 @@ import (
 	"github.com/lush/blowball/pkg/service"
 	"github.com/lush/blowball/pkg/skillmarket"
 	"github.com/lush/blowball/pkg/storage"
+	"github.com/lush/blowball/pkg/store/dialect"
 	"github.com/lush/blowball/pkg/store/fs"
 	"github.com/lush/blowball/pkg/store/mysql"
 	"github.com/lush/blowball/pkg/store/redis"
@@ -270,10 +271,19 @@ func Setup(configPath, dataRoot, role string) (*Runtime, error) {
 			zap.Bool("mcp_market_enabled", rt.MCPMarket.Enabled()))
 	}
 
-	// MySQL. sqlx.Connect pings on construction so a bad DSN fails fast.
-	mysqlStore, err := mysql.New(cfg.MySQL.DSN)
+	// Relational store (mysql by default; postgres when selected). The
+	// constructor pings on connect so a bad DSN fails fast.
+	backend, err := cfg.Database.BackendValue()
 	if err != nil {
-		log.Fatal("mysql init failed", zap.Error(err))
+		log.Fatal("database init failed", zap.Error(err))
+	}
+	dsn := cfg.MySQL.DSN
+	if backend == config.DatabaseBackendPostgres {
+		dsn = cfg.Postgres.DSN
+	}
+	mysqlStore, err := mysql.NewForBackend(dialect.Backend(backend), dsn)
+	if err != nil {
+		log.Fatal("database init failed", zap.Error(err))
 	}
 	rt.MySQLStore = mysqlStore
 

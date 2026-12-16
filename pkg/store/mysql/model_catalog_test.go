@@ -115,9 +115,11 @@ func TestLoadModelCatalogReadErrorsAreDomainErrorsWithoutDSN(t *testing.T) {
 
 func TestStoreLoadModelCatalogMySQL(t *testing.T) {
 	store := setupModelCatalogMigrationTest(t)
-	execSQLFile(t, store, "../../../migrations/033_model_catalog.sql")
-	execSQLFile(t, store, "../../../migrations/037_model_catalog_entry_connections.sql")
-	execSQLFile(t, store, "../../../migrations/039_model_catalog_entry_protocol.sql")
+	if !testBackendIsPostgres() {
+		execSQLFile(t, store, "../../../migrations/033_model_catalog.sql")
+		execSQLFile(t, store, "../../../migrations/037_model_catalog_entry_connections.sql")
+		execSQLFile(t, store, "../../../migrations/039_model_catalog_entry_protocol.sql")
+	}
 	ctx := t.Context()
 
 	_, err := store.LoadModelCatalog(ctx)
@@ -127,8 +129,8 @@ func TestStoreLoadModelCatalogMySQL(t *testing.T) {
 		(name, display, max_context_tokens, max_completion_tokens, thinking, vision,
 		 length_continue_expand_step, length_continue_max_retries, sort_order)
 		VALUES
-		('second', 'Second', 2000, 200, 0, 0, 0, 0, 20),
-		('first', 'First', 1000, 100, 1, 1, 4096, 0, 10)`)
+		('second', 'Second', 2000, 200, FALSE, FALSE, 0, 0, 20),
+		('first', 'First', 1000, 100, TRUE, TRUE, 4096, 0, 10)`)
 	require.NoError(t, err)
 
 	snapshot, err := store.LoadModelCatalog(ctx)

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/testsupport"
 )
 
 // setupArchiveTestStore opens a connection and creates the live sessions /
@@ -24,9 +25,14 @@ func setupArchiveTestStore(t *testing.T) (*Store, func()) {
 		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed store test")
 	}
 
-	store, err := New(dsn)
+	store, err := openTestStore(t, dsn)
 	require.NoError(t, err)
 	lockTestSchema(t, store)
+	if testBackendIsPostgres() {
+		testsupport.ResetPostgresSchema(t, dsn)
+		_, _ = store.db.ExecContext(context.Background(), "ALTER TABLE sessions DROP CONSTRAINT IF EXISTS fk_sessions_user")
+		return store, func() { _ = store.Close() }
+	}
 
 	// Start from a clean fixture: CREATE TABLE IF NOT EXISTS would otherwise
 	// keep a stale schema left by an earlier failed run.
@@ -170,11 +176,9 @@ func seedSession(t *testing.T, s *Store, sessionID, userID string, title string,
 	ids := make([]int64, 0, msgCount)
 	base := time.Unix(1_700_000_000, 0).UTC()
 	for i := range msgCount {
-		res, err := s.db.ExecContext(ctx,
+		id, err := s.db.InsertIDContext(ctx,
 			"INSERT INTO messages (session_id, msg_time, agent, msg_index, role, event_type, content, trace_id) VALUES (?, ?, 'user', ?, 'user', 'message', ?, 'trace-seed')",
 			sessionID, base.Add(time.Duration(i)*time.Second), i, "body")
-		require.NoError(t, err)
-		id, err := res.LastInsertId()
 		require.NoError(t, err)
 		ids = append(ids, id)
 	}

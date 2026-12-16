@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/testsupport"
 )
 
 const (
@@ -65,10 +66,16 @@ func setupConversionStore(t *testing.T) *Store {
 	if dsn == "" {
 		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed conversion test")
 	}
-	store, err := New(dsn)
+	store, err := openTestStore(t, dsn)
 	require.NoError(t, err)
 	lockTestSchema(t, store)
 	ctx := context.Background()
+	if testBackendIsPostgres() {
+		testsupport.ResetPostgresSchema(t, dsn)
+		_, _ = store.db.ExecContext(ctx, "ALTER TABLE sessions DROP CONSTRAINT IF EXISTS fk_sessions_user")
+		t.Cleanup(func() { _ = store.Close() })
+		return store
+	}
 	drop := func() {
 		_, _ = store.db.ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=0")
 		for _, table := range conversionTableNames {
@@ -108,9 +115,13 @@ func seedConversionHistory(t *testing.T, store *Store) conversionHistory {
 		(id, session_id, msg_time, agent, msg_index, role, event_type, content, trace_id)
 		VALUES (1, 'existing-interactive', '2026-01-01 00:00:00.000', 'user', 0, 'user', 'message', 'keep-existing', 'existing-trace')`)
 	require.NoError(t, err)
+	if testBackendIsPostgres() {
+		_, err = store.db.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('messages', 'id'), (SELECT COALESCE(MAX(id), 0) FROM messages), true)`)
+		require.NoError(t, err)
+	}
 	_, err = store.db.ExecContext(ctx, `INSERT INTO scheduled_sessions
 		(session_id, user_id, task_id, occurrence_id, run_id, trace_id, context_compacted)
-		VALUES (?, ?, 'task-1', 'occurrence-1', 'scheduled-run-1', 'scheduled-trace-1', 1)`, conversionSourceID, conversionUserID)
+		VALUES (?, ?, 'task-1', 'occurrence-1', 'scheduled-run-1', 'scheduled-trace-1', TRUE)`, conversionSourceID, conversionUserID)
 	require.NoError(t, err)
 
 	base := time.Date(2026, 2, 3, 4, 5, 6, 123000000, time.UTC)
@@ -139,7 +150,7 @@ func seedConversionHistory(t *testing.T, store *Store) conversionHistory {
 		require.NoError(t, err)
 	}
 	_, err = store.db.ExecContext(ctx, `INSERT INTO scheduled_titles (session_id, title, trace_id, is_manual, create_time, update_time)
-		VALUES (?, 'Converted title', 'title-trace', 1, ?, ?)`, conversionSourceID, base, base)
+		VALUES (?, 'Converted title', 'title-trace', TRUE, ?, ?)`, conversionSourceID, base, base)
 	require.NoError(t, err)
 	for i, modelName := range []string{"model-a", "model-b"} {
 		_, err = store.db.ExecContext(ctx, `INSERT INTO scheduled_turn_usage
@@ -188,7 +199,7 @@ func insertConversionCompaction(t *testing.T, store *Store, boundaryID int64, bo
 		 anchor_json, anchor_truncated, shadowed_tokens, summary_model, summary_prompt_tokens, summary_completion_tokens,
 		 retained_results_json, measurement_basis, pre_compaction_tokens, input_budget_tokens, post_compaction_tokens,
 		 retained_tail_messages, summary_strategy, tool_summary_count, tool_activity_count, tool_activity_json)
-		VALUES (?, ?, 'compaction-trace', 'mid_turn', 100, ?, ?, ?, ?, '{"role":"user","content":"anchor"}', 1, 80,
+		VALUES (?, ?, 'compaction-trace', 'mid_turn', 100, ?, ?, ?, ?, '{"role":"user","content":"anchor"}', TRUE, 80,
 		 'model-a', 5, 6, '{"call-1":"result summary"}', 'estimated', 90, 1000, 50, 2, 'deterministic', 1, 1, '{"read":1}')`,
 		conversionSourceID, conversionUserID, summary, boundaryTime, boundaryIndex, boundaryID)
 	require.NoError(t, err)
@@ -458,6 +469,9 @@ func TestConvertScheduledSession_RollsBackOnBrokenReferences(t *testing.T) {
 }
 
 func TestConvertScheduledSession_DifferentSourcesDoNotDeadlock(t *testing.T) {
+	if testBackendIsPostgres() {
+		t.Skip("MySQL gap-lock deadlock fixture; PostgreSQL has no gap locks (concurrent convergence is covered separately)")
+	}
 	store := setupConversionStore(t)
 	seedConversionHistory(t, store)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)

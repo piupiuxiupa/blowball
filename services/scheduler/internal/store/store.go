@@ -20,13 +20,27 @@ import (
 
 // Store wraps the Scheduler-owned tables only.
 type Store struct {
-	db *sqlx.DB
+	db *DB
 	d  dialect.Dialect
 }
 
 // New opens the Scheduler's MySQL connection.
 func New(dsn string) (*Store, error) {
-	db, err := sqlx.Connect("mysql", dsn)
+	return NewWithDialect(dsn, dialect.MySQL())
+}
+
+// NewForBackend opens the Scheduler store for the selected backend.
+func NewForBackend(backend dialect.Backend, dsn string) (*Store, error) {
+	d, err := dialect.ForBackend(backend)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler store: %w", err)
+	}
+	return NewWithDialect(dsn, d)
+}
+
+// NewWithDialect opens the Scheduler store using the supplied dialect/driver.
+func NewWithDialect(dsn string, d dialect.Dialect) (*Store, error) {
+	db, err := sqlx.Connect(d.DriverName(), dsn)
 	if err != nil {
 		return nil, fmt.Errorf("scheduler store: connect: %w", err)
 	}
@@ -34,14 +48,17 @@ func New(dsn string) (*Store, error) {
 	db.SetConnMaxLifetime(time.Hour)
 	db.SetMaxOpenConns(10)
 	db.SetMaxIdleConns(2)
-	return &Store{db: db, d: dialect.MySQL()}, nil
+	return &Store{db: newDB(db, d), d: d}, nil
 }
 
 // Close releases the pool.
 func (s *Store) Close() error { return s.db.Close() }
 
 // DB exposes the pool for health checks.
-func (s *Store) DB() *sqlx.DB { return s.db }
+func (s *Store) DB() *DB { return s.db }
+
+// Dialect returns the SQL dialect of the store.
+func (s *Store) Dialect() dialect.Dialect { return s.db.d }
 
 const scheduledTaskColumns = `task_id, user_id, name, prompt, schedule_type, run_at,
 	cron_expression, timezone, session_mode, session_id, model, reasoning_effort,
@@ -261,7 +278,7 @@ func (s *Store) DeleteTask(ctx context.Context, userID, taskID string, now time.
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	const update = `UPDATE scheduled_tasks SET deleted_at = ?, enabled = 0, next_run_at = NULL,
+	const update = `UPDATE scheduled_tasks SET deleted_at = ?, enabled = FALSE, next_run_at = NULL,
 		revision = revision + 1, update_time = NOW()
 		WHERE user_id = ? AND task_id = ? AND deleted_at IS NULL`
 	res, err := tx.ExecContext(ctx, update, utc(now), userID, taskID)
@@ -284,7 +301,7 @@ func (s *Store) DeleteTask(ctx context.Context, userID, taskID string, now time.
 	return true, nil
 }
 
-func cancelUnstarted(ctx context.Context, tx *sqlx.Tx, taskID, reason string, now time.Time) error {
+func cancelUnstarted(ctx context.Context, tx *Tx, taskID, reason string, now time.Time) error {
 	const query = `UPDATE scheduled_task_runs SET status = 'cancelled', reason = ?,
 		finished_at = ?, claim_token = '', lease_until = NULL, next_attempt_at = NULL, update_time = NOW()
 		WHERE task_id = ? AND started_at IS NULL AND grant_generation = 0
@@ -295,7 +312,7 @@ func cancelUnstarted(ctx context.Context, tx *sqlx.Tx, taskID, reason string, no
 
 // PauseTask pauses a task after an authorization failure (owner unavailable).
 func (s *Store) PauseTask(ctx context.Context, taskID, reason string, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET enabled = 0, paused_reason = ?,
+	_, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET enabled = FALSE, paused_reason = ?,
 		next_run_at = NULL, revision = revision + 1, update_time = NOW()
 		WHERE task_id = ? AND deleted_at IS NULL`, reason, taskID)
 	return err

@@ -10,6 +10,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // ErrScheduledSessionConflict reports that an idempotent scheduled-session
@@ -320,6 +321,24 @@ SET last_model = ?, last_reasoning_effort = ?, last_output_format = ?, last_cite
 WHERE session_id = ?`
 	args := []any{nullIfEmpty(sel.Model), nullIfEmpty(sel.ReasoningEffort), nullIfEmpty(sel.OutputFormat), sel.CiteSources, sessionID}
 	logQuery(ctx, "session.update_turn_selection", query, args...)
+	if s.db.d.Backend() == dialect.PostgresBackend {
+		// The SQL pins update_time explicitly (update_time = update_time);
+		// MySQL treats that as an explicit assignment and skips ON UPDATE.
+		// PostgreSQL's trigger cannot see the SET list, so suppress the shared
+		// trigger for this read-modify-write statement.
+		tx, err := s.db.BeginTxx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if _, err := tx.ExecContext(ctx, "SELECT set_config('blowball.suppress_update_time', 'on', true)"); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	_, err := s.db.ExecContext(ctx, query, args...)
 	return err
 }

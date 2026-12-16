@@ -2,7 +2,6 @@ package boot
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,8 +22,10 @@ import (
 	"github.com/lush/blowball/pkg/handler"
 	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/modelselect"
+	"github.com/lush/blowball/pkg/store/dialect"
 	"github.com/lush/blowball/pkg/store/mysql"
 	redisstore "github.com/lush/blowball/pkg/store/redis"
+	"github.com/lush/blowball/pkg/store/testsupport"
 )
 
 func TestModelCatalogSnapshotFrozenUntilNextStartup(t *testing.T) {
@@ -61,7 +62,7 @@ func TestModelCatalogSnapshotFrozenUntilNextStartup(t *testing.T) {
 	require.NoError(t, err)
 	_, err = mysqlStore.DB().ExecContext(ctx, `INSERT INTO model_catalog_entries
 		(name, display, max_context_tokens, max_completion_tokens, thinking, sort_order)
-		VALUES ('new-model', 'New Model', 333333, 3333, 0, -10)`)
+		VALUES ('new-model', 'New Model', 333333, 3333, FALSE, -10)`)
 	require.NoError(t, err)
 	_, err = mysqlStore.DB().ExecContext(ctx, `UPDATE model_catalog_settings
 		SET default_model = 'new-model', title_model = '' WHERE id = 1`)
@@ -120,11 +121,15 @@ func TestSetupModelCatalogLocalAndNacosRestart(t *testing.T) {
 			redisStore, err := redisstore.New(mini.Addr(), "", 0, time.Hour)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = redisStore.Close() })
+			var dbConfig string
+			if testsupport.IsPostgres() {
+				dbConfig = fmt.Sprintf("database:\n  backend: postgres\npostgres:\n  dsn: %q\n", testsupport.TestDSN("boot_model_catalog"))
+			} else {
+				dbConfig = fmt.Sprintf("mysql:\n  dsn: %q\n", os.Getenv("MYSQL_TEST_DSN"))
+			}
 			body := fmt.Sprintf(`server:
   port: 0
-mysql:
-  dsn: %q
-redis:
+%sredis:
   addr: %q
 jwt:
   secret: setup-test
@@ -134,7 +139,7 @@ landlock:
   enabled: false
 logging:
   output: [stderr]
-`, os.Getenv("MYSQL_TEST_DSN"), mini.Addr())
+`, dbConfig, mini.Addr())
 			configPath := "missing-local.yaml"
 			if source == "local" {
 				disableNacos(t)
@@ -185,18 +190,31 @@ logging:
 
 func setupFrozenCatalogMySQL(t *testing.T) *mysql.Store {
 	t.Helper()
-	dsn := os.Getenv("MYSQL_TEST_DSN")
+	dsn := testsupport.TestDSN("boot_model_catalog")
 	if dsn == "" {
-		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed model catalog freeze test")
+		t.Skip("MYSQL_TEST_DSN/PG_TEST_DSN not set; skipping model catalog freeze test")
 	}
-	store, err := mysql.New(dsn)
+	backend := dialect.MySQLBackend
+	if testsupport.IsPostgres() {
+		backend = dialect.PostgresBackend
+	}
+	store, err := mysql.NewForBackend(backend, dsn)
 	require.NoError(t, err)
 	ctx := t.Context()
 	conn, err := store.DB().Connx(ctx)
 	require.NoError(t, err)
-	var locked sql.NullInt64
-	require.NoError(t, conn.GetContext(ctx, &locked, "SELECT GET_LOCK('blowball_test_store_schema', 60)"))
-	require.True(t, locked.Valid && locked.Int64 == 1)
+	require.NoError(t, store.Dialect().AcquireNamedLock(ctx, conn, "blowball_test_store_schema", 60*time.Second))
+	t.Cleanup(func() {
+		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = store.Dialect().ReleaseNamedLock(releaseCtx, conn, "blowball_test_store_schema")
+		_ = conn.Close()
+		_ = store.Close()
+	})
+	if testsupport.IsPostgres() {
+		testsupport.ResetPostgresSchema(t, dsn)
+		return store
+	}
 	for _, table := range []string{"model_catalog_settings", "model_catalog_entries"} {
 		_, _ = store.DB().ExecContext(ctx, "DROP TABLE IF EXISTS "+table)
 	}
@@ -204,9 +222,6 @@ func setupFrozenCatalogMySQL(t *testing.T) *mysql.Store {
 		for _, table := range []string{"model_catalog_settings", "model_catalog_entries"} {
 			_, _ = store.DB().ExecContext(context.Background(), "DROP TABLE IF EXISTS "+table)
 		}
-		_, _ = conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK('blowball_test_store_schema')")
-		_ = conn.Close()
-		_ = store.Close()
 	})
 	execFrozenCatalogSQL(t, store, "../../migrations/033_model_catalog.sql")
 	execFrozenCatalogSQL(t, store, "../../migrations/037_model_catalog_entry_connections.sql")
@@ -219,8 +234,8 @@ func seedFrozenCatalog(t *testing.T, store *mysql.Store) {
 	_, err := store.DB().ExecContext(t.Context(), `INSERT INTO model_catalog_entries
 		(name, display, max_context_tokens, max_completion_tokens, thinking, vision, sort_order, base_url, api_key)
 		VALUES
-		('old', 'Old', 111111, 1111, 0, 0, 0, 'https://old.models.test/v1', 'sk-old-model-secret'),
-		('vision', 'Vision', 222222, 2222, 1, 1, 10, '', '')`)
+		('old', 'Old', 111111, 1111, FALSE, FALSE, 0, 'https://old.models.test/v1', 'sk-old-model-secret'),
+		('vision', 'Vision', 222222, 2222, TRUE, TRUE, 10, '', '')`)
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(t.Context(), `INSERT INTO model_catalog_settings
 		(id, default_model, default_reasoning_effort, title_model) VALUES (1, 'old', 'none', '')`)

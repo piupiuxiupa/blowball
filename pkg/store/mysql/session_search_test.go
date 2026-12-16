@@ -88,10 +88,12 @@ func TestSessionContentSnippet_RuneSafeAndBounded(t *testing.T) {
 func setupSessionSearchStore(t *testing.T) (*Store, func()) {
 	t.Helper()
 	store, cleanup := setupArchiveTestStore(t)
-	_, err := store.db.ExecContext(context.Background(), `ALTER TABLE messages
-		ADD COLUMN run_id CHAR(64) NULL,
-		ADD COLUMN agent_instance_id CHAR(24) NULL`)
-	require.NoError(t, err)
+	if !testBackendIsPostgres() {
+		_, err := store.db.ExecContext(context.Background(), `ALTER TABLE messages
+			ADD COLUMN run_id CHAR(64) NULL,
+			ADD COLUMN agent_instance_id CHAR(24) NULL`)
+		require.NoError(t, err)
+	}
 	return store, cleanup
 }
 
@@ -110,12 +112,10 @@ func insertSearchSession(t *testing.T, store *Store, sessionID, userID, title st
 
 func insertSearchMessage(t *testing.T, store *Store, sessionID, agent, role, eventType string, msgTime time.Time, msgIndex int, content, runID, instanceID string) int64 {
 	t.Helper()
-	res, err := store.db.ExecContext(context.Background(), `INSERT INTO messages
+	id, err := store.db.InsertIDContext(context.Background(), `INSERT INTO messages
 		(session_id, msg_time, agent, msg_index, role, event_type, content, trace_id, run_id, agent_instance_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'trace-search', ?, ?)`,
 		sessionID, msgTime, agent, msgIndex, role, eventType, content, nilIfEmpty(runID), nilIfEmpty(instanceID))
-	require.NoError(t, err)
-	id, err := res.LastInsertId()
 	require.NoError(t, err)
 	return id
 }
@@ -127,7 +127,9 @@ func searchParams(query string, limit int) model.SessionContentSearchParams {
 func TestSessionContentSearch_RealMySQLScopeAndPagination(t *testing.T) {
 	store, cleanup := setupSessionSearchStore(t)
 	defer cleanup()
-	execSQLFile(t, store, "../../../migrations/036_session_content_search.sql")
+	if !testBackendIsPostgres() {
+		execSQLFile(t, store, "../../../migrations/036_session_content_search.sql")
+	}
 	ctx := context.Background()
 	base := time.Unix(1_700_000_000, 0).UTC()
 
@@ -180,6 +182,9 @@ func TestSessionContentSearch_RealMySQLScopeAndPagination(t *testing.T) {
 }
 
 func TestSessionContentSearchMigration_ExistingRowsAndRollback(t *testing.T) {
+	if testBackendIsPostgres() {
+		t.Skip("MySQL ngram migration test; PostgreSQL uses the projection + pg_search migration track")
+	}
 	store, cleanup := setupSessionSearchStore(t)
 	defer cleanup()
 	ctx := context.Background()

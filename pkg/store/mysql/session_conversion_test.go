@@ -13,6 +13,9 @@ import (
 const conversionMigration = "../../../migrations/032_scheduled_session_conversion.sql"
 
 func TestScheduledSessionConversionMigration(t *testing.T) {
+	if testBackendIsPostgres() {
+		t.Skip("MySQL migration file test; PostgreSQL migration track is applied by testsupport")
+	}
 	if _, err := os.Stat(conversionMigration); err != nil {
 		t.Fatalf("conversion migration is missing: %v", err)
 	}
@@ -29,7 +32,7 @@ func TestScheduledSessionConversionMigration(t *testing.T) {
 		{name: "existing schema", existing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store, err := New(dsn)
+			store, err := openTestStore(t, dsn)
 			require.NoError(t, err)
 			lockTestSchema(t, store)
 			ctx := context.Background()

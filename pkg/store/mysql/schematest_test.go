@@ -2,7 +2,6 @@ package mysql
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 	"time"
 
@@ -20,13 +19,11 @@ func lockTestSchema(t *testing.T, store *Store) {
 	ctx := context.Background()
 	conn, err := store.db.Connx(ctx)
 	require.NoError(t, err)
-	var acquired sql.NullInt64
-	require.NoError(t, conn.GetContext(ctx, &acquired, "SELECT GET_LOCK(?, 60)", testSchemaLock))
-	require.True(t, acquired.Valid && acquired.Int64 == 1, "could not acquire the MySQL test schema lock")
+	require.NoError(t, store.db.d.AcquireNamedLock(ctx, conn, testSchemaLock, 60*time.Second), "could not acquire the test schema lock")
 	t.Cleanup(func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = conn.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", testSchemaLock)
+		_ = store.db.d.ReleaseNamedLock(releaseCtx, conn, testSchemaLock)
 		_ = conn.Close()
 	})
 }

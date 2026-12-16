@@ -119,7 +119,7 @@ func appendMessages(ctx context.Context, q insertIDExecutor, tables Tables, d di
 	return ids, nil
 }
 
-func listMessagesPagedAscSQL(t Tables) string {
+func listMessagesPagedAscSQL(t Tables, d dialect.Dialect) string {
 	return `SELECT msg.id as id, session_id, msg_time, agent, msg_index, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(role, '') AS role, event_type, COALESCE(status, '') AS status, content, attachments_json, COALESCE(reasoning_content, '') AS reasoning_content, trace_id, COALESCE(client_msg_id, '') AS client_msg_id, COALESCE(run_id, '') AS run_id, COALESCE(agent_instance_id, '') AS agent_instance_id, update_time
 FROM ` + t.Messages + ` msg
 INNER JOIN
@@ -129,7 +129,7 @@ INNER JOIN
 		AND (msg_time, msg_index, id) > (?, ?, ?)
 	ORDER BY msg_time ASC, msg_index ASC, id ASC
 	LIMIT ?
-) AS sub ON msg.id = sub.id`
+) AS sub ON msg.id = sub.id` + d.OuterOrderBy("msg.msg_time ASC, msg.msg_index ASC, msg.id ASC")
 }
 
 func listMessagesPagedDescSQL(t Tables, d dialect.Dialect) string {
@@ -141,7 +141,7 @@ FROM
 		AND (msg_time, msg_index, id) > (?, ?, ?)
 	ORDER BY msg_time DESC, msg_index DESC, id DESC
 	LIMIT ?
-) AS sub ` + d.StraightJoin() + ` ` + t.Messages + ` msg ON msg.id = sub.id`
+) AS sub ` + d.StraightJoin() + ` ` + t.Messages + ` msg ON msg.id = sub.id` + d.OuterOrderBy("msg.msg_time DESC, msg.msg_index DESC, msg.id DESC")
 }
 
 // subagentPlaceholderFilter restricts a message listing to the placeholder
@@ -178,7 +178,7 @@ INNER JOIN
 ` + subagentPlaceholderFilter(t, d) + `
 	ORDER BY msg_time ASC, msg_index ASC, id ASC
 	LIMIT ?
-) AS sub ON msg.id = sub.id`
+) AS sub ON msg.id = sub.id` + d.OuterOrderBy("msg.msg_time ASC, msg.msg_index ASC, msg.id ASC")
 }
 
 func listMessagesPagedPlaceholderDescSQL(t Tables, d dialect.Dialect) string {
@@ -191,7 +191,7 @@ FROM
 ` + subagentPlaceholderFilter(t, d) + `
 	ORDER BY msg_time DESC, msg_index DESC, id DESC
 	LIMIT ?
-) AS sub ` + d.StraightJoin() + ` ` + t.Messages + ` msg ON msg.id = sub.id`
+) AS sub ` + d.StraightJoin() + ` ` + t.Messages + ` msg ON msg.id = sub.id` + d.OuterOrderBy("msg.msg_time DESC, msg.msg_index DESC, msg.id DESC")
 }
 
 // ListMessages returns every message for sessionID in (msg_time, msg_index)
@@ -241,7 +241,7 @@ func (s *SessionStore) ListMessagesPaged(ctx context.Context, sessionID, cursorS
 	case order == "desc":
 		query = listMessagesPagedDescSQL(s.tables, s.db.d)
 	default:
-		query = listMessagesPagedAscSQL(s.tables)
+		query = listMessagesPagedAscSQL(s.tables, s.db.d)
 	}
 
 	logQuery(ctx, "message.list_paged", query, sessionID, cur.MsgTime, cur.MsgIndex, cur.ID, pageSize)

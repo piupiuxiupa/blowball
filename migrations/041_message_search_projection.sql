@@ -1,0 +1,4 @@
+-- 041_message_search_projection.sql
+-- PostgreSQL-only structure (message_search_projection + pg_search BM25 index).
+-- MySQL continues to use messages.content and idx_messages_content_ngram
+-- created by migration 036; no MySQL schema change is needed.

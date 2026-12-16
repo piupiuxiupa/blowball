@@ -2,7 +2,6 @@ package mysql
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -13,12 +12,13 @@ import (
 
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/store/dialect"
+	"github.com/lush/blowball/pkg/store/testsupport"
 )
 
 // testDSN returns the MySQL DSN from the environment, or an empty string when
 // no MySQL instance is available for testing.
 func testDSN() string {
-	return os.Getenv("MYSQL_TEST_DSN")
+	return testsupport.TestDSN("store_mysql")
 }
 
 func TestListMessagesSQL_HasStableOuterOrder(t *testing.T) {
@@ -55,9 +55,15 @@ func setupTestStore(t *testing.T) (*Store, func()) {
 		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed store test")
 	}
 
-	store, err := New(dsn)
+	store, err := openTestStore(t, dsn)
 	require.NoError(t, err)
 	lockTestSchema(t, store)
+	if testBackendIsPostgres() {
+		testsupport.ResetPostgresSchema(t, dsn)
+		_, _ = store.db.ExecContext(context.Background(), "ALTER TABLE messages DROP CONSTRAINT IF EXISTS fk_messages_session")
+		_, _ = store.db.ExecContext(context.Background(), "ALTER TABLE tool_calls DROP CONSTRAINT IF EXISTS fk_tool_calls_session")
+		return store, func() { _ = store.Close() }
+	}
 
 	// Start from a clean fixture: CREATE TABLE IF NOT EXISTS would otherwise
 	// keep a stale/simplified schema created by another test helper.
@@ -131,12 +137,10 @@ func setupTestStore(t *testing.T) (*Store, func()) {
 // insertTestMessage inserts a row into messages and returns its id.
 func insertTestMessage(t *testing.T, s *Store, sessionID string, msgTime time.Time, msgIndex int, content string) int64 {
 	t.Helper()
-	res, err := s.db.ExecContext(context.Background(), `
+	id, err := s.db.InsertIDContext(context.Background(), `
 		INSERT INTO messages (session_id, msg_time, agent, msg_index, role, content, trace_id)
 		VALUES (?, ?, 'user', ?, 'user', ?, 'trace-1')
 	`, sessionID, msgTime, msgIndex, content)
-	require.NoError(t, err)
-	id, err := res.LastInsertId()
 	require.NoError(t, err)
 	return id
 }
@@ -445,9 +449,16 @@ func setupTestStoreWithSubAgentTables(t *testing.T) (*Store, func()) {
 	if testDSN() == "" {
 		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed store test")
 	}
-	store, err := New(testDSN())
+	store, err := openTestStore(t, testDSN())
 	require.NoError(t, err)
 	lockTestSchema(t, store)
+	if testBackendIsPostgres() {
+		testsupport.ResetPostgresSchema(t, testDSN())
+		_, _ = store.db.ExecContext(context.Background(), "ALTER TABLE messages DROP CONSTRAINT IF EXISTS fk_messages_session")
+		_, _ = store.db.ExecContext(context.Background(), "ALTER TABLE subagent_instances DROP CONSTRAINT IF EXISTS fk_subagent_instances_session")
+		_, _ = store.db.ExecContext(context.Background(), "ALTER TABLE subagent_runs DROP CONSTRAINT IF EXISTS fk_subagent_runs_session")
+		return store, func() { _ = store.Close() }
+	}
 
 	cleanup := func() {
 		_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS messages")
@@ -553,12 +564,10 @@ func insertPlaceholderRow(t *testing.T, s *Store, sessionID string, msgTime time
 	if row.agent == "" {
 		row.agent = "Subagent"
 	}
-	res, err := s.db.ExecContext(context.Background(), `
+	id, err := s.db.InsertIDContext(context.Background(), `
 		INSERT INTO messages (session_id, msg_time, agent, msg_index, role, event_type, content, trace_id, agent_instance_id)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 'trace-1', NULLIF(?, ''))
 	`, sessionID, msgTime, row.agent, msgIndex, row.role, row.eventType, row.content, row.agentInstanceID)
-	require.NoError(t, err)
-	id, err := res.LastInsertId()
 	require.NoError(t, err)
 	return id
 }
@@ -649,10 +658,15 @@ func TestListMessagesPaged_SourceBoundPlaceholderAlias(t *testing.T) {
 		}
 	}()
 	for _, table := range tables {
-		_, err := store.db.ExecContext(t.Context(), "DROP TABLE IF EXISTS "+table.scheduled)
+		_, err := store.db.ExecContext(t.Context(), "DROP TABLE IF EXISTS "+table.scheduled+" CASCADE")
 		require.NoError(t, err)
-		_, err = store.db.ExecContext(t.Context(), "CREATE TABLE "+table.scheduled+" LIKE "+table.ordinary)
-		require.NoError(t, err)
+		if testBackendIsPostgres() {
+			_, err = store.db.ExecContext(t.Context(), "CREATE TABLE "+table.scheduled+" (LIKE "+table.ordinary+" INCLUDING ALL)")
+			require.NoError(t, err)
+		} else {
+			_, err = store.db.ExecContext(t.Context(), "CREATE TABLE "+table.scheduled+" LIKE "+table.ordinary)
+			require.NoError(t, err)
+		}
 		_, err = store.db.ExecContext(t.Context(), "INSERT INTO "+table.scheduled+" SELECT * FROM "+table.ordinary)
 		require.NoError(t, err)
 	}

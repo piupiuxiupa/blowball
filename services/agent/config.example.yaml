@@ -46,6 +46,17 @@ openai:
   # disables it; a negative value fails config load.
   stream_idle_timeout: 2m
 
+# Shared relational database backend selection. MUST MATCH the api service's
+# config: all three services (api, agent, scheduler) must select the same backend.
+# database.backend defaults to mysql when omitted (existing configs keep working).
+database:
+  backend: ${DATABASE_BACKEND:mysql}
+# PostgreSQL connection; required when database.backend is postgres.
+# MUST MATCH the api service's config. The DSN carries a connect timeout.
+postgres:
+  dsn: "${POSTGRES_DSN:postgres://blowball:change-me@127.0.0.1:5432/blowball?sslmode=disable&connect_timeout=5}"
+# MySQL connection; required when database.backend is mysql. When postgres is
+# selected this section may be omitted or kept for rollback.
 # MUST MATCH the api service's config (same database).
 mysql:
   dsn: ${MYSQL_DSN:user:password@tcp(127.0.0.1:3306)/blowball?charset=utf8mb4&parseTime=true&loc=Local}

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -19,11 +20,13 @@ import (
 
 // Config is the Scheduler process configuration.
 type Config struct {
-	Logging     mainconfig.LoggingConfig `yaml:"logging"`
-	MySQL       MySQLConfig              `yaml:"mysql"`
-	RPC         RPCConfig                `yaml:"rpc"`
-	MainService MainServiceConfig        `yaml:"main_service"`
-	Scheduler   SchedulerConfig          `yaml:"scheduler"`
+	Logging     mainconfig.LoggingConfig  `yaml:"logging"`
+	Database    mainconfig.DatabaseConfig `yaml:"database"`
+	Postgres    mainconfig.PostgresConfig `yaml:"postgres"`
+	MySQL       MySQLConfig               `yaml:"mysql"`
+	RPC         RPCConfig                 `yaml:"rpc"`
+	MainService MainServiceConfig         `yaml:"main_service"`
+	Scheduler   SchedulerConfig           `yaml:"scheduler"`
 }
 
 // MySQLConfig points at the Scheduler-owned tables.
@@ -137,6 +140,7 @@ func parse(raw []byte, source string) (*Config, error) {
 }
 
 func (c *Config) applyDefaults() {
+	c.Database.ApplyDefaults()
 	if c.RPC.SecurityMode == "" {
 		c.RPC.SecurityMode = rpcx.SecurityModeMTLS
 	}
@@ -166,8 +170,19 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) validate() error {
-	if c.MySQL.DSN == "" {
-		return fmt.Errorf("scheduler config: mysql.dsn is required")
+	backend, err := c.Database.BackendValue()
+	if err != nil {
+		return fmt.Errorf("scheduler config: %w", err)
+	}
+	switch backend {
+	case mainconfig.DatabaseBackendMySQL:
+		if strings.TrimSpace(c.MySQL.DSN) == "" {
+			return fmt.Errorf("scheduler config: mysql.dsn is required")
+		}
+	case mainconfig.DatabaseBackendPostgres:
+		if strings.TrimSpace(c.Postgres.DSN) == "" {
+			return fmt.Errorf("scheduler config: postgres.dsn is required")
+		}
 	}
 	if c.RPC.Listen == "" {
 		return fmt.Errorf("scheduler config: rpc.listen is required")

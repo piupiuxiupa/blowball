@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"os"
 	"strings"
 	"sync"
@@ -16,18 +15,28 @@ import (
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/schedule"
 	"github.com/lush/blowball/pkg/scheduledcontract"
+	"github.com/lush/blowball/pkg/store/dialect"
+	"github.com/lush/blowball/pkg/store/testsupport"
 )
 
 func setupStore(t *testing.T) (*Store, func()) {
 	t.Helper()
-	dsn := os.Getenv("MYSQL_TEST_DSN")
+	dsn := testsupport.TestDSN("scheduler_store")
 	if dsn == "" {
-		t.Skip("MYSQL_TEST_DSN not set; skipping MySQL-backed scheduler store test")
+		t.Skip("MYSQL_TEST_DSN/PG_TEST_DSN not set; skipping scheduler store test")
 	}
-	st, err := New(dsn)
+	backend := dialect.MySQLBackend
+	if testsupport.IsPostgres() {
+		backend = dialect.PostgresBackend
+	}
+	st, err := NewForBackend(backend, dsn)
 	require.NoError(t, err)
 	lockSchedulerTestSchema(t, st)
 	ctx := context.Background()
+	if testsupport.IsPostgres() {
+		testsupport.ResetPostgresSchema(t, dsn)
+		return st, func() { _ = st.Close() }
+	}
 	for _, tbl := range []string{"scheduled_task_runs", "scheduled_tasks"} {
 		_, _ = st.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl)
 	}
@@ -58,13 +67,11 @@ func lockSchedulerTestSchema(t *testing.T, st *Store) {
 	ctx := context.Background()
 	conn, err := st.db.Connx(ctx)
 	require.NoError(t, err)
-	var acquired sql.NullInt64
-	require.NoError(t, conn.GetContext(ctx, &acquired, "SELECT GET_LOCK(?, 60)", schedulerTestSchemaLock))
-	require.True(t, acquired.Valid && acquired.Int64 == 1, "could not acquire the MySQL test schema lock")
+	require.NoError(t, st.db.d.AcquireNamedLock(ctx, conn, schedulerTestSchemaLock, 60*time.Second), "could not acquire the test schema lock")
 	t.Cleanup(func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = conn.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", schedulerTestSchemaLock)
+		_ = st.db.d.ReleaseNamedLock(releaseCtx, conn, schedulerTestSchemaLock)
 		_ = conn.Close()
 	})
 }
@@ -193,7 +200,11 @@ func TestListOccurrencesTimeFilterPaginationAndCount(t *testing.T) {
 	require.NoError(t, err)
 	// Production's slot uniqueness prevents same-task timestamp ties. Remove it
 	// only in this isolated fixture to exercise the list's defensive id ordering.
-	_, err = st.db.ExecContext(ctx, `ALTER TABLE scheduled_task_runs DROP INDEX uk_scheduled_task_slot`)
+	if testsupport.IsPostgres() {
+		_, err = st.db.ExecContext(ctx, `ALTER TABLE scheduled_task_runs DROP CONSTRAINT uk_scheduled_task_slot`)
+	} else {
+		_, err = st.db.ExecContext(ctx, `ALTER TABLE scheduled_task_runs DROP INDEX uk_scheduled_task_slot`)
+	}
 	require.NoError(t, err)
 
 	addRun := func(id, taskID, userID string, scheduledFor int64) {

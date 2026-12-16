@@ -51,7 +51,12 @@ func TestResolveConversionCommitOutcome(t *testing.T) {
 	t.Run("outcome cannot be read", func(t *testing.T) {
 		store := setupConversionStore(t)
 		seedConversionHistory(t, store)
-		_, err := store.db.ExecContext(context.Background(), "SET FOREIGN_KEY_CHECKS=0; DROP TABLE sessions; SET FOREIGN_KEY_CHECKS=1")
+		var err error
+		if testBackendIsPostgres() {
+			_, err = store.db.ExecContext(context.Background(), "DROP TABLE sessions CASCADE")
+		} else {
+			_, err = store.db.ExecContext(context.Background(), "SET FOREIGN_KEY_CHECKS=0; DROP TABLE sessions; SET FOREIGN_KEY_CHECKS=1")
+		}
 		require.NoError(t, err)
 		conversion := ScheduledConversion{SourceSessionID: conversionSourceID, TargetSessionID: conversionTargetID, UserID: conversionUserID, TraceID: conversionTraceID}
 		_, err = store.resolveConversionCommitOutcome(context.Background(), conversion, errors.New("commit response lost"))

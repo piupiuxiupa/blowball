@@ -325,7 +325,7 @@ WHERE occurrence_id = ?`, attempts, reason, lastError, occurrenceID); err != nil
 			if _, err := tx.ExecContext(ctx, `UPDATE scheduled_execution_receipts
 SET status = 'error', runtime_attempts = ?, worker_generation = '', lease_until = NULL,
     reason = ?, last_error = NULLIF(?, ''), finished_at = ?,
-    stop_proof_present = 1, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
+    stop_proof_present = TRUE, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
 WHERE occurrence_id = ?`,
 				attempts, reason, lastError, now.UTC(), generation, model.ScheduledStopProofNotStarted, now.UTC(), occurrenceID); err != nil {
 				return err
@@ -346,7 +346,7 @@ WHERE occurrence_id = ?`,
 func (s *Store) CancelScheduledReceiptBeforeStart(ctx context.Context, occurrenceID string, generation uint64, reason, lastError string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_execution_receipts
 SET status = 'cancelled', reason = ?, last_error = NULLIF(?, ''), finished_at = ?, lease_until = NULL,
-    stop_proof_present = 1, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
+    stop_proof_present = TRUE, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
 WHERE occurrence_id = ? AND receipt_generation = ? AND status IN ('accepted','preparing')`,
 		reason, lastError, now.UTC(), generation, model.ScheduledStopProofNotStarted, now.UTC(), occurrenceID, generation)
 	if err != nil {
@@ -393,7 +393,7 @@ WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ? AND
 func (s *Store) FinishScheduledReceiptStartRejected(ctx context.Context, occurrenceID string, generation uint64, workerGeneration, status, reason, lastError string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_execution_receipts
 SET status = ?, reason = ?, last_error = NULLIF(?, ''), finished_at = ?, lease_until = NULL,
-    stop_proof_present = 1, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
+    stop_proof_present = TRUE, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
 WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ? AND status = 'start_intent'`,
 		status, reason, lastError, now.UTC(), generation, model.ScheduledStopProofNotStarted, now.UTC(),
 		occurrenceID, generation, workerGeneration)
@@ -425,9 +425,9 @@ WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ? AND
 func (s *Store) FinishScheduledReceipt(ctx context.Context, occurrenceID string, generation uint64, workerGeneration, status, reason, lastError string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_execution_receipts
 SET status = ?, reason = ?, last_error = NULLIF(?, ''), finished_at = ?, lease_until = NULL,
-    stop_proof_present = 1, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
+    stop_proof_present = TRUE, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
 WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ?
-  AND status IN ('preparing','start_intent','running','uncertain') AND stop_proof_present = 0`,
+  AND status IN ('preparing','start_intent','running','uncertain') AND stop_proof_present = FALSE`,
 		status, reason, lastError, now.UTC(), generation, model.ScheduledStopProofTerminal, now.UTC(),
 		occurrenceID, generation, workerGeneration)
 	if err != nil {
@@ -443,7 +443,7 @@ WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ?
 func (s *Store) FinishScheduledReceiptBeforeStart(ctx context.Context, occurrenceID string, generation uint64, workerGeneration, status, reason, lastError string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_execution_receipts
 SET status = ?, reason = ?, last_error = NULLIF(?, ''), finished_at = ?, lease_until = NULL,
-    stop_proof_present = 1, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
+    stop_proof_present = TRUE, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
 WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ?
   AND status IN ('accepted','preparing')`,
 		status, reason, lastError, now.UTC(), generation, model.ScheduledStopProofNotStarted, now.UTC(),
@@ -460,7 +460,7 @@ WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ?
 func (s *Store) MarkScheduledReceiptUncertain(ctx context.Context, occurrenceID string, generation uint64, reason, lastError string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_execution_receipts
 SET status = 'uncertain', reason = ?, last_error = NULLIF(?, ''), lease_until = NULL
-WHERE occurrence_id = ? AND receipt_generation = ? AND status IN ('start_intent','running') AND stop_proof_present = 0`,
+WHERE occurrence_id = ? AND receipt_generation = ? AND status IN ('start_intent','running') AND stop_proof_present = FALSE`,
 		reason, lastError, occurrenceID, generation)
 	if err != nil {
 		return false, err
@@ -475,8 +475,8 @@ WHERE occurrence_id = ? AND receipt_generation = ? AND status IN ('start_intent'
 func (s *Store) RecordScheduledStopProof(ctx context.Context, occurrenceID string, generation uint64, kind string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_execution_receipts
 SET status = 'interrupted', finished_at = ?, lease_until = NULL,
-    stop_proof_present = 1, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
-WHERE occurrence_id = ? AND receipt_generation = ? AND status = 'uncertain' AND stop_proof_present = 0`,
+    stop_proof_present = TRUE, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
+WHERE occurrence_id = ? AND receipt_generation = ? AND status = 'uncertain' AND stop_proof_present = FALSE`,
 		now.UTC(), generation, kind, now.UTC(), occurrenceID, generation)
 	if err != nil {
 		return false, err

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jmoiron/sqlx"
 
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/schedule"
@@ -32,7 +31,7 @@ func (s *Store) MaterializeTasks(ctx context.Context, now time.Time, limit int) 
 	defer func() { _ = tx.Rollback() }()
 
 	query := `SELECT task_id FROM scheduled_tasks
-		WHERE deleted_at IS NULL AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
+		WHERE deleted_at IS NULL AND enabled = TRUE AND next_run_at IS NOT NULL AND next_run_at <= ?
 		ORDER BY next_run_at ASC, task_id ASC LIMIT ? FOR UPDATE SKIP LOCKED`
 	var ids []string
 	if err := tx.SelectContext(ctx, &ids, query, now, limit); err != nil {
@@ -54,7 +53,7 @@ func (s *Store) MaterializeTasks(ctx context.Context, now time.Time, limit int) 
 	return runs, nil
 }
 
-func materializeOne(ctx context.Context, tx *sqlx.Tx, d dialect.Dialect, taskID string, now time.Time) (*model.ScheduledTaskRun, error) {
+func materializeOne(ctx context.Context, tx *Tx, d dialect.Dialect, taskID string, now time.Time) (*model.ScheduledTaskRun, error) {
 	query := `SELECT ` + scheduledTaskColumns + ` FROM scheduled_tasks WHERE task_id = ?`
 	var task model.ScheduledTask
 	if err := tx.GetContext(ctx, &task, query, taskID); err != nil {
@@ -118,7 +117,7 @@ func materializeOne(ctx context.Context, tx *sqlx.Tx, d dialect.Dialect, taskID 
 	return run, nil
 }
 
-func hasActiveOccurrence(ctx context.Context, tx *sqlx.Tx, taskID string) (bool, error) {
+func hasActiveOccurrence(ctx context.Context, tx *Tx, taskID string) (bool, error) {
 	const query = `SELECT occurrence_id FROM scheduled_task_runs
 		WHERE task_id = ? AND status IN ('pending','preparing','launching','running') LIMIT 1`
 	var id string

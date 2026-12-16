@@ -28,6 +28,8 @@ func (mysqlDialect) UseIndex(table, alias, index string) string {
 
 func (mysqlDialect) StraightJoin() string { return "STRAIGHT_JOIN" }
 
+func (mysqlDialect) OuterOrderBy(string) string { return "" }
+
 func (mysqlDialect) AcquireNamedLock(ctx context.Context, conn LockConn, name string, wait time.Duration) error {
 	waitSeconds := int(wait / time.Second)
 	var acquired sql.NullInt64
@@ -79,6 +81,41 @@ func (mysqlDialect) JSONValid(expr string) string { return "JSON_VALID(" + expr 
 
 func (mysqlDialect) JSONExtractText(expr, key string) string {
 	return "JSON_UNQUOTE(JSON_EXTRACT(" + expr + ", '$." + key + "'))"
+}
+
+func (mysqlDialect) SessionContentSearch(t SessionSearchTables) SessionSearchQueries {
+	return SessionSearchQueries{Single: `SELECT page.session_id AS session_id, page.update_time AS update_time,
+       COALESCE(t.title, '') AS title,
+       representative.id AS message_id, representative.trace_id AS trace_id,
+       representative.msg_index AS msg_index, representative.msg_time AS msg_time,
+       representative.role AS role, representative.content AS content
+FROM (
+    SELECT matched.session_id AS session_id, matched.update_time AS update_time,
+           matched.message_id AS message_id
+    FROM (
+        SELECT m.session_id AS session_id, s.update_time AS update_time,
+               m.id AS message_id,
+               ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.msg_time DESC, m.id DESC) AS match_rank
+        FROM ` + t.Messages + ` m
+        INNER JOIN ` + t.Sessions + ` s
+            ON s.session_id = m.session_id AND s.user_id = ?
+        WHERE MATCH(m.content) AGAINST (? IN NATURAL LANGUAGE MODE)
+          AND (
+              (m.role = 'user' AND m.agent = 'user' AND m.event_type = 'message')
+              OR
+              (m.role = 'assistant' AND m.agent = 'Confucius' AND m.event_type IN ('message', 'token'))
+          )
+          AND COALESCE(m.run_id, '') = ''
+          AND COALESCE(m.agent_instance_id, '') = ''
+    ) matched
+    WHERE matched.match_rank = 1
+      AND (? = '' OR matched.update_time < ? OR (matched.update_time = ? AND matched.session_id < ?))
+    ORDER BY matched.update_time DESC, matched.session_id DESC
+    LIMIT ?
+) page
+INNER JOIN ` + t.Messages + ` representative ON representative.id = page.message_id
+LEFT JOIN ` + t.Titles + ` t ON t.session_id = page.session_id
+ORDER BY page.update_time DESC, page.session_id DESC`}
 }
 
 var _ Dialect = mysqlDialect{}

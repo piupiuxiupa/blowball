@@ -47,6 +47,27 @@ func (db *DB) QueryRowContext(ctx context.Context, query string, args ...any) *s
 	return db.DB.QueryRowContext(ctx, db.d.Rebind(query), args...)
 }
 
+func (db *DB) Exec(query string, args ...any) (sql.Result, error) {
+	return db.DB.Exec(db.d.Rebind(query), args...)
+}
+func (db *DB) Query(query string, args ...any) (*sql.Rows, error) {
+	return db.DB.Query(db.d.Rebind(query), args...)
+}
+func (db *DB) Queryx(query string, args ...any) (*sqlx.Rows, error) {
+	return db.DB.Queryx(db.d.Rebind(query), args...)
+}
+func (db *DB) QueryRowx(query string, args ...any) *sqlx.Row {
+	return db.DB.QueryRowx(db.d.Rebind(query), args...)
+}
+func (db *DB) QueryRow(query string, args ...any) *sql.Row {
+	return db.DB.QueryRow(db.d.Rebind(query), args...)
+}
+func (db *DB) Get(dest any, query string, args ...any) error {
+	return db.DB.Get(dest, db.d.Rebind(query), args...)
+}
+func (db *DB) Select(dest any, query string, args ...any) error {
+	return db.DB.Select(dest, db.d.Rebind(query), args...)
+}
 func (db *DB) GetContext(ctx context.Context, dest any, query string, args ...any) error {
 	return db.DB.GetContext(ctx, dest, db.d.Rebind(query), args...)
 }
@@ -120,6 +141,27 @@ func (tx *Tx) QueryRowContext(ctx context.Context, query string, args ...any) *s
 	return tx.Tx.QueryRowContext(ctx, tx.d.Rebind(query), args...)
 }
 
+func (tx *Tx) Exec(query string, args ...any) (sql.Result, error) {
+	return tx.Tx.Exec(tx.d.Rebind(query), args...)
+}
+func (tx *Tx) Query(query string, args ...any) (*sql.Rows, error) {
+	return tx.Tx.Query(tx.d.Rebind(query), args...)
+}
+func (tx *Tx) Queryx(query string, args ...any) (*sqlx.Rows, error) {
+	return tx.Tx.Queryx(tx.d.Rebind(query), args...)
+}
+func (tx *Tx) QueryRowx(query string, args ...any) *sqlx.Row {
+	return tx.Tx.QueryRowx(tx.d.Rebind(query), args...)
+}
+func (tx *Tx) QueryRow(query string, args ...any) *sql.Row {
+	return tx.Tx.QueryRow(tx.d.Rebind(query), args...)
+}
+func (tx *Tx) Get(dest any, query string, args ...any) error {
+	return tx.Tx.Get(dest, tx.d.Rebind(query), args...)
+}
+func (tx *Tx) Select(dest any, query string, args ...any) error {
+	return tx.Tx.Select(dest, tx.d.Rebind(query), args...)
+}
 func (tx *Tx) GetContext(ctx context.Context, dest any, query string, args ...any) error {
 	return tx.Tx.GetContext(ctx, dest, tx.d.Rebind(query), args...)
 }
@@ -170,6 +212,12 @@ func (c *Conn) QueryRowxContext(ctx context.Context, query string, args ...any) 
 	return c.Conn.QueryRowxContext(ctx, c.d.Rebind(query), args...)
 }
 
+func (c *Conn) Exec(query string, args ...any) (sql.Result, error) {
+	return c.Conn.ExecContext(context.Background(), c.d.Rebind(query), args...)
+}
+func (c *Conn) Get(dest any, query string, args ...any) error {
+	return c.Conn.GetContext(context.Background(), dest, c.d.Rebind(query), args...)
+}
 func (c *Conn) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
 	return c.Conn.QueryRowContext(ctx, c.d.Rebind(query), args...)
 }
