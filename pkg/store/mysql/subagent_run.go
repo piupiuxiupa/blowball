@@ -9,6 +9,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 func insertSubAgentInstanceSQL(t Tables) string {
@@ -34,7 +35,17 @@ SET latest_run_id = ?
 WHERE session_id = ? AND agent_instance_id = ?`
 }
 
-func upsertSubAgentRunSQL(t Tables) string {
+func upsertSubAgentRunSQL(t Tables, d dialect.Dialect) string {
+	columns := []string{
+		"agent_instance_id", "previous_run_id", "run_no", "parent_instance_id", "depth",
+		"name", "tools_json", "status", "snapshot_kind", "resume_eligible",
+		"base_message_count", "message_count", "context_message_count", "context_bytes",
+		"messages_json", "started_at", "finished_at",
+	}
+	assignments := make([]string, 0, len(columns))
+	for _, column := range columns {
+		assignments = append(assignments, column+" = "+d.Excluded(column))
+	}
 	return `INSERT INTO ` + t.SubAgentRuns + `
     (session_id, agent_instance_id, run_id, previous_run_id, run_no,
      parent_instance_id, depth, name, tools_json, status, snapshot_kind,
@@ -44,32 +55,15 @@ VALUES
     (:session_id, :agent_instance_id, :run_id, :previous_run_id, :run_no,
      :parent_instance_id, :depth, :name, :tools_json, :status, :snapshot_kind,
      :resume_eligible, :base_message_count, :message_count, :context_message_count,
-     :context_bytes, :messages_json, :started_at, :finished_at)
-ON DUPLICATE KEY UPDATE
-    agent_instance_id = VALUES(agent_instance_id),
-    previous_run_id = VALUES(previous_run_id),
-    run_no = VALUES(run_no),
-    parent_instance_id = VALUES(parent_instance_id),
-    depth = VALUES(depth),
-    name = VALUES(name),
-    tools_json = VALUES(tools_json),
-    status = VALUES(status),
-    snapshot_kind = VALUES(snapshot_kind),
-    resume_eligible = VALUES(resume_eligible),
-    base_message_count = VALUES(base_message_count),
-    message_count = VALUES(message_count),
-    context_message_count = VALUES(context_message_count),
-    context_bytes = VALUES(context_bytes),
-    messages_json = VALUES(messages_json),
-    started_at = VALUES(started_at),
-    finished_at = VALUES(finished_at)`
+     :context_bytes, :messages_json, :started_at, :finished_at)` +
+		d.UpsertUpdateClause([]string{"session_id", "run_id"}, assignments)
 }
 
-func getSubAgentInstanceSQL(t Tables) string {
+func getSubAgentInstanceSQL(t Tables, d dialect.Dialect) string {
 	return `SELECT id, session_id, agent_instance_id,
        COALESCE(parent_instance_id, '') AS parent_instance_id,
        depth, name, system_prompt,
-       COALESCE(tools_json, JSON_ARRAY()) AS tools_json,
+       COALESCE(tools_json, ` + d.EmptyJSONArray() + `) AS tools_json,
        COALESCE(latest_run_id, '') AS latest_run_id,
        create_time, update_time
 FROM ` + t.SubAgentInstances + `
@@ -77,11 +71,11 @@ WHERE session_id = ? AND agent_instance_id = ?
 FOR UPDATE`
 }
 
-func listSubAgentRunsSQL(t Tables) string {
+func listSubAgentRunsSQL(t Tables, d dialect.Dialect) string {
 	return `SELECT id, session_id, agent_instance_id, run_id,
        COALESCE(previous_run_id, '') AS previous_run_id,
        run_no, COALESCE(parent_instance_id, '') AS parent_instance_id,
-       depth, name, COALESCE(tools_json, JSON_ARRAY()) AS tools_json,
+       depth, name, COALESCE(tools_json, ` + d.EmptyJSONArray() + `) AS tools_json,
        status, snapshot_kind, resume_eligible, base_message_count,
        message_count, context_message_count, context_bytes, messages_json,
        started_at, finished_at, create_time, update_time
@@ -100,11 +94,11 @@ WHERE session_id = ? AND parent_instance_id = ?
 ORDER BY run_no ASC, id ASC`
 }
 
-func getSubAgentRunSQL(t Tables) string {
+func getSubAgentRunSQL(t Tables, d dialect.Dialect) string {
 	return `SELECT id, session_id, agent_instance_id, run_id,
        COALESCE(previous_run_id, '') AS previous_run_id,
        run_no, COALESCE(parent_instance_id, '') AS parent_instance_id,
-       depth, name, COALESCE(tools_json, JSON_ARRAY()) AS tools_json,
+       depth, name, COALESCE(tools_json, ` + d.EmptyJSONArray() + `) AS tools_json,
        status, snapshot_kind, resume_eligible, base_message_count,
        message_count, context_message_count, context_bytes, messages_json,
        started_at, finished_at, create_time, update_time
@@ -121,14 +115,14 @@ FOR UPDATE`
 // GetSubAgentInstance returns stable metadata for the exact session-scoped
 // instance. ok=false covers both missing and cross-session targets.
 func (s *SessionStore) GetSubAgentInstance(ctx context.Context, sessionID, instanceID string) (model.SubAgentInstance, bool, error) {
-	logQuery(ctx, "subagent_instance.get", getSubAgentInstanceSQL(s.tables), sessionID, instanceID)
-	return scanSubAgentInstance(s.db, ctx, s.tables, sessionID, instanceID)
+	logQuery(ctx, "subagent_instance.get", getSubAgentInstanceSQL(s.tables, s.db.d), sessionID, instanceID)
+	return scanSubAgentInstance(s.db, ctx, s.tables, s.db.d, sessionID, instanceID)
 }
 
 // ListSubAgentRuns returns all terminal run rows for one instance in execution
 // order.
 func (s *SessionStore) ListSubAgentRuns(ctx context.Context, sessionID, instanceID string) ([]model.SubAgentRun, error) {
-	query := listSubAgentRunsSQL(s.tables)
+	query := listSubAgentRunsSQL(s.tables, s.db.d)
 	logQuery(ctx, "subagent_run.list", query, sessionID, instanceID)
 	var runs []model.SubAgentRun
 	if err := s.db.SelectContext(ctx, &runs, query, sessionID, instanceID); err != nil {
@@ -158,7 +152,7 @@ func (s *SessionStore) ListSubAgentChildRuns(ctx context.Context, sessionID, par
 // GetSubAgentRun returns one terminal delta scoped by session, instance and
 // run identity.
 func (s *SessionStore) GetSubAgentRun(ctx context.Context, sessionID, instanceID, runID string) (model.SubAgentRun, bool, error) {
-	query := getSubAgentRunSQL(s.tables)
+	query := getSubAgentRunSQL(s.tables, s.db.d)
 	logQuery(ctx, "subagent_run.get", query, sessionID, instanceID, runID)
 	var run model.SubAgentRun
 	if err := s.db.GetContext(ctx, &run, query, sessionID, instanceID, runID); err != nil {
@@ -200,7 +194,7 @@ func (s *SessionStore) AppendSubAgentRun(ctx context.Context, instance model.Sub
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	current, ok, err := scanSubAgentInstance(tx, ctx, s.tables, instance.SessionID, instance.AgentInstanceID)
+	current, ok, err := scanSubAgentInstance(tx, ctx, s.tables, tx.d, instance.SessionID, instance.AgentInstanceID)
 	if err != nil {
 		return err
 	}
@@ -260,8 +254,8 @@ func (s *SessionStore) AppendSubAgentRun(ctx context.Context, instance model.Sub
 		return fmt.Errorf("append sub-agent run: lock existing run: %w", err)
 	}
 
-	logQuery(ctx, "subagent_run.append", upsertSubAgentRunSQL(s.tables))
-	if _, err := tx.NamedExecContext(ctx, upsertSubAgentRunSQL(s.tables), subAgentRunParams(run)); err != nil {
+	logQuery(ctx, "subagent_run.append", upsertSubAgentRunSQL(s.tables, s.db.d))
+	if _, err := tx.NamedExecContext(ctx, upsertSubAgentRunSQL(s.tables, s.db.d), subAgentRunParams(run)); err != nil {
 		return fmt.Errorf("append sub-agent run: upsert: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, advanceSubAgentLatestSQL(s.tables), run.RunID, instance.SessionID, instance.AgentInstanceID); err != nil {
@@ -273,9 +267,9 @@ func (s *SessionStore) AppendSubAgentRun(ctx context.Context, instance model.Sub
 	return nil
 }
 
-func scanSubAgentInstance(q sqlx.QueryerContext, ctx context.Context, tables Tables, sessionID, instanceID string) (model.SubAgentInstance, bool, error) {
+func scanSubAgentInstance(q sqlx.QueryerContext, ctx context.Context, tables Tables, d dialect.Dialect, sessionID, instanceID string) (model.SubAgentInstance, bool, error) {
 	var instance model.SubAgentInstance
-	if err := sqlx.GetContext(ctx, q, &instance, getSubAgentInstanceSQL(tables), sessionID, instanceID); err != nil {
+	if err := sqlx.GetContext(ctx, q, &instance, getSubAgentInstanceSQL(tables, d), sessionID, instanceID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return model.SubAgentInstance{}, false, nil
 		}

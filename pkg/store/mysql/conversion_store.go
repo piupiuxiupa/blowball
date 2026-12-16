@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	gomysql "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 
@@ -125,7 +124,7 @@ func (s *Store) ConvertScheduledSession(ctx context.Context, conversion Schedule
 	VALUES (?, ?, ?, ?, ?, NOW(), NOW())`
 	logQuery(ctx, "scheduled_conversion.create_session", sessionQuery, conversion.TargetSessionID)
 	if _, err := tx.ExecContext(ctx, sessionQuery, conversion.TargetSessionID, conversion.UserID, conversion.TraceID, source.ContextCompacted, conversion.SourceSessionID); err != nil {
-		if isConversionMappingConflict(err) {
+		if s.db.d.IsDuplicateKeyForConstraint(err, "uk_sessions_converted_from_scheduled") {
 			_ = tx.Rollback()
 			return s.resolveConversionConflict(ctx, conversion, err)
 		}
@@ -216,11 +215,6 @@ func lookupConversionMapping(ctx context.Context, q sqlx.QueryerContext, sourceS
 	return row.SessionID, nil
 }
 
-func isConversionMappingConflict(err error) bool {
-	mysqlErr, ok := errors.AsType[*gomysql.MySQLError](err)
-	return ok && mysqlErr.Number == 1062 && strings.Contains(mysqlErr.Message, "uk_sessions_converted_from_scheduled")
-}
-
 func (s *Store) resolveConversionConflict(ctx context.Context, conversion ScheduledConversion, conflict error) (ScheduledConversionResult, error) {
 	existing, err := lookupConversionMapping(ctx, s.db, conversion.SourceSessionID, conversion.UserID, false)
 	if err != nil {
@@ -232,7 +226,7 @@ func (s *Store) resolveConversionConflict(ctx context.Context, conversion Schedu
 	return ScheduledConversionResult{SessionID: existing}, nil
 }
 
-func copyConversionMessages(ctx context.Context, tx *sqlx.Tx, conversion ScheduledConversion) (map[int64]int64, map[int64]model.Message, error) {
+func copyConversionMessages(ctx context.Context, tx *Tx, conversion ScheduledConversion) (map[int64]int64, map[int64]model.Message, error) {
 	query := `SELECT id, session_id, msg_time, agent, msg_index,
 	       COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(role, '') AS role,
 	       event_type, COALESCE(status, '') AS status, content, attachments_json,
@@ -254,15 +248,14 @@ func copyConversionMessages(ctx context.Context, tx *sqlx.Tx, conversion Schedul
 	VALUES (?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, NULLIF(?, ''), ?, ?, NULLIF(?, ''), ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?)`
 	for _, message := range messages {
 		logQuery(ctx, "scheduled_conversion.copy_message", insert, message.ID)
-		result, err := tx.ExecContext(ctx, insert,
+		newID, err := tx.InsertIDContext(ctx, insert,
 			conversion.TargetSessionID, message.MsgTime, message.Agent, message.MsgIndex, message.ToolCallID,
 			message.Role, message.EventType, message.Status, message.Content, message.AttachmentsJSON,
 			message.ReasoningContent, message.TraceID, message.ClientMsgID, message.RunID, message.AgentInstanceID, message.UpdateTime)
 		if err != nil {
 			return nil, nil, fmt.Errorf("mysql scheduled conversion message %d: %w", message.ID, err)
 		}
-		newID, err := result.LastInsertId()
-		if err != nil || newID == 0 {
+		if newID == 0 {
 			return nil, nil, fmt.Errorf("mysql scheduled conversion message %d: invalid target id", message.ID)
 		}
 		messageIDs[message.ID] = newID
@@ -271,7 +264,7 @@ func copyConversionMessages(ctx context.Context, tx *sqlx.Tx, conversion Schedul
 	return messageIDs, sourceByID, nil
 }
 
-func copyConversionAuxiliaryRows(ctx context.Context, tx *sqlx.Tx, conversion ScheduledConversion) error {
+func copyConversionAuxiliaryRows(ctx context.Context, tx *Tx, conversion ScheduledConversion) error {
 	titleQuery := `INSERT INTO titles (session_id, title, trace_id, is_manual, update_time, create_time)
 SELECT ?, title, trace_id, is_manual, update_time, create_time FROM scheduled_titles WHERE session_id = ?`
 	logQuery(ctx, "scheduled_conversion.copy_title", titleQuery, conversion.SourceSessionID)
@@ -301,7 +294,7 @@ SELECT ?, ` + copy.columns + ` FROM ` + copy.source + ` WHERE session_id = ? ORD
 	return nil
 }
 
-func copyConversionAttachments(ctx context.Context, tx *sqlx.Tx, conversion ScheduledConversion, messageIDs map[int64]int64) error {
+func copyConversionAttachments(ctx context.Context, tx *Tx, conversion ScheduledConversion, messageIDs map[int64]int64) error {
 	query := `SELECT id, user_id, session_id, filename, mime, size, message_id, create_time
 FROM scheduled_attachments WHERE session_id = ? ORDER BY create_time, id`
 	logQuery(ctx, "scheduled_conversion.read_attachments", query, conversion.SourceSessionID)
@@ -331,7 +324,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
 	return nil
 }
 
-func copyConversionCompactions(ctx context.Context, tx *sqlx.Tx, conversion ScheduledConversion, messageIDs map[int64]int64, sourceMessages map[int64]model.Message) error {
+func copyConversionCompactions(ctx context.Context, tx *Tx, conversion ScheduledConversion, messageIDs map[int64]int64, sourceMessages map[int64]model.Message) error {
 	query := strings.Replace(latestCompactionSQL(scheduledTables), "ORDER BY id DESC\nLIMIT 1", "ORDER BY id", 1)
 	logQuery(ctx, "scheduled_conversion.read_compactions", query, conversion.SourceSessionID)
 	var rows []compactionRecordRow
@@ -351,12 +344,11 @@ func copyConversionCompactions(ctx context.Context, tx *sqlx.Tx, conversion Sche
 		record.ID = 0
 		record.SessionID = conversion.TargetSessionID
 		record.BoundaryMsgID = messageIDs[record.BoundaryMsgID]
-		result, err := tx.NamedExecContext(ctx, insert, record)
+		newID, err := tx.NamedInsertIDContext(ctx, insert, record)
 		if err != nil {
 			return fmt.Errorf("mysql scheduled conversion compaction %d: %w", row.ID, err)
 		}
-		newID, err := result.LastInsertId()
-		if err != nil || newID == 0 {
+		if newID == 0 {
 			return fmt.Errorf("mysql scheduled conversion compaction %d: invalid target id", row.ID)
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE context_compactions SET create_time = ? WHERE id = ?", record.CreateTime, newID); err != nil {

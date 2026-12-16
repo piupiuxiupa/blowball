@@ -15,11 +15,13 @@ import (
 
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/scheduledcontract"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // Store wraps the Scheduler-owned tables only.
 type Store struct {
 	db *sqlx.DB
+	d  dialect.Dialect
 }
 
 // New opens the Scheduler's MySQL connection.
@@ -32,7 +34,7 @@ func New(dsn string) (*Store, error) {
 	db.SetConnMaxLifetime(time.Hour)
 	db.SetMaxOpenConns(10)
 	db.SetMaxIdleConns(2)
-	return &Store{db: db}, nil
+	return &Store{db: db, d: dialect.MySQL()}, nil
 }
 
 // Close releases the pool.
@@ -161,7 +163,7 @@ func (s *Store) ListTasks(ctx context.Context, userID string, filter model.Histo
 		timeColumn = "update_time"
 		indexName = "idx_scheduled_tasks_owner_update_history"
 	}
-	tableRef := `scheduled_tasks USE INDEX (` + indexName + `)`
+	tableRef := s.d.UseIndex("scheduled_tasks", "", indexName)
 	where, args := addHistoryTimeRange("WHERE user_id = ? AND deleted_at IS NULL", []any{userID}, timeColumn, filter)
 	var count int64
 	if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM `+tableRef+` `+where, args...); err != nil {
@@ -305,7 +307,7 @@ func (s *Store) PauseTask(ctx context.Context, taskID, reason string, now time.T
 func (s *Store) ListOccurrences(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]model.ScheduledTaskRun, int64, error) {
 	filter.Limit, filter.Offset = page(filter.Limit, filter.Offset)
 	where, args := addHistoryTimeRange("WHERE user_id = ? AND task_id = ?", []any{userID, taskID}, "scheduled_for", filter)
-	const tableRef = `scheduled_task_runs USE INDEX (idx_scheduled_task_history)`
+	tableRef := s.d.UseIndex("scheduled_task_runs", "", "idx_scheduled_task_history")
 	var count int64
 	if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM `+tableRef+` `+where, args...); err != nil {
 		return nil, 0, err

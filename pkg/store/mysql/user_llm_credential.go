@@ -18,14 +18,11 @@ WHERE user_id = ?
 LIMIT 1
 `
 
-// upsertUserLLMCredentialSQL inserts or overwrites a user's token row
-// (user-llm-token: saving is an idempotent overwrite; update_time refreshes
-// via ON UPDATE CURRENT_TIMESTAMP).
-const upsertUserLLMCredentialSQL = `
+// insertUserLLMCredentialSQL inserts a user's token row. The call site adds
+// the dialect-specific conflict-update clause (idempotent overwrite).
+const insertUserLLMCredentialSQL = `
 INSERT INTO user_llm_credentials (user_id, api_key)
-VALUES (:user_id, :api_key)
-ON DUPLICATE KEY UPDATE api_key = VALUES(api_key)
-`
+VALUES (:user_id, :api_key)`
 
 // deleteUserLLMCredentialSQL removes a user's token row. Deleting a missing
 // row succeeds (DELETE affects zero rows without error).
@@ -54,8 +51,12 @@ func (s *Store) GetUserLLMCredential(ctx context.Context, userID string) (*model
 // UpsertUserLLMCredential stores the credential row, overwriting any previous
 // token for the same user.
 func (s *Store) UpsertUserLLMCredential(ctx context.Context, cred model.UserLLMCredential) error {
-	logQuery(ctx, "user_llm_credential.upsert", upsertUserLLMCredentialSQL, cred.UserID)
-	if _, err := sqlx.NamedExecContext(ctx, s.db, upsertUserLLMCredentialSQL, cred); err != nil {
+	query := insertUserLLMCredentialSQL + s.db.d.UpsertUpdateClause(
+		[]string{"user_id"},
+		[]string{"api_key = " + s.db.d.Excluded("api_key")},
+	)
+	logQuery(ctx, "user_llm_credential.upsert", query, cred.UserID)
+	if _, err := sqlx.NamedExecContext(ctx, s.db, query, cred); err != nil {
 		return err
 	}
 	return nil

@@ -112,7 +112,20 @@ WHERE occurrence_id = ? AND grant_generation = 0 AND status IN ('pending','prepa
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		// A matched-but-unchanged pending row still reports success on
+		// PostgreSQL; confirm the row remains in the requeueable state.
+		var count int
+		if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM scheduled_task_runs
+WHERE occurrence_id = ? AND grant_generation = 0 AND status IN ('pending','preparing','launching')`, occurrenceID); err != nil {
+			return false, err
+		}
+		return count > 0, nil
+	}
+	return n == 1, nil
 }
 
 // ListExhaustedRuns returns occurrences whose bounded preparation attempts are
@@ -124,7 +137,7 @@ func (s *Store) ListExhaustedRuns(ctx context.Context, maxAttempts, limit int) (
 	query := `SELECT ` + scheduledRunColumns + ` FROM scheduled_task_runs
 		WHERE attempt_count >= ? AND grant_generation = 0
 		  AND status IN ('pending','preparing','launching')
-		  AND (lease_until IS NULL OR lease_until < NOW(3))
+		  AND (lease_until IS NULL OR lease_until < CURRENT_TIMESTAMP(3))
 		ORDER BY scheduled_for ASC, id ASC LIMIT ?`
 	var runs []model.ScheduledTaskRun
 	if err := s.db.SelectContext(ctx, &runs, query, maxAttempts, limit); err != nil {

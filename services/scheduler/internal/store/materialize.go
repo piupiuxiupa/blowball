@@ -13,6 +13,7 @@ import (
 
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/schedule"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // MaterializeTasks atomically claims due tasks, inserts one occurrence per
@@ -39,7 +40,7 @@ func (s *Store) MaterializeTasks(ctx context.Context, now time.Time, limit int) 
 	}
 	runs := make([]model.ScheduledTaskRun, 0, len(ids))
 	for _, taskID := range ids {
-		run, err := materializeOne(ctx, tx, taskID, now)
+		run, err := materializeOne(ctx, tx, s.d, taskID, now)
 		if err != nil {
 			return nil, err
 		}
@@ -53,7 +54,7 @@ func (s *Store) MaterializeTasks(ctx context.Context, now time.Time, limit int) 
 	return runs, nil
 }
 
-func materializeOne(ctx context.Context, tx *sqlx.Tx, taskID string, now time.Time) (*model.ScheduledTaskRun, error) {
+func materializeOne(ctx context.Context, tx *sqlx.Tx, d dialect.Dialect, taskID string, now time.Time) (*model.ScheduledTaskRun, error) {
 	query := `SELECT ` + scheduledTaskColumns + ` FROM scheduled_tasks WHERE task_id = ?`
 	var task model.ScheduledTask
 	if err := tx.GetContext(ctx, &task, query, taskID); err != nil {
@@ -89,12 +90,12 @@ func materializeOne(ctx context.Context, tx *sqlx.Tx, taskID string, now time.Ti
 	if err != nil {
 		return nil, err
 	}
-	const insert = `INSERT INTO scheduled_task_runs (
+	insert := `INSERT INTO scheduled_task_runs (
 		occurrence_id, task_id, user_id, revision, snapshot_json,
 		resource_revision, manifest_hash, scheduled_for, run_id, session_id, session_mode,
 		session_source, status, reason, next_attempt_at, finished_at, create_time, update_time
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, NOW(), NOW())
-	ON DUPLICATE KEY UPDATE occurrence_id = occurrence_id`
+	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, NOW(), NOW())` +
+		d.NoOpUpsertClause([]string{"task_id", "scheduled_for"}, "ON DUPLICATE KEY UPDATE occurrence_id = occurrence_id")
 	if _, err := tx.ExecContext(ctx, insert,
 		run.OccurrenceID, run.TaskID, run.UserID, run.Revision, run.SnapshotJSON,
 		run.ResourceRevision, run.ManifestHash, run.ScheduledFor, run.RunID, run.SessionID,

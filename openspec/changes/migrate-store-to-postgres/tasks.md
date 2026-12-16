@@ -24,15 +24,15 @@
 
 ## 4. 阶段 1：方言接缝（只接 MySQL，可与第 2、3 组并行）
 
-- [ ] 4.1 新增 `pkg/store/dialect`：后端枚举、方言接口和 MySQL 实现，接口先覆盖占位符、优化器提示、命名锁和重复键判定。
-- [ ] 4.2 在 `pkg/store/mysql` 引入数据库句柄和事务句柄的执行包装（方法名与签名同 sqlx），调用点的文字不变；为"MySQL 后端原样透传"补单元测试。
-- [ ] 4.3 把 4 处 `USE INDEX` 和 2 处 `STRAIGHT_JOIN` 改为经方言生成，并用测试断言 MySQL 上生成的 SQL 与改前逐字节相同。
-- [ ] 4.4 把 3 处 `GET_LOCK` / `RELEASE_LOCK` 和 2 处错误号 1062 判定改为经方言；scheduler 的 store 同样接入方言。
-- [ ] 4.5 把约 13 处 upsert、4 处 `LastInsertId` 和 6 处 `JSON_*` 改为经方言或改写成两个后端都能跑的写法；逐处记录冲突列。
-- [ ] 4.6 逐个过一遍 26 处 `RowsAffected`，标注是否依赖"实际改变的行数"这一语义并产出清单；依赖的改写为不依赖影响行数的判断。
-- [ ] 4.7 把 `message.go` 里按首个 ID 推算多行插入 ID 的写法改为逐个取回 ID。
-- [ ] 4.8 过一遍 16 个未显式指定隔离级别的事务和 1 个显式 REPEATABLE READ 的事务，逐个记录对隔离级别和锁定读的依赖。
-- [ ] 4.9 回归：`make test`、`make lint` 通过；`MYSQL_TEST_DSN` 下的真实库测试全部通过。
+- [x] 4.1 新增 `pkg/store/dialect`：后端枚举、方言接口和 MySQL 实现，接口先覆盖占位符、优化器提示、命名锁和重复键判定。
+- [x] 4.2 在 `pkg/store/mysql` 引入数据库句柄和事务句柄的执行包装（方法名与签名同 sqlx），调用点的文字不变；为"MySQL 后端原样透传"补单元测试。
+- [x] 4.3 把 4 处 `USE INDEX` 和 2 处 `STRAIGHT_JOIN` 改为经方言生成，并用测试断言 MySQL 上生成的 SQL 与改前逐字节相同。
+- [x] 4.4 把 3 处 `GET_LOCK` / `RELEASE_LOCK` 和 2 处错误号 1062 判定改为经方言；scheduler 的 store 同样接入方言。
+- [x] 4.5 把约 13 处 upsert、4 处 `LastInsertId` 和 6 处 `JSON_*` 改为经方言或改写成两个后端都能跑的写法；逐处记录冲突列。
+- [x] 4.6 逐个过一遍 26 处 `RowsAffected`，标注是否依赖"实际改变的行数"这一语义并产出清单；依赖的改写为不依赖影响行数的判断。
+- [x] 4.7 把 `message.go` 里按首个 ID 推算多行插入 ID 的写法改为逐个取回 ID。
+- [x] 4.8 过一遍 16 个未显式指定隔离级别的事务和 1 个显式 REPEATABLE READ 的事务，逐个记录对隔离级别和锁定读的依赖。
+- [x] 4.9 回归：`make test`、`make lint` 通过；`MYSQL_TEST_DSN` 下的真实库测试全部通过。
 
 ## 5. 阶段 2：PostgreSQL schema 轨道
 

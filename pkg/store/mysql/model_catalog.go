@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"regexp"
 
-	"github.com/jmoiron/sqlx"
-
 	"github.com/lush/blowball/pkg/modelcatalog"
 )
 
@@ -34,7 +32,7 @@ type modelCatalogBeginner interface {
 }
 
 type sqlxModelCatalogBeginner struct {
-	db *sqlx.DB
+	db *DB
 }
 
 func (b sqlxModelCatalogBeginner) BeginTxx(ctx context.Context, options *sql.TxOptions) (modelCatalogTx, error) {

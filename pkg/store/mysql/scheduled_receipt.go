@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jmoiron/sqlx"
-
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // ErrScheduledReceiptConflict reports that an idempotent acceptance found a
@@ -41,8 +40,7 @@ func (s *Store) AcceptScheduledExecution(ctx context.Context, receipt model.Sche
 	// 1) Scheduled session (idempotent by session_id).
 	insertSession := `INSERT INTO scheduled_sessions
     (session_id, user_id, task_id, occurrence_id, run_id, trace_id)
-VALUES (?, ?, ?, ?, ?, ?)
-ON DUPLICATE KEY UPDATE session_id = session_id`
+VALUES (?, ?, ?, ?, ?, ?)` + s.db.d.NoOpUpsertClause(nil, "ON DUPLICATE KEY UPDATE session_id = session_id")
 	if _, err := tx.ExecContext(ctx, insertSession,
 		session.SessionID, session.UserID, session.TaskID, session.OccurrenceID, session.RunID, session.TraceID); err != nil {
 		return nil, false, fmt.Errorf("mysql.AcceptScheduledExecution: session: %w", err)
@@ -177,7 +175,7 @@ LIMIT ?`
 func (s *Store) ClaimScheduledReceipt(ctx context.Context, occurrenceID, workerGeneration string, lease time.Duration, maxActive int, now time.Time) (*model.ScheduledExecutionReceipt, bool, error) {
 	var claimed *model.ScheduledExecutionReceipt
 	ok := false
-	err := s.withNamedLock(ctx, scheduledAdmissionLock, scheduledAdmissionLockWait, func(conn *sqlx.Conn) error {
+	err := s.withNamedLock(ctx, scheduledAdmissionLock, scheduledAdmissionLockWait, func(conn *Conn) error {
 		tx, err := conn.BeginTxx(ctx, nil)
 		if err != nil {
 			return err
@@ -253,7 +251,21 @@ WHERE occurrence_id = ? AND worker_generation = ? AND status IN ('preparing','st
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		// MySQL reports changed rows (not matched rows); a renewal whose
+		// lease_until already equals the requested value is still a success.
+		var count int
+		if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM scheduled_execution_receipts
+WHERE occurrence_id = ? AND worker_generation = ? AND status IN ('preparing','start_intent','running')`,
+			occurrenceID, workerGeneration); err != nil {
+			return false, err
+		}
+		return count > 0, nil
+	}
+	return n == 1, nil
 }
 
 // MarkScheduledReceiptStartIntent persists the start intent BEFORE the
@@ -356,7 +368,21 @@ WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ? AND
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	return n == 1, err
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		// Matched-but-unchanged is still success on PostgreSQL; confirm the
+		// row is already in the accepted/no-worker state.
+		var count int
+		if err := s.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM scheduled_execution_receipts
+WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ? AND status IN ('accepted','preparing')`,
+			occurrenceID, generation, workerGeneration); err != nil {
+			return false, err
+		}
+		return count > 0, nil
+	}
+	return n == 1, nil
 }
 
 // FinishScheduledReceiptStartRejected terminalizes a receipt whose
@@ -470,18 +496,17 @@ WHERE status IN ('preparing','start_intent','running','uncertain')`)
 
 // withNamedLock serializes a critical section across Runtime replicas sharing
 // the MySQL instance.
-func (s *Store) withNamedLock(ctx context.Context, name string, waitSeconds int, fn func(*sqlx.Conn) error) error {
+func (s *Store) withNamedLock(ctx context.Context, name string, waitSeconds int, fn func(*Conn) error) error {
 	conn, err := s.db.Connx(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	var acquired sql.NullInt64
-	if err := conn.GetContext(ctx, &acquired, "SELECT GET_LOCK(?, ?)", name, waitSeconds); err != nil {
+	if err := s.db.d.AcquireNamedLock(ctx, conn, name, time.Duration(waitSeconds)*time.Second); err != nil {
+		if errors.Is(err, dialect.ErrLockTimeout) {
+			return fmt.Errorf("mysql: named lock %q timeout", name)
+		}
 		return err
-	}
-	if !acquired.Valid || acquired.Int64 != 1 {
-		return fmt.Errorf("mysql: named lock %q timeout", name)
 	}
 	released := false
 	release := func() {
@@ -491,7 +516,7 @@ func (s *Store) withNamedLock(ctx context.Context, name string, waitSeconds int,
 		released = true
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		_, _ = conn.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", name)
+		_ = s.db.d.ReleaseNamedLock(releaseCtx, conn, name)
 	}
 	defer release()
 	return fn(conn)

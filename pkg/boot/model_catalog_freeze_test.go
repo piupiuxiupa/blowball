@@ -210,6 +210,7 @@ func setupFrozenCatalogMySQL(t *testing.T) *mysql.Store {
 	})
 	execFrozenCatalogSQL(t, store, "../../migrations/033_model_catalog.sql")
 	execFrozenCatalogSQL(t, store, "../../migrations/037_model_catalog_entry_connections.sql")
+	execFrozenCatalogSQL(t, store, "../../migrations/039_model_catalog_entry_protocol.sql")
 	return store
 }
 

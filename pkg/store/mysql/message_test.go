@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // testDSN returns the MySQL DSN from the environment, or an empty string when
@@ -31,13 +32,13 @@ func TestListMessagesPagedPlaceholderSQL_HasFixedInnerAlias(t *testing.T) {
 	for _, tables := range []Tables{interactiveTables, scheduledTables} {
 		for _, page := range []struct {
 			order string
-			query func(Tables) string
+			query func(Tables, dialect.Dialect) string
 		}{
 			{"asc", listMessagesPagedPlaceholderAscSQL},
 			{"desc", listMessagesPagedPlaceholderDescSQL},
 		} {
 			t.Run(tables.Messages+"/"+page.order, func(t *testing.T) {
-				query := strings.Join(strings.Fields(page.query(tables)), " ")
+				query := strings.Join(strings.Fields(page.query(tables, dialect.MySQL())), " ")
 				assert.Contains(t, query, "SELECT id FROM "+tables.Messages+" messages WHERE",
 					"the inner source must use the fixed alias referenced by the placeholder filter")
 			})

@@ -8,24 +8,28 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
-func upsertTitleSQL(t Tables) string {
+func upsertTitleSQL(t Tables, d dialect.Dialect) string {
+	manual := d.TargetColumn(t.Titles, "is_manual")
+	assignments := []string{
+		"title = CASE WHEN " + manual + " THEN " + d.TargetColumn(t.Titles, "title") + " ELSE " + d.Excluded("title") + " END",
+		"trace_id = CASE WHEN " + manual + " THEN " + d.TargetColumn(t.Titles, "trace_id") + " ELSE " + d.Excluded("trace_id") + " END",
+		"is_manual = " + manual,
+	}
 	return `INSERT INTO ` + t.Titles + ` (session_id, title, trace_id, is_manual)
-VALUES (:session_id, :title, :trace_id, FALSE)
-ON DUPLICATE KEY UPDATE
-    title      = IF(is_manual, title, VALUES(title)),
-    trace_id   = IF(is_manual, trace_id, VALUES(trace_id)),
-    is_manual  = is_manual`
+VALUES (:session_id, :title, :trace_id, FALSE)` + d.UpsertUpdateClause([]string{"session_id"}, assignments)
 }
 
-func upsertTitleManualSQL(t Tables) string {
+func upsertTitleManualSQL(t Tables, d dialect.Dialect) string {
+	assignments := []string{
+		"title = " + d.Excluded("title"),
+		"trace_id = " + d.Excluded("trace_id"),
+		"is_manual = TRUE",
+	}
 	return `INSERT INTO ` + t.Titles + ` (session_id, title, trace_id, is_manual)
-VALUES (:session_id, :title, :trace_id, TRUE)
-ON DUPLICATE KEY UPDATE
-    title      = VALUES(title),
-    trace_id   = VALUES(trace_id),
-    is_manual  = TRUE`
+VALUES (:session_id, :title, :trace_id, TRUE)` + d.UpsertUpdateClause([]string{"session_id"}, assignments)
 }
 
 func getTitleSQL(t Tables) string {
@@ -38,7 +42,7 @@ LIMIT 1`
 // UpsertTitle creates or replaces the title for t.SessionID. A pre-existing
 // manual title row is left untouched (see the SQL guard).
 func (s *SessionStore) UpsertTitle(ctx context.Context, t model.Title) error {
-	query := upsertTitleSQL(s.tables)
+	query := upsertTitleSQL(s.tables, s.db.d)
 	logQuery(ctx, "title.upsert", query)
 	_, err := sqlx.NamedExecContext(ctx, s.db, query, t)
 	return err
@@ -46,7 +50,7 @@ func (s *SessionStore) UpsertTitle(ctx context.Context, t model.Title) error {
 
 // UpsertTitleManual persists a user-edited title with is_manual = TRUE.
 func (s *SessionStore) UpsertTitleManual(ctx context.Context, t model.Title) error {
-	query := upsertTitleManualSQL(s.tables)
+	query := upsertTitleManualSQL(s.tables, s.db.d)
 	logQuery(ctx, "title.upsert_manual", query)
 	_, err := sqlx.NamedExecContext(ctx, s.db, query, t)
 	return err

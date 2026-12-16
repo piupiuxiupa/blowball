@@ -19,19 +19,26 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/lush/blowball/pkg/logger"
+	"github.com/lush/blowball/pkg/store/dialect"
 	"github.com/lush/blowball/pkg/trace"
 )
 
 // Store wraps a *sqlx.DB connection. Construct one with New.
 type Store struct {
-	db *sqlx.DB
+	db *DB
 }
 
 // New opens the MySQL connection described by dsn using sqlx.Connect, pings
 // the server, and returns a ready Store. The returned Store must be closed
 // with Close when no longer needed.
 func New(dsn string) (*Store, error) {
-	db, err := sqlx.Connect("mysql", dsn)
+	return NewWithDialect(dsn, dialect.MySQL())
+}
+
+// NewWithDialect opens a store using the supplied dialect and its driver. The
+// migration-period MySQL path keeps using New(dsn).
+func NewWithDialect(dsn string, d dialect.Dialect) (*Store, error) {
+	db, err := sqlx.Connect(d.DriverName(), dsn)
 	if err != nil {
 		return nil, fmt.Errorf("mysql connect: %w", err)
 	}
@@ -39,7 +46,7 @@ func New(dsn string) (*Store, error) {
 	db.SetConnMaxLifetime(1 * time.Hour)
 	db.SetMaxOpenConns(10)
 	db.SetMaxIdleConns(2)
-	return &Store{db: db}, nil
+	return &Store{db: newDB(db, d)}, nil
 }
 
 // Close releases the underlying database connection pool.
@@ -54,8 +61,11 @@ func (s *Store) Close() error {
 // tooling) can run ad-hoc queries. Service code should prefer the typed
 // methods on Store.
 func (s *Store) DB() *sqlx.DB {
-	return s.db
+	return s.db.DB
 }
+
+// Dialect returns the store's SQL dialect.
+func (s *Store) Dialect() dialect.Dialect { return s.db.d }
 
 // traceIDFromCtx pulls the trace_id out of ctx, returning an empty string when
 // none is set. It is a thin shim over trace.FromContext kept here so the rest

@@ -9,16 +9,15 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
-
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // EnsureResourceDraft idempotently creates the task's draft fence row.
 func (s *Store) EnsureResourceDraft(ctx context.Context, userID, taskID string) (*model.ScheduledResourceDraft, error) {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO scheduled_resource_drafts (task_id, user_id, draft_revision, generation)
-VALUES (?, ?, 0, '')
-ON DUPLICATE KEY UPDATE task_id = task_id`, taskID, userID)
+	query := `INSERT INTO scheduled_resource_drafts (task_id, user_id, draft_revision, generation)
+VALUES (?, ?, 0, '')` + s.db.d.NoOpUpsertClause([]string{"task_id"}, "ON DUPLICATE KEY UPDATE task_id = task_id")
+	_, err := s.db.ExecContext(ctx, query, taskID, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -43,7 +42,7 @@ FROM scheduled_resource_drafts WHERE task_id = ? AND user_id = ?`, taskID, userI
 func (s *Store) BumpResourceDraft(ctx context.Context, userID, taskID string) (uint64, error) {
 	generation := randomGeneration()
 	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_resource_drafts
-SET draft_revision = draft_revision + 1, generation = ?, update_time = NOW(3)
+SET draft_revision = draft_revision + 1, generation = ?, update_time = CURRENT_TIMESTAMP(3)
 WHERE task_id = ? AND user_id = ?`, generation, taskID, userID)
 	if err != nil {
 		return 0, err
@@ -94,8 +93,7 @@ func (s *Store) InsertResourceVersion(ctx context.Context, v model.ScheduledReso
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		v.TaskID, v.Revision, v.UserID, v.ManifestHash, v.FileCount, v.TotalBytes, v.ManifestJSON, v.RequestID)
 	if err != nil {
-		var me *mysql.MySQLError
-		if errors.As(err, &me) && me.Number == 1062 {
+		if s.db.d.IsDuplicateKey(err) {
 			return false, nil
 		}
 		return false, err
@@ -153,12 +151,11 @@ func (s *Store) WithinTaskResourceLock(ctx context.Context, taskID string, fn fu
 	}
 	defer conn.Close()
 	lockName := "blowball:cron:" + taskID
-	var acquired sql.NullInt64
-	if err := conn.GetContext(ctx, &acquired, "SELECT GET_LOCK(?, ?)", lockName, 5); err != nil {
+	if err := s.db.d.AcquireNamedLock(ctx, conn, lockName, 5*time.Second); err != nil {
+		if errors.Is(err, dialect.ErrLockTimeout) {
+			return fmt.Errorf("mysql: resource lock timeout for task %s", taskID)
+		}
 		return err
-	}
-	if !acquired.Valid || acquired.Int64 != 1 {
-		return fmt.Errorf("mysql: resource lock timeout for task %s", taskID)
 	}
 	released := false
 	release := func() {
@@ -168,7 +165,7 @@ func (s *Store) WithinTaskResourceLock(ctx context.Context, taskID string, fn fu
 		released = true
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		_, _ = conn.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", lockName)
+		_ = s.db.d.ReleaseNamedLock(releaseCtx, conn, lockName)
 	}
 	defer release()
 	return fn()

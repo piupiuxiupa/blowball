@@ -3,26 +3,22 @@ package mysql
 import (
 	"context"
 	"fmt"
-	"strings"
 
-	"github.com/jmoiron/sqlx"
-
-	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/cursor"
+	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // appendMessageColumns is the column list shared by the single-row and batch
 // inserts. The table name is injected from the fixed Tables value.
 const appendMessageColumns = `(session_id, msg_time, agent, msg_index, tool_call_id, role, event_type, status, content, attachments_json, reasoning_content, trace_id, client_msg_id, run_id, agent_instance_id)`
 
-const appendMessageValues = `(:session_id, :msg_time, :agent, :msg_index, :round_no, :role, :event_type, :status, :content, :attachments_json, :reasoning_content, :trace_id, :client_msg_id, :run_id, :agent_instance_id)`
+const appendMessageValues = `(:session_id, :msg_time, :agent, :msg_index, :tool_call_id, :role, :event_type, :status, :content, :attachments_json, :reasoning_content, :trace_id, :client_msg_id, :run_id, :agent_instance_id)`
 
-func appendMessageSQL(t Tables) string {
-	return `INSERT IGNORE INTO ` + t.Messages + ` ` + appendMessageColumns + ` VALUES ` + appendMessageValues
-}
+const appendMessagePlaceholders = `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-func appendMessagesSQL(t Tables) string {
-	return `INSERT IGNORE INTO ` + t.Messages + ` ` + appendMessageColumns + ` VALUES %s`
+func appendMessageSQL(t Tables, d dialect.Dialect) string {
+	return d.InsertIgnoreInto(t.Messages, appendMessageColumns, appendMessageValues, []string{"client_msg_id"})
 }
 
 // listMessagesSQL returns every message for sessionID in (msg_time, msg_index)
@@ -53,7 +49,7 @@ func nilIfEmpty(s string) any {
 // AppendMessage inserts m into this view's message table and returns the
 // auto-incremented id. INSERT IGNORE collapses a redelivered client_msg_id.
 func (s *SessionStore) AppendMessage(ctx context.Context, m model.Message) (int64, error) {
-	query := appendMessageSQL(s.tables)
+	query := appendMessageSQL(s.tables, s.db.d)
 	logQuery(ctx, "message.append", query)
 
 	params := map[string]any{
@@ -74,30 +70,30 @@ func (s *SessionStore) AppendMessage(ctx context.Context, m model.Message) (int6
 		"agent_instance_id": nilIfEmpty(m.AgentInstanceID),
 	}
 
-	res, err := sqlx.NamedExecContext(ctx, s.db, query, params)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
+	return s.db.NamedInsertIDContext(ctx, query, params)
 }
 
 // AppendMessages inserts msgs in a single multi-value INSERT.
 func (s *SessionStore) AppendMessages(ctx context.Context, msgs []model.Message) ([]int64, error) {
-	return appendMessages(ctx, s.db, s.tables, msgs)
+	return appendMessages(ctx, s.db, s.tables, s.db.d, msgs)
 }
 
 // appendMessages is the ExtContext core shared with the round-batch
 // transaction.
-func appendMessages(ctx context.Context, q sqlx.ExtContext, tables Tables, msgs []model.Message) ([]int64, error) {
+// appendMessages inserts each message with its own INSERT and collects the
+// generated id row by row. This avoids assuming contiguous ids from a
+// multi-row insert (which is false on PostgreSQL under concurrency).
+func appendMessages(ctx context.Context, q insertIDExecutor, tables Tables, d dialect.Dialect, msgs []model.Message) ([]int64, error) {
 	if len(msgs) == 0 {
 		return []int64{}, nil
 	}
 
-	placeholders := make([]string, 0, len(msgs))
-	args := make([]any, 0, len(msgs)*15)
+	query := d.InsertIgnoreInto(tables.Messages, appendMessageColumns, appendMessagePlaceholders, []string{"client_msg_id"})
+	logQuery(ctx, "message.append_batch", query)
+
+	ids := make([]int64, 0, len(msgs))
 	for _, m := range msgs {
-		placeholders = append(placeholders, "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-		args = append(args,
+		args := []any{
 			m.SessionID,
 			m.MsgTime,
 			m.Agent,
@@ -113,29 +109,12 @@ func appendMessages(ctx context.Context, q sqlx.ExtContext, tables Tables, msgs 
 			nilIfEmpty(m.ClientMsgID),
 			nilIfEmpty(m.RunID),
 			nilIfEmpty(m.AgentInstanceID),
-		)
-	}
-
-	query := fmt.Sprintf(appendMessagesSQL(tables), strings.Join(placeholders, ", "))
-	logQuery(ctx, "message.append_batch", query)
-
-	res, err := q.ExecContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-
-	firstID, err := res.LastInsertId()
-	if err != nil {
-		return nil, err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-
-	ids := make([]int64, 0, affected)
-	for i := range affected {
-		ids = append(ids, firstID+i)
+		}
+		id, err := q.InsertIDContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
 	}
 	return ids, nil
 }
@@ -153,7 +132,7 @@ INNER JOIN
 ) AS sub ON msg.id = sub.id`
 }
 
-func listMessagesPagedDescSQL(t Tables) string {
+func listMessagesPagedDescSQL(t Tables, d dialect.Dialect) string {
 	return `SELECT msg.id as id, session_id, msg_time, agent, msg_index, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(role, '') AS role, event_type, COALESCE(status, '') AS status, content, attachments_json, COALESCE(reasoning_content, '') AS reasoning_content, trace_id, COALESCE(client_msg_id, '') AS client_msg_id, COALESCE(run_id, '') AS run_id, COALESCE(agent_instance_id, '') AS agent_instance_id, update_time
 FROM
 (
@@ -162,14 +141,14 @@ FROM
 		AND (msg_time, msg_index, id) > (?, ?, ?)
 	ORDER BY msg_time DESC, msg_index DESC, id DESC
 	LIMIT ?
-) AS sub STRAIGHT_JOIN ` + t.Messages + ` msg ON msg.id = sub.id`
+) AS sub ` + d.StraightJoin() + ` ` + t.Messages + ` msg ON msg.id = sub.id`
 }
 
 // subagentPlaceholderFilter restricts a message listing to the placeholder
 // sub-agent view, applied inside the inner subselect so filtering happens
 // BEFORE pagination. The correlated EXISTS reads the same source's sub-agent
 // run table, so a scheduled session never consults ordinary rows.
-func subagentPlaceholderFilter(t Tables) string {
+func subagentPlaceholderFilter(t Tables, d dialect.Dialect) string {
 	return `
 		AND (
 			agent_instance_id IS NULL
@@ -179,16 +158,16 @@ func subagentPlaceholderFilter(t Tables) string {
 		AND NOT (
 			event_type = 'tool_result'
 			AND agent_instance_id IS NULL
-			AND JSON_VALID(messages.content)
+			AND ` + d.JSONValid("messages.content") + `
 			AND EXISTS (
 				SELECT 1 FROM ` + t.SubAgentRuns + ` sr
 				WHERE sr.session_id = messages.session_id
-					AND sr.run_id = JSON_UNQUOTE(JSON_EXTRACT(messages.content, '$.tool_call_id'))
+					AND sr.run_id = ` + d.JSONExtractText("messages.content", "tool_call_id") + `
 			)
 		)`
 }
 
-func listMessagesPagedPlaceholderAscSQL(t Tables) string {
+func listMessagesPagedPlaceholderAscSQL(t Tables, d dialect.Dialect) string {
 	return `SELECT msg.id as id, session_id, msg_time, agent, msg_index, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(role, '') AS role, event_type, COALESCE(status, '') AS status, content, attachments_json, COALESCE(reasoning_content, '') AS reasoning_content, trace_id, COALESCE(client_msg_id, '') AS client_msg_id, COALESCE(run_id, '') AS run_id, COALESCE(agent_instance_id, '') AS agent_instance_id, update_time
 FROM ` + t.Messages + ` msg
 INNER JOIN
@@ -196,23 +175,23 @@ INNER JOIN
 	SELECT id FROM ` + t.Messages + ` messages
 	WHERE session_id = ?
 		AND (msg_time, msg_index, id) > (?, ?, ?)
-` + subagentPlaceholderFilter(t) + `
+` + subagentPlaceholderFilter(t, d) + `
 	ORDER BY msg_time ASC, msg_index ASC, id ASC
 	LIMIT ?
 ) AS sub ON msg.id = sub.id`
 }
 
-func listMessagesPagedPlaceholderDescSQL(t Tables) string {
+func listMessagesPagedPlaceholderDescSQL(t Tables, d dialect.Dialect) string {
 	return `SELECT msg.id as id, session_id, msg_time, agent, msg_index, COALESCE(tool_call_id, '') AS tool_call_id, COALESCE(role, '') AS role, event_type, COALESCE(status, '') AS status, content, attachments_json, COALESCE(reasoning_content, '') AS reasoning_content, trace_id, COALESCE(client_msg_id, '') AS client_msg_id, COALESCE(run_id, '') AS run_id, COALESCE(agent_instance_id, '') AS agent_instance_id, update_time
 FROM
 (
 	SELECT id FROM ` + t.Messages + ` messages
 	WHERE session_id = ?
 		AND (msg_time, msg_index, id) > (?, ?, ?)
-` + subagentPlaceholderFilter(t) + `
+` + subagentPlaceholderFilter(t, d) + `
 	ORDER BY msg_time DESC, msg_index DESC, id DESC
 	LIMIT ?
-) AS sub STRAIGHT_JOIN ` + t.Messages + ` msg ON msg.id = sub.id`
+) AS sub ` + d.StraightJoin() + ` ` + t.Messages + ` msg ON msg.id = sub.id`
 }
 
 // ListMessages returns every message for sessionID in (msg_time, msg_index)
@@ -256,11 +235,11 @@ func (s *SessionStore) ListMessagesPaged(ctx context.Context, sessionID, cursorS
 	var query string
 	switch {
 	case subagentContent == model.SubagentContentPlaceholder && order == "desc":
-		query = listMessagesPagedPlaceholderDescSQL(s.tables)
+		query = listMessagesPagedPlaceholderDescSQL(s.tables, s.db.d)
 	case subagentContent == model.SubagentContentPlaceholder:
-		query = listMessagesPagedPlaceholderAscSQL(s.tables)
+		query = listMessagesPagedPlaceholderAscSQL(s.tables, s.db.d)
 	case order == "desc":
-		query = listMessagesPagedDescSQL(s.tables)
+		query = listMessagesPagedDescSQL(s.tables, s.db.d)
 	default:
 		query = listMessagesPagedAscSQL(s.tables)
 	}

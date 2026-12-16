@@ -3,9 +3,8 @@ package mysql
 import (
 	"fmt"
 
-	"github.com/jmoiron/sqlx"
-
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // Tables is the fixed, server-side map from a session source to its physical
@@ -89,7 +88,7 @@ func TablesFor(source model.SessionSource) (Tables, error) {
 // one of these instead of the raw *Store, so a persistence call can never
 // silently fall back to the ordinary tables.
 type SessionStore struct {
-	db     *sqlx.DB
+	db     *DB
 	tables Tables
 	source model.SessionSource
 }
@@ -110,6 +109,9 @@ func (s *Store) ForSource(source model.SessionSource) *SessionStore {
 
 // Source returns the fixed source of this view.
 func (s *SessionStore) Source() model.SessionSource { return s.source }
+
+// Dialect returns the SQL dialect used by this view.
+func (s *SessionStore) Dialect() dialect.Dialect { return s.db.d }
 
 // scheduled reports whether this view uses the task-session table group.
 func (s *SessionStore) scheduled() bool { return s.tables.Scheduled }

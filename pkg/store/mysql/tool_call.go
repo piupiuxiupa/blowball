@@ -8,11 +8,14 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
-func insertToolCallsSQL(t Tables) string {
-	return `INSERT IGNORE INTO ` + t.ToolCalls + ` (session_id, turn_id, tool_call_id, name, arguments, result, status)
-VALUES %s`
+func insertToolCallsSQL(t Tables, d dialect.Dialect) string {
+	return d.InsertIgnoreInto(t.ToolCalls,
+		`(session_id, turn_id, tool_call_id, name, arguments, result, status)`,
+		`%s`,
+		[]string{"session_id", "tool_call_id"})
 }
 
 func listToolCallsSQL(t Tables) string {
@@ -28,7 +31,7 @@ func (s *SessionStore) AppendToolCalls(ctx context.Context, calls []model.ToolCa
 	if len(calls) == 0 {
 		return nil
 	}
-	return insertToolCalls(ctx, s.db, s.tables, calls)
+	return insertToolCalls(ctx, s.db, s.tables, s.db.d, calls)
 }
 
 // ListToolCalls returns every tool interaction for sessionID in insertion
@@ -56,12 +59,12 @@ func (s *SessionStore) AppendFinalBatch(ctx context.Context, msgs []model.Messag
 	defer tx.Rollback()
 
 	if len(msgs) > 0 {
-		if _, err := appendMessages(ctx, tx, s.tables, msgs); err != nil {
+		if _, err := appendMessages(ctx, tx, s.tables, s.db.d, msgs); err != nil {
 			return fmt.Errorf("append final batch: messages: %w", err)
 		}
 	}
 	if len(calls) > 0 {
-		if err := insertToolCalls(ctx, tx, s.tables, calls); err != nil {
+		if err := insertToolCalls(ctx, tx, s.tables, s.db.d, calls); err != nil {
 			return fmt.Errorf("append final batch: tool_calls: %w", err)
 		}
 	}
@@ -73,7 +76,7 @@ func (s *SessionStore) AppendFinalBatch(ctx context.Context, msgs []model.Messag
 
 // insertToolCalls expands the batch insert over calls and executes it on q
 // (the store or an open transaction).
-func insertToolCalls(ctx context.Context, q sqlx.ExtContext, tables Tables, calls []model.ToolCall) error {
+func insertToolCalls(ctx context.Context, q sqlx.ExtContext, tables Tables, d dialect.Dialect, calls []model.ToolCall) error {
 	placeholders := make([]string, 0, len(calls))
 	args := make([]any, 0, len(calls)*7)
 	for _, c := range calls {
@@ -88,7 +91,7 @@ func insertToolCalls(ctx context.Context, q sqlx.ExtContext, tables Tables, call
 			c.Status,
 		)
 	}
-	query := fmt.Sprintf(insertToolCallsSQL(tables), strings.Join(placeholders, ", "))
+	query := fmt.Sprintf(insertToolCallsSQL(tables, d), strings.Join(placeholders, ", "))
 	logQuery(ctx, "tool_calls.append_batch", query)
 	_, err := q.ExecContext(ctx, query, args...)
 	return err

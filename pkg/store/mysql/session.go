@@ -49,8 +49,7 @@ func (s *SessionStore) CreateScheduledSession(ctx context.Context, sess model.Se
 	}
 	query := `INSERT INTO ` + s.tables.Sessions + `
     (session_id, user_id, task_id, occurrence_id, run_id, trace_id)
-VALUES (:session_id, :user_id, :task_id, :occurrence_id, :run_id, :trace_id)
-ON DUPLICATE KEY UPDATE session_id = session_id`
+VALUES (:session_id, :user_id, :task_id, :occurrence_id, :run_id, :trace_id)` + s.db.d.NoOpUpsertClause(nil, "ON DUPLICATE KEY UPDATE session_id = session_id")
 	logQuery(ctx, "scheduled_session.create", query)
 	if _, err := sqlx.NamedExecContext(ctx, s.db, query, sess); err != nil {
 		return nil, err
@@ -170,7 +169,7 @@ func (s *SessionStore) ListSessionsWithTitle(ctx context.Context, userID string,
 	}
 	// COUNT has no ORDER BY; MySQL may otherwise pick another covering index
 	// and scan every owner row instead of the selected time range.
-	tableRef := s.tables.Sessions + ` s USE INDEX (` + indexName + `)`
+	tableRef := s.db.d.UseIndex(s.tables.Sessions, "s", indexName)
 	where := "WHERE s.user_id = ?"
 	args := []any{userID}
 	if filter.StartTime != nil {
@@ -256,7 +255,7 @@ func (s *SessionStore) ListScheduledSessions(ctx context.Context, userID, taskID
 			indexName = "idx_scheduled_sessions_task_created"
 		}
 	}
-	tableRef := s.tables.Sessions + ` s USE INDEX (` + indexName + `)`
+	tableRef := s.db.d.UseIndex(s.tables.Sessions, "s", indexName)
 	where := "WHERE s.user_id = ?"
 	args := []any{userID}
 	if taskID != "" {

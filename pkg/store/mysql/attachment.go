@@ -12,6 +12,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"github.com/lush/blowball/pkg/model"
+	"github.com/lush/blowball/pkg/store/dialect"
 )
 
 // insertAttachmentSQL registers one uploaded chat image. The id is the UUIDv7
@@ -138,11 +139,9 @@ WHERE id = ? AND session_id IS NULL
 // guarded delete whose staging-file removal failed. Preserving create_time
 // makes the row immediately eligible for the next sweep, keeping cleanup
 // retryable instead of leaving an untracked file behind.
-const restoreStagedAttachmentSQL = `
+const restoreStagedAttachmentInsertSQL = `
 INSERT INTO attachments (id, user_id, session_id, filename, mime, size, message_id, create_time)
-VALUES (:id, :user_id, NULL, :filename, :mime, :size, :message_id, :create_time)
-ON DUPLICATE KEY UPDATE id = VALUES(id)
-`
+VALUES (:id, :user_id, NULL, :filename, :mime, :size, :message_id, :create_time)`
 
 // GetAttachmentByUser returns the attachment row for the (id, userID)
 // ownership pair regardless of session binding, or (nil, nil) when no such
@@ -182,7 +181,7 @@ func (s *Store) ClaimAttachment(ctx context.Context, id, userID, sessionID strin
 // rename failed. The session predicate pins the rollback to the caller's own
 // claim; a mismatch is a no-op (the row moved on and must not be clobbered).
 func (s *Store) UnclaimAttachment(ctx context.Context, id, userID, sessionID string) error {
-	err := s.withStagedAttachmentQuotaLock(ctx, userID, func(conn *sqlx.Conn) error {
+	err := s.withStagedAttachmentQuotaLock(ctx, userID, func(conn *Conn) error {
 		tx, err := conn.BeginTxx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("begin: %w", err)
@@ -241,7 +240,7 @@ func (s *Store) CountStagedAttachments(ctx context.Context, userID string) (int,
 // the caller writes the file only after the slot is reserved.
 func (s *Store) InsertStagedAttachment(ctx context.Context, a model.Attachment, limit int) (bool, error) {
 	reserved := false
-	err := s.withStagedAttachmentQuotaLock(ctx, a.UserID, func(conn *sqlx.Conn) error {
+	err := s.withStagedAttachmentQuotaLock(ctx, a.UserID, func(conn *Conn) error {
 		tx, err := conn.BeginTxx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("begin: %w", err)
@@ -282,7 +281,7 @@ func (s *Store) InsertStagedAttachment(ctx context.Context, a model.Attachment, 
 }
 
 func (s *Store) withStagedAttachmentQuotaLock(
-	ctx context.Context, userID string, fn func(*sqlx.Conn) error,
+	ctx context.Context, userID string, fn func(*Conn) error,
 ) error {
 	conn, err := s.db.Connx(ctx)
 	if err != nil {
@@ -292,12 +291,11 @@ func (s *Store) withStagedAttachmentQuotaLock(
 
 	sum := sha256.Sum256([]byte(userID))
 	lockName := stagedAttachmentQuotaLockPrefix + hex.EncodeToString(sum[:16])
-	var acquired sql.NullInt64
-	if err := conn.GetContext(ctx, &acquired, "SELECT GET_LOCK(?, ?)", lockName, stagedAttachmentQuotaLockWait); err != nil {
+	if err := s.db.d.AcquireNamedLock(ctx, conn, lockName, time.Duration(stagedAttachmentQuotaLockWait)*time.Second); err != nil {
+		if errors.Is(err, dialect.ErrLockTimeout) {
+			return fmt.Errorf("lock timeout")
+		}
 		return fmt.Errorf("acquire lock: %w", err)
-	}
-	if !acquired.Valid || acquired.Int64 != 1 {
-		return fmt.Errorf("lock timeout")
 	}
 	released := false
 	release := func() {
@@ -307,7 +305,7 @@ func (s *Store) withStagedAttachmentQuotaLock(
 		released = true
 		releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
-		_, _ = conn.ExecContext(releaseCtx, "SELECT RELEASE_LOCK(?)", lockName)
+		_ = s.db.d.ReleaseNamedLock(releaseCtx, conn, lockName)
 	}
 	defer release()
 	return fn(conn)
@@ -350,7 +348,10 @@ func (s *Store) DeleteStagedAttachment(ctx context.Context, id string) (bool, er
 // The duplicate-key branch is a no-op so a concurrently recreated/claimed row
 // is never clobbered.
 func (s *Store) RestoreStagedAttachment(ctx context.Context, a model.Attachment) error {
-	logQuery(ctx, "attachment.restore_staged", restoreStagedAttachmentSQL, a.ID)
+	query := restoreStagedAttachmentInsertSQL + s.db.d.NoOpUpsertClause(
+		[]string{"id"}, "ON DUPLICATE KEY UPDATE id = VALUES(id)",
+	)
+	logQuery(ctx, "attachment.restore_staged", query, a.ID)
 	params := map[string]any{
 		"id":          a.ID,
 		"user_id":     a.UserID,
@@ -360,7 +361,7 @@ func (s *Store) RestoreStagedAttachment(ctx context.Context, a model.Attachment)
 		"message_id":  a.MessageID,
 		"create_time": a.CreateTime,
 	}
-	if _, err := s.db.NamedExecContext(ctx, restoreStagedAttachmentSQL, params); err != nil {
+	if _, err := s.db.NamedExecContext(ctx, query, params); err != nil {
 		return fmt.Errorf("mysql.RestoreStagedAttachment: %w", err)
 	}
 	return nil
