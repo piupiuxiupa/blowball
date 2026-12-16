@@ -2,13 +2,13 @@
 
 - [ ] 1.1 把 worktree `blowball-pgvector-migration`（评估工具与变更 `evaluate-pgvector-migration`）合并到 master，或确定在该 worktree 里继续扩展；把 `/private/tmp` 里最终那几组评估报告拷贝到持久位置，并在本变更的 design 里登记路径。
 - [ ] 1.2 把评估工具的 PostgreSQL 驱动从 lib/pq 换成 pgx v5，从 `go.mod` 移除 lib/pq。
-- [ ] 1.3 确认目标服务器的操作系统和 PostgreSQL 17 的安装方式，在目标服务器上装好 pg_textsearch、zhparser、citext，另起一个装 pg_search 的实例做对照，记录全部版本号。
+- [ ] 1.3 目标服务器是 Linux。按 design D11 写 `deploy/postgres/Dockerfile`（以官方 `postgres:17` 为基础加装 pg_textsearch、zhparser、citext），另做一份装 pg_search 的对照镜像；本地和目标服务器都用这两个镜像，记录全部版本号。
 
 ## 2. 阶段 0：检索扩展的线上形态测试
 
 - [ ] 2.1 给 `tools/pgvectoreval` 增加"线上形态"模式：表结构对应 `sessions` 和 `messages`，同时实现"检索投影表"与"`messages` 加 `user_id`"两种候选；查询对应 store 的检索语句（会话去重、按会话更新时间排序、游标分页）。
 - [ ] 2.2 用固定 seed 生成百万级、用户数据量偏斜的合成数据；查询集覆盖中文、英文、代码标识符、常见词，以及数据量最大的用户。
-- [ ] 2.3 在目标服务器上分别用 pg_textsearch 和 pg_search 运行，记录冷缓存（重启数据库后的首次查询）与暖缓存的 p50、p95、p99、执行计划、索引构建时间、索引体积和消息写入吞吐的变化。
+- [ ] 2.3 在目标服务器上分别用 pg_textsearch 和 pg_search 运行，记录冷缓存（数据库重启并清空操作系统页缓存后的首次查询，见 design 对冷缓存的定义）与暖缓存的 p50、p95、p99、执行计划、索引构建时间、索引体积和消息写入吞吐的变化。
 - [ ] 2.4 按暖态 p95 不超过 50 ms、p99 不超过 200 ms 的目标和冷缓存记录判定，选定扩展，并确定检索实现采用投影表还是给 `messages` 加 `user_id`。
 - [ ] 2.5 把扩展结论和证据路径回写到 design.md 的 D6，并补上冷缓存首次查询的结论。
 
@@ -62,7 +62,7 @@
 - [ ] 7.4 写校验脚本：逐表行数、按主键排序的校验和、序列当前值不小于最大 ID、外键完整；任一项不一致以非零状态退出。
 - [ ] 7.5 写 runbook `docs/mysql-to-postgres-migration.md`：预检、停写、导数据、校验、切换、验证、回滚，写明观察期长度和观察期内回滚的前提。
 - [ ] 7.6 写 `docs/postgres-backend.md`：扩展安装与版本、配置字段、与 MySQL 的已知行为差异、备份恢复方式（选 pg_search 时写明单节点约束）。
-- [ ] 7.7 部署物料：带检索扩展的 PostgreSQL compose 服务与健康检查；`docs/nacos-config.md` 增加新字段；现有文档里 9 处应用 MySQL 迁移的命令补充对应的 `psql` 命令。
+- [ ] 7.7 部署物料：`deploy/postgres/Dockerfile` 与对应的 PostgreSQL compose 服务、健康检查；`docs/nacos-config.md` 增加新字段；现有文档里 9 处应用 MySQL 迁移的命令补充对应的 `psql` 命令；在 compose 里确认 MySQL 的初始化不会执行 `migrations/postgres/` 下的文件。
 - [ ] 7.8 更新 `AGENTS.md`：环境要求、启动命令、一次性 PG 容器的启动步骤，以及迁移期内改动 store 必须在两个后端上运行真实库测试。
 - [ ] 7.9 在生产数据副本上完整演练一次，记录每一步的耗时并据此确定停写窗口长度；根据演练结果确定导入工具（pgloader 或 CSV 加 `COPY`）并回写 design D10。
 
