@@ -34,7 +34,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
         -o /out/vers-control ./services/officevers/cmd/server
 
 # ----------------------------- 运行阶段 --------------------------------------
-FROM alpine:3.20
+FROM alpine:3.22.4
 
 RUN apk add --no-cache ca-certificates tzdata
 COPY --from=builder /out/vers-control /usr/local/bin/vers-control

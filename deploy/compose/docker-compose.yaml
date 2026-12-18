@@ -1,0 +1,190 @@
+# 应用服务 compose: apiserver + agent + scheduler + officevers。
+# 业务配置在服务启动时从 Nacos 获取(officevers 仍使用 flags/env)，一键拉起:
+#
+#   docker compose -f deploy/compose/docker-compose.yaml up -d --build
+#
+# 拓扑要点(见 docs/nacos-config.md 与 openspec service-deployment spec):
+#   - apiserver/agent/scheduler 启用 Nacos，按默认 Data ID 获取各自完整 YAML:
+#     blowball-api.yaml / blowball-agent.yaml / blowball-scheduler.yaml
+#     (namespace=public，group=blowball)；仅启动时获取，修改后需重启生效。
+#   - 应用配置中的 ${ENV_VAR} 占位符在容器进程内展开，敏感/环境相关业务变量
+#     仍通过 environment 注入。
+#   - apiserver/agent/scheduler 的 /opt/cowork 共用 named volume blowball-cowork；
+#     该 volume 由 cowork-juicefs 在 Kiri VM 宿主机 mount namespace 中挂载为
+#     JuiceFS。Redis/MinIO 不写死 IP：compose extra_hosts 用 Docker 的
+#     host-gateway 魔法名声明 redis/minio，helper 启动时用 getent 解析当前网关
+#     地址再传给 JuiceFS(宿主 root 没有 /etc/hosts，JuiceFS 进程内无法做域名解析)。
+#     不要把 Mac 宿主机的 macFUSE JuiceFS 挂载 bind 进容器：容器访问会依赖
+#     同一 Kiri VM 内的 Redis/MinIO，形成重入死锁并被 watchdog 杀掉 VM。
+#     cowork-juicefs 依赖宿主机 /Users/lush/bin/juicefs-linux-amd64 与
+#     /Users/lush/bin/umount-linux-amd64(均为 linux/amd64 静态二进制)，
+#     且路径 /var/lib/kiri/volumes/<volume>/_data 为 Kiri 专用。
+#     Kiri 不支持 Docker volume 插件、rshared 挂载传播也不生效，因此参考
+#     JuiceFS 容器内挂载所需的权限(cap_add SYS_ADMIN + /dev/fuse +
+#     apparmor:unconfined)改在 VM 宿主机 mount namespace 中挂到 volume。
+#   - 不挂载本地 config.yaml；Nacos 模式下 -f 不参与配置读取。
+#   - mysql/redis/minio 等外部依赖不在本 compose 内，也不声明相关 volume。
+#   - Nacos 不部署在本 compose 内，容器内通过 Kiri 注入的 host.docker.internal
+#     访问宿主机发布端口：host.docker.internal:8848(HTTP) / :9848(gRPC，端口+1000)。
+#     容器内不要用 127.0.0.1(指容器自己)、容器名(跨 project/network 不解析)或
+#     *.kiri.local(在容器内解析为 127.0.0.1)。host.kiri.internal 与
+#     host.docker.internal 等价。
+#   - internal_rpc 默认开启 plaintext token(仅闭环网络)；生产使用 mTLS，见
+#     docs/scheduled-tasks.md。
+#
+# 需要提供的环境变量:
+#   JWT_SECRET        签发 JWT 的共享密钥(api 与 agent 服务必须一致)
+#   OPENAI_API_KEY    agent 服务的 LLM 网关密钥(api 服务的配置不携带该字段)
+
+name: blowball-services
+
+services:
+
+  # 在 Kiri VM 宿主机 mount namespace 中把 JuiceFS 挂到 named volume 的 _data，
+  # 供 apiserver/agent/scheduler 通过 volume 共享。Kiri 专用(volume 路径固定)。
+  cowork-juicefs:
+    image: alpine:3.22.4
+    pid: host
+    cap_add:
+      - SYS_ADMIN
+      - SYS_PTRACE
+    devices:
+      - /dev/fuse:/dev/fuse
+    security_opt:
+      - apparmor:unconfined
+    restart: unless-stopped
+    extra_hosts:
+      # Docker 动态解析为宿主网关地址(不写死 172.17.0.1)
+      - "redis:host-gateway"
+      - "minio:host-gateway"
+    volumes:
+      - /Users/lush/bin/juicefs-linux-amd64:/usr/local/bin/juicefs:ro
+      - /Users/lush/bin/umount-linux-amd64:/usr/local/bin/umount-helper:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /proc/1/root/var/lib/kiri/volumes/blowball-cowork/_data/.config"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        TARGET=/var/lib/kiri/volumes/blowball-cowork/_data
+        REDIS_IP=$$(getent hosts redis | awk 'NR==1{print $$1}')
+        MINIO_IP=$$(getent hosts minio | awk 'NR==1{print $$1}')
+        if [ -z "$$REDIS_IP" ] || [ -z "$$MINIO_IP" ]; then
+          echo "cannot resolve redis/minio via host-gateway" >&2
+          exit 1
+        fi
+        rm -f /proc/1/root/tmp/juicefs /proc/1/root/tmp/umount-helper
+        cp /usr/local/bin/juicefs /proc/1/root/tmp/juicefs
+        cp /usr/local/bin/umount-helper /proc/1/root/tmp/umount-helper
+        chmod +x /proc/1/root/tmp/juicefs /proc/1/root/tmp/umount-helper
+        mkdir -p "/proc/1/root$$TARGET"
+        unmount_target() {
+          /usr/bin/nsenter -t 1 -m --root=/proc/1/root -- /tmp/umount-helper "$$TARGET" 2>/dev/null || true
+        }
+        cleanup() {
+          unmount_target
+          kill "$$MOUNT_PID" 2>/dev/null || true
+        }
+        # 清理上次异常退出可能残留的 stale mount
+        unmount_target
+        trap cleanup TERM INT
+        /usr/bin/nsenter -t 1 -m --root=/proc/1/root -- /tmp/juicefs mount \
+          -o allow_other \
+          --cache-dir /tmp/jfs-cache --cache-size 512 \
+          --bucket "http://$$MINIO_IP:9000/blowball" \
+          "redis://$$REDIS_IP:6379/5" \
+          "$$TARGET" &
+        MOUNT_PID=$$!
+        wait "$$MOUNT_PID" || true
+
+  apiserver:
+    build:
+      context: ../..
+      dockerfile: deploy/apiserver/Dockerfile
+    image: blowball-api:local
+    environment:
+      BLOWBALL_NACOS_ENABLED: "true"
+      BLOWBALL_NACOS_SERVER_ADDR: "host.docker.internal:8848"
+      BLOWBALL_NACOS_SCHEME: "http"
+      BLOWBALL_NACOS_NAMESPACE_ID: "public"
+      BLOWBALL_NACOS_GROUP: "blowball"
+      BLOWBALL_NACOS_TIMEOUT: "10s"
+    ports:
+      # Nacos 配置 server.port=8081；对外仍暴露宿主机 8082。
+      - "8081:8081"
+    volumes:
+      # 与 agent/scheduler 共享 JuiceFS volume:api 文件 CRUD ⇄ agent turn 工具读写。
+      - cowork:/opt/cowork
+    depends_on:
+      cowork-juicefs:
+        condition: service_healthy
+    # split-service-configs: bare-run CLI(无 serve 子命令);配置从 Nacos 加载。
+    command: ["-d", "/opt/cowork"]
+
+  agent:
+    build:
+      context: ../..
+      dockerfile: deploy/agent/Dockerfile
+    image: blowball-agent:local
+    # Kiri 下 bwrap 沙箱(shared 模式启动自检 + executor 工具)需要 privileged；
+    # 仅 SYS_ADMIN/seccomp=unconfined 仍会被拦在 mount /proc。
+    privileged: true
+    environment:
+      BLOWBALL_NACOS_ENABLED: "true"
+      BLOWBALL_NACOS_SERVER_ADDR: "host.docker.internal:8848"
+      BLOWBALL_NACOS_SCHEME: "http"
+      BLOWBALL_NACOS_NAMESPACE_ID: "public"
+      BLOWBALL_NACOS_GROUP: "blowball"
+      BLOWBALL_NACOS_TIMEOUT: "10s"
+    ports:
+      # Nacos 配置 server.agent_port=8082；对外仍暴露宿主机 8081。
+      - "8082:8082"
+    volumes:
+      - cowork:/opt/cowork
+    depends_on:
+      cowork-juicefs:
+        condition: service_healthy
+    # split-service-configs: bare-run CLI(无 serve 子命令);配置从 Nacos 加载。
+    # 其 internal_rpc 默认监听 :9093(与 apiserver 的 :9092 分离)。
+    command: ["-d", "/opt/cowork"]
+
+  scheduler:
+    build:
+      context: ../..
+      dockerfile: deploy/scheduler/Dockerfile
+    image: blowball-scheduler:local
+    environment:
+      BLOWBALL_NACOS_ENABLED: "true"
+      BLOWBALL_NACOS_SERVER_ADDR: "host.docker.internal:8848"
+      BLOWBALL_NACOS_SCHEME: "http"
+      BLOWBALL_NACOS_NAMESPACE_ID: "public"
+      BLOWBALL_NACOS_GROUP: "blowball"
+      BLOWBALL_NACOS_TIMEOUT: "10s"
+    volumes:
+      - cowork:/opt/cowork
+    depends_on:
+      cowork-juicefs:
+        condition: service_healthy
+    # 配置从 Nacos 加载(默认 Data ID blowball-scheduler.yaml)。
+    command: ["-d", "/opt/cowork"]
+
+  officevers:
+    build:
+      context: ../..
+      dockerfile: deploy/officevers/Dockerfile
+    image: blowball-officevers:local
+    environment:
+      LISTEN_ADDR: ":8088"
+      MINIO_ENDPOINT: "host.docker.internal:9000"
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+      MINIO_BUCKET: office-vers
+    ports:
+      - "8088:8088"
+
+volumes:
+  cowork:
+    name: blowball-cowork
