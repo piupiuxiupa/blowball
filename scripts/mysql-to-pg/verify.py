@@ -152,11 +152,11 @@ def table_checksum(table, columns, pk, query):
     if query == "mysql":
         sql = f"SELECT JSON_ARRAY({select_list}) FROM `{table}` ORDER BY {order_list}"
         raw = run_mysql(sql)
-        rows = [json.loads(line) for line in raw.splitlines() if line]
+        rows = [json.loads(line) for line in raw.split("\n") if line]
     else:
         sql = f'SELECT json_build_array({select_list}) FROM "{table}" ORDER BY {order_list}'
         raw = run_pg(sql)
-        rows = [json.loads(line) for line in raw.splitlines() if line]
+        rows = [json.loads(line) for line in raw.split("\n") if line]
     digest = hashlib.sha256()
     for row in rows:
         norm = [canonical_value(table, columns[i][0], columns[i][1], row[i]) for i in range(len(columns))]
@@ -179,9 +179,14 @@ def main():
         pg_cols = fetch_pg_columns(table)
         my_names = [c for c, _ in my_cols[table]]
         pg_names = [c for c, _ in pg_cols]
-        if my_names != pg_names:
-            failures.append(f"{table}: column lists differ mysql={my_names} pg={pg_names}")
+        missing = [c for c in pg_names if c not in my_names]
+        if missing:
+            failures.append(f"{table}: PostgreSQL columns missing from MySQL: {missing}")
             continue
+        extra = [c for c in my_names if c not in pg_names]
+        if extra:
+            print(f"NOTE {table}: skipping source-only columns {extra}")
+        check_cols = [c for c in my_cols[table] if c[0] in set(pg_names)]
         pg_pk = [r for r in run_pg(
             "SELECT a.attname FROM pg_index i "
             "JOIN pg_class c ON c.oid=i.indrelid "
@@ -190,9 +195,9 @@ def main():
             "JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum "
             f"WHERE n.nspname='public' AND c.relname='{table}' AND i.indisprimary ORDER BY k.ord"
         ).splitlines() if r]
-        my_count, my_sum = table_checksum(table, my_cols[table], my_pk.get(table, []), "mysql")
+        my_count, my_sum = table_checksum(table, check_cols, my_pk.get(table, []), "mysql")
         try:
-            pg_count, pg_sum = table_checksum(table, pg_cols, pg_pk, "pg")
+            pg_count, pg_sum = table_checksum(table, check_cols, pg_pk, "pg")
         except subprocess.CalledProcessError as e:
             failures.append(f"{table}: PostgreSQL read failed: {e}")
             continue
@@ -216,7 +221,7 @@ def main():
         if not seq:
             failures.append(f"{table}.{column}: no identity sequence")
             continue
-        last = int(run_pg(f'SELECT COALESCE(last_value, 1) FROM "{seq}"').strip() or 0)
+        last = int(run_pg(f'SELECT COALESCE(last_value, 1) FROM {seq}').strip() or 0)
         if last < max_id:
             failures.append(f"{table}.{column}: sequence {seq} last_value={last} < max={max_id}")
         print(f"SEQ {table}.{column}: last_value={last} max={max_id}")

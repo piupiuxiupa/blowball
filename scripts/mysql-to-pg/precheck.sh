@@ -63,7 +63,7 @@ done < <(run "SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.
 echo "== NUL bytes in text columns"
 while IFS=$'\t' read -r table column dtype; do
   [[ -z "$table" ]] && continue
-  count=$(run "SELECT COUNT(*) FROM \`$table\` WHERE INSTR(\`$column\`, UNHEX('00')) > 0")
+  count=$(run "SELECT COUNT(*) FROM \`$table\` WHERE INSTR(CAST(\`$column\` AS BINARY), UNHEX('00')) > 0")
   if [[ "$count" != "0" ]]; then
     echo "NUL_BYTE $table.$column ($dtype) rows=$count"
     issues=1

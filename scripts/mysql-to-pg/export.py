@@ -58,19 +58,50 @@ def run_mysql(sql):
     return out.decode("utf-8")
 
 
+def run_pg(sql):
+    env = dict(os.environ)
+    env["PGTZ"] = "UTC"
+    cmd = ["psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-F", "\t"]
+    if os.environ.get("PG_DSN"):
+        cmd.append(os.environ["PG_DSN"])
+    cmd += ["-c", sql]
+    return subprocess.check_output(cmd, env=env).decode("utf-8")
+
+
+def fetch_pg_columns():
+    cols = {}
+    for line in run_pg(
+        "SELECT table_name, column_name FROM information_schema.columns "
+        "WHERE table_schema = 'public' ORDER BY table_name, ordinal_position"
+    ).split("\n"):
+        if not line:
+            continue
+        table, column = line.split("\t")
+        cols.setdefault(table, []).append(column)
+    return cols
+
+
+def escape_copy(value):
+    return (
+        value.replace("\\", "\\\\")
+        .replace("\t", "\\t")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+    )
+
+
 def copy_field(table, column, value):
     if value is None:
         return r"\N"
     if (table, column) in BOOL_COLS:
         return "t" if value else "f"
     if isinstance(value, (dict, list)):
-        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        return escape_copy(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
     if isinstance(value, bool):
-        return "t" if value else "f"
+        return "true" if value else "false"
     if isinstance(value, (int, float)):
         return str(value)
-    s = str(value)
-    return s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+    return escape_copy(str(value))
 
 
 def main():
@@ -105,16 +136,27 @@ def main():
 
     ordered = [t for t in ORDERED_PREFIX if t in tables]
     ordered += [t for t in tables if t not in ordered]
+    pg_cols = fetch_pg_columns()
 
     manifest = {"tables": []}
     for table in ordered:
         cols = cols_by_table[table]
+        target = set(pg_cols.get(table, []))
+        if not target:
+            raise RuntimeError(f"{table}: table missing from PostgreSQL schema; apply migrations/postgres/ first")
+        missing = [c for c in pg_cols[table] if c not in {col["name"] for col in cols}]
+        if missing:
+            raise RuntimeError(f"{table}: PostgreSQL columns missing from MySQL: {missing}")
+        skipped = [c["name"] for c in cols if c["name"] not in target]
+        if skipped:
+            print(f"skipping source-only columns in {table}: {', '.join(skipped)}")
+        cols = [c for c in cols if c["name"] in target]
         col_names = [c["name"] for c in cols]
         pk = pks.get(table, [])
         select_list = ", ".join("`" + c.replace("`", "``") + "`" for c in col_names)
         order_by = ", ".join("`" + c.replace("`", "``") + "`" for c in pk) if pk else "1"
         sql = f"SELECT JSON_ARRAY({select_list}) FROM `{table}` ORDER BY {order_by}"
-        lines = run_mysql(sql).splitlines()
+        lines = [line for line in run_mysql(sql).split("\n") if line]
         path = os.path.join(out_dir, table + ".tsv")
         with open(path, "w", encoding="utf-8") as f:
             for line in lines:
