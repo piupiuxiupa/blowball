@@ -4,9 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/lush/blowball/pkg/cursor"
 	"github.com/lush/blowball/pkg/model"
@@ -221,59 +219,8 @@ func (s *Store) SearchSessionContent(ctx context.Context, userID string, params 
 	return s.ForSource(model.SessionSourceInteractive).SearchSessionContent(ctx, userID, params)
 }
 
-// sessionContentSnippet returns at most 240 runes, preserving UTF-8 and
-// centering a case-insensitive raw-query match when one exists. FULLTEXT token
-// matches without a raw substring use the beginning of the body instead.
+// sessionContentSnippet keeps the ordinary-search call site while sharing the
+// bounded rune-safe implementation with scheduled search.
 func sessionContentSnippet(content, query string) string {
-	text := []rune(content)
-	maxRunes := model.SessionContentSearchSnippetRunes
-	if len(text) <= maxRunes {
-		return string(text)
-	}
-
-	foldedContent := strings.ToLower(content)
-	foldedQuery := strings.ToLower(strings.TrimSpace(query))
-	matchStart := -1
-	matchLength := 0
-	if foldedQuery != "" {
-		if byteIndex := strings.Index(foldedContent, foldedQuery); byteIndex >= 0 {
-			matchStart = utf8.RuneCountInString(foldedContent[:byteIndex])
-			matchLength = utf8.RuneCountInString(foldedQuery)
-		}
-	}
-	if matchStart < 0 {
-		return string(text[:maxRunes-1]) + "…"
-	}
-	if matchLength > maxRunes {
-		matchLength = maxRunes
-	}
-
-	start := matchStart - (maxRunes-matchLength)/2
-	if start < 0 {
-		start = 0
-	}
-	if start+maxRunes > len(text) {
-		start = len(text) - maxRunes
-	}
-	end := start + maxRunes
-	prefixEllipsis := start > 0
-	suffixEllipsis := end < len(text)
-	// Reserve one rune for each boundary ellipsis, keeping the whole snippet
-	// bounded without dropping the matched keyword in normal-sized queries.
-	if prefixEllipsis {
-		start++
-	}
-	if suffixEllipsis {
-		end--
-	}
-
-	var snippet strings.Builder
-	if prefixEllipsis {
-		snippet.WriteRune('…')
-	}
-	snippet.WriteString(string(text[start:end]))
-	if suffixEllipsis {
-		snippet.WriteRune('…')
-	}
-	return snippet.String()
+	return model.BoundedSearchSnippet(content, query)
 }

@@ -184,6 +184,28 @@ message ListTasksResponse {
   int64 count = 3;
 }
 
+// SearchTasks searches the actor's live task definitions by name and prompt.
+// q is raw input (2-100 runes after trimming); the Scheduler re-validates q,
+// limit and cursor. Results are ordered by (update_time DESC, task_id DESC)
+// and next_cursor is empty on the last page. A page may contain fewer than
+// limit tasks when the aggregate response-size budget is reached; next_cursor
+// continues from the last returned task. Validation failures map to
+// INVALID_SEARCH_QUERY / INVALID_SEARCH_LIMIT / INVALID_SEARCH_CURSOR; a
+// deadline or cancellation maps to SEARCH_UNAVAILABLE.
+message SearchTasksRequest {
+  Actor actor = 1;
+  string q = 2;
+  int32 limit = 3;
+  string cursor = 4;
+}
+
+message SearchTasksResponse {
+  repeated Task tasks = 1;
+  // Effective requested limit; tasks may be fewer when bounded by response size.
+  int32 limit = 2;
+  string next_cursor = 3;
+}
+
 // UpdateTaskRequest uses expected_revision for optimistic concurrency. Zero
 // keeps the legacy transactional update path (compatibility for old clients);
 // a non-zero value must equal the current revision or the RPC fails with
@@ -346,6 +368,7 @@ service SchedulerService {
   rpc CreateTask(CreateTaskRequest) returns (CreateTaskResponse);
   rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
   rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  rpc SearchTasks(SearchTasksRequest) returns (SearchTasksResponse);
   rpc UpdateTask(UpdateTaskRequest) returns (UpdateTaskResponse);
   rpc DeleteTask(DeleteTaskRequest) returns (DeleteTaskResponse);
   rpc ListOccurrences(ListOccurrencesRequest) returns (ListOccurrencesResponse);

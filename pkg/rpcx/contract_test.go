@@ -54,6 +54,25 @@ func TestProtoFieldRoundTrip(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(raw, &grantBack))
 	assert.True(t, proto.Equal(grant, &grantBack))
 
+	search := &schedulerv1.SearchTasksRequest{
+		Actor: &schedulerv1.Actor{UserId: "user-1"}, Q: "季度报告", Limit: 50, Cursor: "opaque-cursor",
+	}
+	raw, err = proto.Marshal(search)
+	require.NoError(t, err)
+	var searchBack schedulerv1.SearchTasksRequest
+	require.NoError(t, proto.Unmarshal(raw, &searchBack))
+	assert.True(t, proto.Equal(search, &searchBack))
+
+	searchResp := &schedulerv1.SearchTasksResponse{
+		Tasks: []*schedulerv1.Task{{TaskId: "task-1", UserId: "user-1", Revision: 2}},
+		Limit: 50, NextCursor: "next-token",
+	}
+	raw, err = proto.Marshal(searchResp)
+	require.NoError(t, err)
+	var searchRespBack schedulerv1.SearchTasksResponse
+	require.NoError(t, proto.Unmarshal(raw, &searchRespBack))
+	assert.True(t, proto.Equal(searchResp, &searchRespBack))
+
 	exec := &scheduledruntimev1.ScheduledExecution{
 		OccurrenceId: "occ-1", TaskId: "task-1", UserId: "user-1", RunId: "run-1",
 		SessionId: "sess-1", ReceiptGeneration: 2, Status: "uncertain", Reason: "RESULT_UNKNOWN",

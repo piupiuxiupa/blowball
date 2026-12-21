@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
+	"github.com/lush/blowball/pkg/cursor"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
@@ -22,6 +24,7 @@ import (
 // ScheduledSessionsService is the read-only scheduled-session surface.
 type ScheduledSessionsService interface {
 	List(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]service.ScheduledSessionSummary, int64, error)
+	Search(ctx context.Context, userID string, request model.ScheduledSessionSearchRequest) (model.ScheduledSessionSearchResponse, error)
 	GetDetail(ctx context.Context, userID, sessionID string) (*service.ScheduledSessionDetail, error)
 	Messages(ctx context.Context, userID, sessionID, cursorStr string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
 	ToolCalls(ctx context.Context, userID, sessionID string) ([]model.ToolCall, error)
@@ -114,6 +117,62 @@ func (h *ScheduledSessionHandler) List(c *gin.Context) {
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"sessions": entries, "count": count, "limit": filter.Limit, "offset": filter.Offset})
+}
+
+// Search handles GET /api/v1/scheduled-sessions/search. scope=title|content is
+// required; task_id is optional and empty means all owned tasks.
+func (h *ScheduledSessionHandler) Search(c *gin.Context) {
+	userID := middleware.UserIDFromCtx(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, errorBody("UNAUTHORIZED", "authentication required"))
+		return
+	}
+	ctx := trace.WithContext(c.Request.Context(), middleware.TraceIDFromCtx(c))
+
+	limit := 0
+	if raw, present := c.GetQuery("limit"); present {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > model.MaxScheduledSearchLimit {
+			c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_LIMIT", "limit must be between 1 and 100"))
+			return
+		}
+		limit = parsed
+	}
+
+	response, err := h.sessions.Search(ctx, userID, model.ScheduledSessionSearchRequest{
+		Query: c.Query("q"), Scope: c.Query("scope"), TaskID: c.Query("task_id"),
+		Limit: limit, Cursor: c.Query("cursor"),
+	})
+	if err != nil {
+		writeScheduledSessionSearchError(c, ctx, err)
+		return
+	}
+	c.JSON(http.StatusOK, response)
+}
+
+func writeScheduledSessionSearchError(c *gin.Context, ctx context.Context, err error) {
+	switch {
+	case errors.Is(err, model.ErrInvalidScheduledSearchQuery):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_QUERY", "q must contain between 2 and 100 runes"))
+	case errors.Is(err, model.ErrInvalidScheduledSearchLimit):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_LIMIT", "limit must be between 1 and 100"))
+	case errors.Is(err, cursor.ErrInvalidScheduledSearchCursor):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_CURSOR", "invalid cursor"))
+	case errors.Is(err, model.ErrInvalidScheduledSearchScope):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_SCOPE", "scope must be title or content"))
+	case errors.Is(err, model.ErrScheduledSearchUnavailable):
+		logger.FromContext(ctx).Error("scheduled session search unavailable",
+			zap.String("op", "handler.search_scheduled_sessions"),
+			zap.String("user_id", middleware.UserIDFromCtx(c)),
+			zap.Error(err))
+		c.JSON(http.StatusServiceUnavailable, errorBody("SEARCH_UNAVAILABLE", "search unavailable"))
+	default:
+		logger.FromContext(ctx).Error("scheduled session search failed",
+			zap.String("op", "handler.search_scheduled_sessions"),
+			zap.String("user_id", middleware.UserIDFromCtx(c)),
+			zap.Error(err))
+		c.JSON(http.StatusInternalServerError, errorBody("INTERNAL", "search scheduled sessions failed"))
+	}
 }
 
 // Get handles GET /api/v1/scheduled-sessions/:session_id. The immutable

@@ -108,6 +108,15 @@ type Dialect interface {
 	// backend. MySQL returns Single (one statement); PostgreSQL returns Page +
 	// Representative (two fixed statements using the search projection).
 	SessionContentSearch(tables SessionSearchTables) SessionSearchQueries
+
+	// ScheduledTaskSearch returns the full-text scheduled task search SQL for
+	// the backend. columns is the qualified column list for the task alias t.
+	ScheduledTaskSearch(columns string, tables ScheduledTaskSearchTables) string
+
+	// ScheduledSessionSearch returns the title/content scheduled-session search
+	// SQL for the backend. taskScoped selects the fixed variant with the
+	// optional task predicate included (for index pushdown on PostgreSQL).
+	ScheduledSessionSearch(tables ScheduledSessionSearchTables, taskScoped bool) ScheduledSessionSearchQueries
 }
 
 // SessionSearchTables holds the physical table names used by session search.
@@ -121,4 +130,29 @@ type SessionSearchQueries struct {
 	Single         string
 	Page           string
 	Representative string
+}
+
+// ScheduledTaskSearchTables holds the physical task table and PostgreSQL
+// search projection names.
+type ScheduledTaskSearchTables struct {
+	Tasks, Projection string
+}
+
+// ScheduledSessionSearchTables holds the physical scheduled-session table
+// group and its PostgreSQL search projection names.
+type ScheduledSessionSearchTables struct {
+	Sessions, Messages, Titles string
+	TitleProjection            string
+	MessageProjection          string
+}
+
+// ScheduledSessionSearchQueries carries the backend-specific fixed search SQL.
+// MySQL returns TitleSingle plus ContentPage/ContentRepresentative; PostgreSQL
+// returns TitlePage plus ContentPage/ContentRepresentative.
+type ScheduledSessionSearchQueries struct {
+	TitleSingle           string
+	ContentSingle         string
+	TitlePage             string
+	ContentPage           string
+	ContentRepresentative string
 }

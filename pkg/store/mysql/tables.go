@@ -22,6 +22,10 @@ type Tables struct {
 	Attachments        string
 	SearchProjection   string
 
+	// Scheduled-only PostgreSQL search projections (empty for interactive).
+	TitleSearchProjection   string
+	MessageSearchProjection string
+
 	// Archive mirrors used by DeleteSession.
 	SessionsDeleted    string
 	MessagesDeleted    string
@@ -53,15 +57,17 @@ var interactiveTables = Tables{
 }
 
 var scheduledTables = Tables{
-	Sessions:           "scheduled_sessions",
-	Messages:           "scheduled_messages",
-	ToolCalls:          "scheduled_tool_calls",
-	Titles:             "scheduled_titles",
-	TurnUsage:          "scheduled_turn_usage",
-	ContextCompactions: "scheduled_context_compactions",
-	SubAgentInstances:  "scheduled_subagent_instances",
-	SubAgentRuns:       "scheduled_subagent_runs",
-	Attachments:        "scheduled_attachments",
+	Sessions:                "scheduled_sessions",
+	Messages:                "scheduled_messages",
+	ToolCalls:               "scheduled_tool_calls",
+	Titles:                  "scheduled_titles",
+	TurnUsage:               "scheduled_turn_usage",
+	ContextCompactions:      "scheduled_context_compactions",
+	SubAgentInstances:       "scheduled_subagent_instances",
+	SubAgentRuns:            "scheduled_subagent_runs",
+	Attachments:             "scheduled_attachments",
+	TitleSearchProjection:   "scheduled_title_search_projection",
+	MessageSearchProjection: "scheduled_message_search_projection",
 
 	SessionsDeleted:    "scheduled_sessions_deleted",
 	MessagesDeleted:    "scheduled_messages_deleted",

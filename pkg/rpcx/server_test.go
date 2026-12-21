@@ -146,6 +146,10 @@ func (f *fakeScheduler) GetTask(_ context.Context, req *schedulerv1.GetTaskReque
 	return &schedulerv1.GetTaskResponse{Task: &schedulerv1.Task{TaskId: req.GetTaskId(), UserId: req.GetActor().GetUserId()}}, nil
 }
 
+func (f *fakeScheduler) SearchTasks(_ context.Context, req *schedulerv1.SearchTasksRequest) (*schedulerv1.SearchTasksResponse, error) {
+	return &schedulerv1.SearchTasksResponse{Limit: req.GetLimit(), NextCursor: ""}, nil
+}
+
 func newSchedulerServer(t *testing.T) (*testPKI, *bufconn.Listener) {
 	t.Helper()
 	pki := newTestPKI(t)
@@ -195,6 +199,31 @@ func TestServiceIdentityAuthorization(t *testing.T) {
 		de, ok := AsError(err)
 		require.True(t, ok)
 		assert.Equal(t, CodePermissionDenied, de.Code)
+	})
+
+	t.Run("search tasks restricted to main service identities", func(t *testing.T) {
+		apiConn := dialTest(t, pki, IdentityAPI, true, lis)
+		_, err := schedulerv1.NewSchedulerServiceClient(apiConn).SearchTasks(context.Background(), &schedulerv1.SearchTasksRequest{
+			Actor: &schedulerv1.Actor{UserId: "user-1"}, Q: "报告", Limit: 20,
+		})
+		require.NoError(t, err)
+
+		mainConn := dialTest(t, pki, IdentityMain, true, lis)
+		_, err = schedulerv1.NewSchedulerServiceClient(mainConn).SearchTasks(context.Background(), &schedulerv1.SearchTasksRequest{
+			Actor: &schedulerv1.Actor{UserId: "user-1"}, Q: "报告", Limit: 20,
+		})
+		require.NoError(t, err)
+
+		for _, identity := range []string{IdentityAgent, IdentityScheduler} {
+			conn := dialTest(t, pki, identity, true, lis)
+			_, err := schedulerv1.NewSchedulerServiceClient(conn).SearchTasks(context.Background(), &schedulerv1.SearchTasksRequest{
+				Actor: &schedulerv1.Actor{UserId: "user-1"}, Q: "报告", Limit: 20,
+			})
+			require.Error(t, err, identity)
+			de, ok := AsError(err)
+			require.True(t, ok)
+			assert.Equal(t, CodePermissionDenied, de.Code, identity)
+		}
 	})
 }
 
@@ -282,6 +311,10 @@ func TestDefaultAuthorizerRuntimeCalls(t *testing.T) {
 	assert.True(t, auth.Allowed(MethodSubmitScheduledRun, IdentityScheduler))
 	assert.False(t, auth.Allowed(MethodAuthorizeStart, IdentityAPI), "the api role never starts executions")
 	assert.False(t, auth.Allowed(MethodSubmitScheduledRun, IdentityAPI))
+	assert.True(t, auth.Allowed(MethodSearchTasks, IdentityAPI), "api serves the task search HTTP route")
+	assert.True(t, auth.Allowed(MethodSearchTasks, IdentityMain), "combined main serves the task search HTTP route")
+	assert.False(t, auth.Allowed(MethodSearchTasks, IdentityAgent), "agent does not serve scheduled task HTTP search")
+	assert.False(t, auth.Allowed(MethodSearchTasks, IdentityScheduler), "scheduler must not call its own search RPC")
 }
 
 func TestStatusCodesRoundTripThroughGeneratedService(t *testing.T) {

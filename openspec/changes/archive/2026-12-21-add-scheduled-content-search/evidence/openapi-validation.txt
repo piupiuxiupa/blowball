@@ -1,0 +1,4 @@
+info.version=1.10.0
+paths=42 schemas=98 refs=308 missing_refs=0
+scheduled search schemas: ok
+discriminator=type

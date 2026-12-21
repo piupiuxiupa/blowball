@@ -56,6 +56,7 @@ var conversionIntegrationSchema = []string{
 	"028_scheduled_session_store.sql", "031_scheduled_subagent_run_timestamps.sql", "032_scheduled_session_conversion.sql",
 	"034_conversion_attachment_archive.sql", "035_time_filtered_list_pagination.sql",
 	"038_session_turn_selection.sql", "040_session_cite_sources.sql",
+	"042_scheduled_content_search.sql",
 }
 
 var conversionIntegrationTables = []string{
@@ -118,6 +119,7 @@ func newConversionMySQLEnv(t *testing.T, llm *scriptedLLMClient) *conversionMySQ
 		testsupport.ResetPostgresSchema(t, dsn)
 	} else {
 		drop()
+		t.Cleanup(drop)
 		for _, file := range conversionIntegrationSchema {
 			applyConversionIntegrationSQL(t, store, "../../migrations/"+file)
 		}

@@ -30,6 +30,10 @@ func (a *SchedulerManagementClient) ListTasks(ctx context.Context, req *schedule
 	return a.client.ListTasks(ctx, req)
 }
 
+func (a *SchedulerManagementClient) SearchTasks(ctx context.Context, req *schedulerv1.SearchTasksRequest) (*schedulerv1.SearchTasksResponse, error) {
+	return a.client.SearchTasks(ctx, req)
+}
+
 func (a *SchedulerManagementClient) UpdateTask(ctx context.Context, req *schedulerv1.UpdateTaskRequest) (*schedulerv1.UpdateTaskResponse, error) {
 	return a.client.UpdateTask(ctx, req)
 }
@@ -60,6 +64,9 @@ func (UnavailableScheduledTaskRPC) GetTask(context.Context, *schedulerv1.GetTask
 	return nil, rpcx.Errorf(rpcx.CodeUnavailable, "scheduler is not configured")
 }
 func (UnavailableScheduledTaskRPC) ListTasks(context.Context, *schedulerv1.ListTasksRequest) (*schedulerv1.ListTasksResponse, error) {
+	return nil, rpcx.Errorf(rpcx.CodeUnavailable, "scheduler is not configured")
+}
+func (UnavailableScheduledTaskRPC) SearchTasks(context.Context, *schedulerv1.SearchTasksRequest) (*schedulerv1.SearchTasksResponse, error) {
 	return nil, rpcx.Errorf(rpcx.CodeUnavailable, "scheduler is not configured")
 }
 func (UnavailableScheduledTaskRPC) UpdateTask(context.Context, *schedulerv1.UpdateTaskRequest) (*schedulerv1.UpdateTaskResponse, error) {

@@ -14,6 +14,10 @@
 - 扩展不自动创建：`migrations/postgres/040_baseline.sql` 创建 `citext`，
   `041_message_search_projection.sql` 创建 `vector`/`pg_search`、检索投影表和
   `idx_projection_bm25` BM25 索引（jieba 分词）。
+  `042_scheduled_content_search.sql` 追加任务/标题/消息三个定时检索投影表、
+  回填与同步触发器以及 jieba BM25 索引（owner/task 作为 literal 字段参与索引
+  访问）；部署顺序、校验与回滚见
+  [scheduled-content-search.md](scheduled-content-search.md)。
 - zhparser 2.2→2.3 没有 `ALTER EXTENSION ... UPDATE` 路径；若改用
   pg_textsearch 对照镜像，升级必须删除并重建 parser 和文本搜索配置。pg_search
   0.26.4→0.26.5 可直接 `ALTER EXTENSION pg_search UPDATE TO '0.26.5'`。

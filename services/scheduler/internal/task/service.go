@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/lush/blowball/pkg/cursor"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/rpcx"
 	"github.com/lush/blowball/pkg/schedule"
@@ -25,6 +26,9 @@ var (
 	ErrNotFound = errors.New("scheduled task not found")
 	// ErrRevisionConflict is the shared optimistic-concurrency conflict.
 	ErrRevisionConflict = scheduledcontract.ErrRevisionConflict
+	// ErrSearchUnavailable marks a task search that exceeded its fixed
+	// storage deadline or was canceled.
+	ErrSearchUnavailable = errors.New("scheduled task search unavailable")
 )
 
 // ValidationError is a client-visible 400 with a stable code.
@@ -61,6 +65,7 @@ type Store interface {
 	CreateTask(ctx context.Context, task *model.ScheduledTask) error
 	GetTask(ctx context.Context, userID, taskID string) (*model.ScheduledTask, error)
 	ListTasks(ctx context.Context, userID string, filter model.HistoryListFilter) ([]model.ScheduledTask, int64, error)
+	SearchTasks(ctx context.Context, userID string, params model.ScheduledTaskSearchParams) ([]model.ScheduledTask, string, error)
 	UpdateTask(ctx context.Context, task *model.ScheduledTask, expectedRevision int64) (int64, error)
 	DeleteTask(ctx context.Context, userID, taskID string, now time.Time) (bool, error)
 	ListOccurrences(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]model.ScheduledTaskRun, int64, error)
@@ -186,6 +191,83 @@ func (s *Service) List(ctx context.Context, userID string, filter model.HistoryL
 		return nil, 0, err
 	}
 	return s.store.ListTasks(ctx, userID, filter)
+}
+
+// Search re-validates the owner-scoped task search inputs and cursor before
+// running one bounded store query.
+func (s *Service) Search(ctx context.Context, userID string, request model.ScheduledTaskSearchRequest) (model.ScheduledTaskSearchResponse, error) {
+	query, err := model.NormalizeScheduledSearchQuery(request.Query)
+	if err != nil {
+		return model.ScheduledTaskSearchResponse{}, err
+	}
+	limit, err := model.NormalizeScheduledSearchLimit(request.Limit)
+	if err != nil {
+		return model.ScheduledTaskSearchResponse{}, err
+	}
+	decoded, err := cursor.DecodeScheduledTaskSearch(request.Cursor, query)
+	if err != nil {
+		return model.ScheduledTaskSearchResponse{}, err
+	}
+	params := model.ScheduledTaskSearchParams{Query: query, Limit: limit}
+	if request.Cursor != "" {
+		params.AfterUpdateTime = decoded.UpdateTime
+		params.AfterTaskID = decoded.TaskID
+	}
+
+	searchCtx, cancel := context.WithTimeout(ctx, model.ScheduledSearchTimeout)
+	defer cancel()
+	tasks, next, err := s.store.SearchTasks(searchCtx, userID, params)
+	if err == nil && searchCtx.Err() != nil {
+		err = searchCtx.Err()
+	}
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return model.ScheduledTaskSearchResponse{}, fmt.Errorf("%w: %w", ErrSearchUnavailable, err)
+		}
+		return model.ScheduledTaskSearchResponse{}, err
+	}
+	if tasks == nil {
+		tasks = make([]model.ScheduledTask, 0)
+	}
+	tasks, next, err = trimSearchResponse(query, tasks, next)
+	if err != nil {
+		return model.ScheduledTaskSearchResponse{}, fmt.Errorf("scheduled task search: encode next cursor: %w", err)
+	}
+	return model.ScheduledTaskSearchResponse{Tasks: tasks, Limit: limit, NextCursor: next}, nil
+}
+
+// trimSearchResponse enforces a bounded aggregate task page so a legal limit of
+// large prompts cannot exceed the gRPC message limit. When shortened, the next
+// cursor is rebound to the last returned task so the rest of the page remains
+// reachable without duplicates or skipped rows.
+func trimSearchResponse(query string, tasks []model.ScheduledTask, next string) ([]model.ScheduledTask, string, error) {
+	if len(tasks) == 0 {
+		return tasks, next, nil
+	}
+	total := 0
+	included := 0
+	for i := range tasks {
+		size := model.ScheduledTaskSearchWireBytes(tasks[i])
+		if included > 0 && total+size > model.MaxScheduledTaskSearchResponseBytes {
+			break
+		}
+		total += size
+		included = i + 1
+	}
+	if included == len(tasks) {
+		return tasks, next, nil
+	}
+	last := tasks[included-1]
+	token, err := cursor.EncodeScheduledTaskSearch(cursor.ScheduledTaskSearchCursor{
+		Version:    cursor.ScheduledTaskSearchCursorVersion,
+		QueryHash:  cursor.ScheduledTaskSearchQueryHash(query),
+		UpdateTime: last.UpdateTime,
+		TaskID:     last.TaskID,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return tasks[:included], token, nil
 }
 
 func validateHistoryListFilter(filter model.HistoryListFilter, defaultField string, allowedFields ...string) (model.HistoryListFilter, error) {

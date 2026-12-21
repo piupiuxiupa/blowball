@@ -1,0 +1,8 @@
+COLD query=task_common elapsed_ms=268.476 rows=20
+PASS
+COLD query=title_common elapsed_ms=255.835 rows=20
+PASS
+COLD query=content_common elapsed_ms=467.816 rows=20
+PASS
+COLD query=content_task_common elapsed_ms=388.690 rows=12
+PASS

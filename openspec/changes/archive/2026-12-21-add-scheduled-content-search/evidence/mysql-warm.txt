@@ -1,0 +1,300 @@
+=== RUN   TestScheduledSearchPerformance
+WARM query=task_chinese samples=50 rows=20 p50_ms=2.271 p95_ms=2.914 p99_ms=3.949 max_ms=3.949
+WARM query=task_english samples=50 rows=20 p50_ms=5.273 p95_ms=5.516 p99_ms=5.678 max_ms=5.678
+WARM query=task_code samples=50 rows=20 p50_ms=4.980 p95_ms=5.329 p99_ms=6.020 max_ms=6.020
+WARM query=task_common samples=50 rows=20 p50_ms=2.922 p95_ms=3.263 p99_ms=3.841 max_ms=3.841
+WARM query=task_deep_common samples=50 rows=20 p50_ms=3.023 p95_ms=3.202 p99_ms=3.421 max_ms=3.421
+WARM query=task_operators samples=50 rows=20 p50_ms=3.557 p95_ms=4.190 p99_ms=4.783 max_ms=4.783
+WARM query=title_chinese samples=50 rows=20 p50_ms=0.921 p95_ms=1.075 p99_ms=1.558 max_ms=1.558
+WARM query=title_english samples=50 rows=20 p50_ms=2.131 p95_ms=2.236 p99_ms=2.347 max_ms=2.347
+WARM query=title_code samples=50 rows=20 p50_ms=1.013 p95_ms=1.223 p99_ms=1.986 max_ms=1.986
+WARM query=title_common samples=50 rows=20 p50_ms=1.359 p95_ms=1.458 p99_ms=1.533 max_ms=1.533
+WARM query=title_task_scoped samples=50 rows=12 p50_ms=0.889 p95_ms=1.198 p99_ms=1.559 max_ms=1.559
+WARM query=title_deep_common samples=50 rows=20 p50_ms=1.317 p95_ms=1.496 p99_ms=1.533 max_ms=1.533
+WARM query=title_operators samples=50 rows=20 p50_ms=3.238 p95_ms=3.374 p99_ms=3.618 max_ms=3.618
+WARM query=content_chinese samples=50 rows=20 p50_ms=3.225 p95_ms=3.444 p99_ms=3.457 max_ms=3.457
+WARM query=content_english samples=50 rows=20 p50_ms=9.066 p95_ms=9.538 p99_ms=11.778 max_ms=11.778
+WARM query=content_code samples=50 rows=20 p50_ms=2.930 p95_ms=3.116 p99_ms=3.136 max_ms=3.136
+WARM query=content_common samples=50 rows=20 p50_ms=15.323 p95_ms=15.870 p99_ms=16.827 max_ms=16.827
+WARM query=content_task_chinese samples=50 rows=12 p50_ms=2.844 p95_ms=2.974 p99_ms=3.103 max_ms=3.103
+WARM query=content_task_common samples=50 rows=12 p50_ms=12.195 p95_ms=12.978 p99_ms=18.614 max_ms=18.614
+WARM query=content_deep_common samples=50 rows=20 p50_ms=14.724 p95_ms=15.030 p99_ms=15.186 max_ms=15.186
+WARM query=content_operators samples=50 rows=20 p50_ms=14.715 p95_ms=15.321 p99_ms=16.610 max_ms=16.610
+=== EXPLAIN task_chinese ===
+-> Limit: 21 row(s)  (cost=0.607 rows=1) (actual time=0.772..0.794 rows=21 loops=1)
+    -> Sort row IDs: t.update_time DESC, t.task_id DESC, limit input to 21 row(s) per chunk  (cost=0.607 rows=1) (actual time=0.766..0.786 rows=21 loops=1)
+        -> Filter: ((t.user_id = 'perf-u00') and (t.deleted_at is null) and (match t.`name`,t.prompt against ('季度报告')))  (cost=0.607 rows=1) (actual time=0.0574..0.694 rows=240 loops=1)
+            -> Full-text index search on t using idx_scheduled_tasks_name_prompt_ngram (name='季度报告')  (cost=0.607 rows=1) (actual time=0.056..0.649 rows=400 loops=1)
+
+=== EXPLAIN task_english ===
+-> Limit: 21 row(s)  (cost=0.607 rows=1) (actual time=1.91..1.93 rows=21 loops=1)
+    -> Sort row IDs: t.update_time DESC, t.task_id DESC, limit input to 21 row(s) per chunk  (cost=0.607 rows=1) (actual time=1.91..1.93 rows=21 loops=1)
+        -> Filter: ((t.user_id = 'perf-u00') and (t.deleted_at is null) and (match t.`name`,t.prompt against ('quarterly report')))  (cost=0.607 rows=1) (actual time=0.176..1.76 rows=640 loops=1)
+            -> Full-text index search on t using idx_scheduled_tasks_name_prompt_ngram (name='quarterly report')  (cost=0.607 rows=1) (actual time=0.175..1.63 rows=1085 loops=1)
+
+=== EXPLAIN task_code ===
+-> Limit: 21 row(s)  (cost=0.607 rows=1) (actual time=1.86..1.88 rows=21 loops=1)
+    -> Sort row IDs: t.update_time DESC, t.task_id DESC, limit input to 21 row(s) per chunk  (cost=0.607 rows=1) (actual time=1.86..1.88 rows=21 loops=1)
+        -> Filter: ((t.user_id = 'perf-u00') and (t.deleted_at is null) and (match t.`name`,t.prompt against ('ReportPayload_v2')))  (cost=0.607 rows=1) (actual time=0.171..1.71 rows=640 loops=1)
+            -> Full-text index search on t using idx_scheduled_tasks_name_prompt_ngram (name='ReportPayload_v2')  (cost=0.607 rows=1) (actual time=0.17..1.59 rows=1085 loops=1)
+
+=== EXPLAIN task_common ===
+-> Limit: 21 row(s)  (cost=0.607 rows=1) (actual time=1.09..1.12 rows=21 loops=1)
+    -> Sort row IDs: t.update_time DESC, t.task_id DESC, limit input to 21 row(s) per chunk  (cost=0.607 rows=1) (actual time=1.09..1.11 rows=21 loops=1)
+        -> Filter: ((t.user_id = 'perf-u00') and (t.deleted_at is null) and (match t.`name`,t.prompt against ('common')))  (cost=0.607 rows=1) (actual time=0.0971..1 rows=392 loops=1)
+            -> Full-text index search on t using idx_scheduled_tasks_name_prompt_ngram (name='common')  (cost=0.607 rows=1) (actual time=0.0964..0.931 rows=667 loops=1)
+
+=== EXPLAIN task_deep_common ===
+-> Limit: 21 row(s)  (cost=0.602 rows=1) (actual time=1.05..1.08 rows=21 loops=1)
+    -> Sort row IDs: t.update_time DESC, t.task_id DESC, limit input to 21 row(s) per chunk  (cost=0.602 rows=1) (actual time=1.05..1.07 rows=21 loops=1)
+        -> Filter: ((t.user_id = 'perf-u00') and (t.deleted_at is null) and (match t.`name`,t.prompt against ('common')) and ((t.update_time < TIMESTAMP'2026-01-01 09:58:00') or ((t.update_time = TIMESTAMP'2026-01-01 09:58:00') and (t.task_id < 'perf-u00-t00597'))))  (cost=0.602 rows=1) (actual time=0.0648..1.01 rows=195 loops=1)
+            -> Full-text index search on t using idx_scheduled_tasks_name_prompt_ngram (name='common')  (cost=0.602 rows=1) (actual time=0.0632..0.896 rows=667 loops=1)
+
+=== EXPLAIN task_operators ===
+-> Limit: 21 row(s)  (cost=0.607 rows=1) (actual time=1.06..1.08 rows=21 loops=1)
+    -> Sort row IDs: t.update_time DESC, t.task_id DESC, limit input to 21 row(s) per chunk  (cost=0.607 rows=1) (actual time=1.06..1.08 rows=21 loops=1)
+        -> Filter: ((t.user_id = 'perf-u00') and (t.deleted_at is null) and (match t.`name`,t.prompt against ('季度报告 +* -\"(test)\" \'; DROP TABLE scheduled_tasks; --')))  (cost=0.607 rows=1) (actual time=0.123..0.973 rows=373 loops=1)
+            -> Full-text index search on t using idx_scheduled_tasks_name_prompt_ngram (name='季度报告 +* -\"(test)\" \'; DROP TABLE scheduled_tasks; --')  (cost=0.607 rows=1) (actual time=0.122..0.903 rows=628 loops=1)
+
+=== EXPLAIN title_chinese ===
+-> Limit: 21 row(s)  (actual time=0.287..0.289 rows=21 loops=1)
+    -> Sort: s.update_time DESC, s.session_id DESC, limit input to 21 row(s) per chunk  (actual time=0.287..0.288 rows=21 loops=1)
+        -> Stream results  (cost=0.7 rows=0.6) (actual time=0.0306..0.267 rows=60 loops=1)
+            -> Nested loop inner join  (cost=0.7 rows=0.6) (actual time=0.0222..0.241 rows=60 loops=1)
+                -> Filter: (match t.title against ('季度报告'))  (cost=0.35 rows=1) (actual time=0.0152..0.132 rows=100 loops=1)
+                    -> Full-text index search on t using idx_scheduled_titles_title_ngram (title='季度报告')  (cost=0.35 rows=1) (actual time=0.0148..0.127 rows=100 loops=1)
+                -> Filter: (s.user_id = 'perf-u00')  (cost=0.31 rows=0.6) (actual time=939e-6..977e-6 rows=0.6 loops=100)
+                    -> Single-row index lookup on s using PRIMARY (session_id=t.session_id)  (cost=0.31 rows=1) (actual time=747e-6..770e-6 rows=1 loops=100)
+
+=== EXPLAIN title_english ===
+-> Limit: 21 row(s)  (actual time=0.88..0.883 rows=21 loops=1)
+    -> Sort: s.update_time DESC, s.session_id DESC, limit input to 21 row(s) per chunk  (actual time=0.88..0.882 rows=21 loops=1)
+        -> Stream results  (cost=0.7 rows=0.6) (actual time=0.113..0.861 rows=54 loops=1)
+            -> Nested loop inner join  (cost=0.7 rows=0.6) (actual time=0.111..0.843 rows=54 loops=1)
+                -> Filter: (match t.title against ('Quarterly Report'))  (cost=0.35 rows=1) (actual time=0.108..0.744 rows=90 loops=1)
+                    -> Full-text index search on t using idx_scheduled_titles_title_ngram (title='Quarterly Report')  (cost=0.35 rows=1) (actual time=0.108..0.739 rows=90 loops=1)
+                -> Filter: (s.user_id = 'perf-u00')  (cost=0.31 rows=0.6) (actual time=929e-6..973e-6 rows=0.6 loops=90)
+                    -> Single-row index lookup on s using PRIMARY (session_id=t.session_id)  (cost=0.31 rows=1) (actual time=774e-6..794e-6 rows=1 loops=90)
+
+=== EXPLAIN title_code ===
+-> Limit: 21 row(s)  (actual time=0.215..0.218 rows=21 loops=1)
+    -> Sort: s.update_time DESC, s.session_id DESC, limit input to 21 row(s) per chunk  (actual time=0.215..0.217 rows=21 loops=1)
+        -> Stream results  (cost=0.7 rows=0.6) (actual time=0.0167..0.197 rows=54 loops=1)
+            -> Nested loop inner join  (cost=0.7 rows=0.6) (actual time=0.0149..0.18 rows=54 loops=1)
+                -> Filter: (match t.title against ('ReportPayload_v2'))  (cost=0.35 rows=1) (actual time=0.012..0.0937 rows=90 loops=1)
+                    -> Full-text index search on t using idx_scheduled_titles_title_ngram (title='ReportPayload_v2')  (cost=0.35 rows=1) (actual time=0.0117..0.088 rows=90 loops=1)
+                -> Filter: (s.user_id = 'perf-u00')  (cost=0.31 rows=0.6) (actual time=818e-6..860e-6 rows=0.6 loops=90)
+                    -> Single-row index lookup on s using PRIMARY (session_id=t.session_id)  (cost=0.31 rows=1) (actual time=656e-6..676e-6 rows=1 loops=90)
+
+=== EXPLAIN title_common ===
+-> Limit: 21 row(s)  (actual time=0.639..0.642 rows=21 loops=1)
+    -> Sort: s.update_time DESC, s.session_id DESC, limit input to 21 row(s) per chunk  (actual time=0.639..0.64 rows=21 loops=1)
+        -> Stream results  (cost=0.7 rows=0.6) (actual time=0.0269..0.598 rows=144 loops=1)
+            -> Nested loop inner join  (cost=0.7 rows=0.6) (actual time=0.0254..0.551 rows=144 loops=1)
+                -> Filter: (match t.title against ('common'))  (cost=0.35 rows=1) (actual time=0.0229..0.278 rows=240 loops=1)
+                    -> Full-text index search on t using idx_scheduled_titles_title_ngram (title='common')  (cost=0.35 rows=1) (actual time=0.0226..0.263 rows=240 loops=1)
+                -> Filter: (s.user_id = 'perf-u00')  (cost=0.31 rows=0.6) (actual time=979e-6..0.00102 rows=0.6 loops=240)
+                    -> Single-row index lookup on s using PRIMARY (session_id=t.session_id)  (cost=0.31 rows=1) (actual time=819e-6..846e-6 rows=1 loops=240)
+
+=== EXPLAIN title_task_scoped ===
+-> Limit: 21 row(s)  (actual time=0.196..0.197 rows=12 loops=1)
+    -> Sort: s.update_time DESC, s.session_id DESC, limit input to 21 row(s) per chunk  (actual time=0.196..0.196 rows=12 loops=1)
+        -> Stream results  (cost=0.7 rows=0.05) (actual time=0.0132..0.19 rows=12 loops=1)
+            -> Nested loop inner join  (cost=0.7 rows=0.05) (actual time=0.012..0.185 rows=12 loops=1)
+                -> Filter: (match t.title against ('季度报告'))  (cost=0.35 rows=1) (actual time=0.00967..0.0921 rows=100 loops=1)
+                    -> Full-text index search on t using idx_scheduled_titles_title_ngram (title='季度报告')  (cost=0.35 rows=1) (actual time=0.00942..0.0862 rows=100 loops=1)
+                -> Filter: ((s.task_id = 'perf-u00-t00000') and (s.user_id = 'perf-u00'))  (cost=0.255 rows=0.05) (actual time=845e-6..854e-6 rows=0.12 loops=100)
+                    -> Single-row index lookup on s using PRIMARY (session_id=t.session_id)  (cost=0.255 rows=1) (actual time=644e-6..661e-6 rows=1 loops=100)
+
+=== EXPLAIN title_deep_common ===
+-> Limit: 21 row(s)  (actual time=0.546..0.548 rows=21 loops=1)
+    -> Sort: s.update_time DESC, s.session_id DESC, limit input to 21 row(s) per chunk  (actual time=0.546..0.547 rows=21 loops=1)
+        -> Stream results  (cost=0.7 rows=0.24) (actual time=0.0274..0.524 rows=71 loops=1)
+            -> Nested loop inner join  (cost=0.7 rows=0.24) (actual time=0.0262..0.501 rows=71 loops=1)
+                -> Filter: (match t.title against ('common'))  (cost=0.35 rows=1) (actual time=0.0232..0.239 rows=240 loops=1)
+                    -> Full-text index search on t using idx_scheduled_titles_title_ngram (title='common')  (cost=0.35 rows=1) (actual time=0.0229..0.225 rows=240 loops=1)
+                -> Filter: ((s.user_id = 'perf-u00') and ((s.update_time < TIMESTAMP'2026-01-13 12:00:00') or ((s.update_time = TIMESTAMP'2026-01-13 12:00:00') and (t.session_id < 'perf-u00-s0299'))))  (cost=0.274 rows=0.24) (actual time=972e-6..994e-6 rows=0.296 loops=240)
+                    -> Single-row index lookup on s using PRIMARY (session_id=t.session_id)  (cost=0.274 rows=1) (actual time=718e-6..740e-6 rows=1 loops=240)
+
+=== EXPLAIN title_operators ===
+-> Limit: 21 row(s)  (actual time=1.17..1.17 rows=21 loops=1)
+    -> Sort: s.update_time DESC, s.session_id DESC, limit input to 21 row(s) per chunk  (actual time=1.17..1.17 rows=21 loops=1)
+        -> Stream results  (cost=0.7 rows=0.6) (actual time=0.126..1.13 rows=114 loops=1)
+            -> Nested loop inner join  (cost=0.7 rows=0.6) (actual time=0.124..1.09 rows=114 loops=1)
+                -> Filter: (match t.title against ('季度报告 +* -\"(test)\" \'; DROP TABLE scheduled_tasks; --'))  (cost=0.35 rows=1) (actual time=0.121..0.894 rows=190 loops=1)
+                    -> Full-text index search on t using idx_scheduled_titles_title_ngram (title='季度报告 +* -\"(test)\" \'; DROP TABLE scheduled_tasks; --')  (cost=0.35 rows=1) (actual time=0.121..0.883 rows=190 loops=1)
+                -> Filter: (s.user_id = 'perf-u00')  (cost=0.31 rows=0.6) (actual time=900e-6..944e-6 rows=0.6 loops=190)
+                    -> Single-row index lookup on s using PRIMARY (session_id=t.session_id)  (cost=0.31 rows=1) (actual time=730e-6..756e-6 rows=1 loops=190)
+
+=== EXPLAIN content_chinese ===
+-> Nested loop inner join  (cost=5.32 rows=0) (actual time=1.91..1.95 rows=21 loops=1)
+    -> Nested loop left join  (cost=3.55 rows=0) (actual time=1.91..1.93 rows=21 loops=1)
+        -> Sort: `page`.update_time DESC, `page`.session_id DESC  (cost=3.05..3.05 rows=0) (actual time=1.91..1.91 rows=21 loops=1)
+            -> Table scan on page  (cost=2.95..2.95 rows=0) (actual time=1.89..1.9 rows=21 loops=1)
+                -> Materialize  (cost=0.45..0.45 rows=0) (actual time=1.89..1.89 rows=21 loops=1)
+                    -> Limit: 21 row(s)  (cost=0.45..0.45 rows=0) (actual time=1.87..1.87 rows=21 loops=1)
+                        -> Sort: matched.update_time DESC, matched.session_id DESC, limit input to 21 row(s) per chunk  (cost=0.45..0.45 rows=0) (actual time=1.87..1.87 rows=21 loops=1)
+                            -> Index lookup on matched using <auto_key0> (match_rank=1)  (cost=0.35..0.35 rows=1) (actual time=1.83..1.84 rows=60 loops=1)
+                                -> Materialize  (cost=0..0 rows=0) (actual time=1.83..1.83 rows=240 loops=1)
+                                    -> Window aggregate: row_number() OVER (PARTITION BY m.session_id ORDER BY m.msg_time desc,m.id desc )   (actual time=1.57..1.7 rows=240 loops=1)
+                                        -> Sort: m.session_id, m.msg_time DESC, m.id DESC  (actual time=1.57..1.59 rows=240 loops=1)
+                                            -> Stream results  (cost=0.906 rows=0.03) (actual time=0.0927..1.49 rows=240 loops=1)
+                                                -> Nested loop inner join  (cost=0.906 rows=0.03) (actual time=0.0908..1.39 rows=240 loops=1)
+                                                    -> Filter: ((match m.content against ('季度报告')) and (((m.event_type = 'message') and (m.agent = 'user') and (m.`role` = 'user')) or ((m.agent = 'Confucius') and (m.`role` = 'assistant') and (m.event_type in ('message','token')))) and (coalesce(m.run_id,'') = '') and (coalesce(m.agent_instance_id,'') = ''))  (cost=0.888 rows=0.05) (actual time=0.0878..1.16 rows=400 loops=1)
+                                                        -> Full-text index search on m using idx_scheduled_messages_content_ngram (content='季度报告')  (cost=0.888 rows=1) (actual time=0.0866..0.948 rows=800 loops=1)
+                                                    -> Filter: (s.user_id = 'perf-u00')  (cost=1.45 rows=0.6) (actual time=438e-6..480e-6 rows=0.6 loops=400)
+                                                        -> Single-row index lookup on s using PRIMARY (session_id=m.session_id)  (cost=1.45 rows=1) (actual time=272e-6..294e-6 rows=1 loops=400)
+        -> Single-row index lookup on t using PRIMARY (session_id=`page`.session_id)  (cost=0.3 rows=1) (actual time=758e-6..776e-6 rows=1 loops=21)
+    -> Single-row index lookup on representative using PRIMARY (id=`page`.message_id)  (cost=0.933 rows=1) (actual time=796e-6..817e-6 rows=1 loops=21)
+
+=== EXPLAIN content_english ===
+-> Nested loop inner join  (cost=5.32 rows=0) (actual time=5.16..5.2 rows=21 loops=1)
+    -> Nested loop left join  (cost=3.55 rows=0) (actual time=5.16..5.18 rows=21 loops=1)
+        -> Sort: `page`.update_time DESC, `page`.session_id DESC  (cost=3.05..3.05 rows=0) (actual time=5.15..5.16 rows=21 loops=1)
+            -> Table scan on page  (cost=2.95..2.95 rows=0) (actual time=5.14..5.15 rows=21 loops=1)
+                -> Materialize  (cost=0.45..0.45 rows=0) (actual time=5.14..5.14 rows=21 loops=1)
+                    -> Limit: 21 row(s)  (cost=0.45..0.45 rows=0) (actual time=5.13..5.13 rows=21 loops=1)
+                        -> Sort: matched.update_time DESC, matched.session_id DESC, limit input to 21 row(s) per chunk  (cost=0.45..0.45 rows=0) (actual time=5.13..5.13 rows=21 loops=1)
+                            -> Index lookup on matched using <auto_key0> (match_rank=1)  (cost=0.35..0.35 rows=1) (actual time=5.07..5.09 rows=144 loops=1)
+                                -> Materialize  (cost=0..0 rows=0) (actual time=5.07..5.07 rows=168 loops=1)
+                                    -> Window aggregate: row_number() OVER (PARTITION BY m.session_id ORDER BY m.msg_time desc,m.id desc )   (actual time=4.88..4.98 rows=168 loops=1)
+                                        -> Sort: m.session_id, m.msg_time DESC, m.id DESC  (actual time=4.88..4.89 rows=168 loops=1)
+                                            -> Stream results  (cost=0.906 rows=0.03) (actual time=0.616..4.82 rows=168 loops=1)
+                                                -> Nested loop inner join  (cost=0.906 rows=0.03) (actual time=0.614..4.75 rows=168 loops=1)
+                                                    -> Filter: ((match m.content against ('quarterly report')) and (((m.event_type = 'message') and (m.agent = 'user') and (m.`role` = 'user')) or ((m.agent = 'Confucius') and (m.`role` = 'assistant') and (m.event_type in ('message','token')))) and (coalesce(m.run_id,'') = '') and (coalesce(m.agent_instance_id,'') = ''))  (cost=0.888 rows=0.05) (actual time=0.61..4.46 rows=280 loops=1)
+                                                        -> Full-text index search on m using idx_scheduled_messages_content_ngram (content='quarterly report')  (cost=0.888 rows=1) (actual time=0.608..4.36 rows=440 loops=1)
+                                                    -> Filter: (s.user_id = 'perf-u00')  (cost=1.45 rows=0.6) (actual time=878e-6..919e-6 rows=0.6 loops=280)
+                                                        -> Single-row index lookup on s using PRIMARY (session_id=m.session_id)  (cost=1.45 rows=1) (actual time=704e-6..729e-6 rows=1 loops=280)
+        -> Single-row index lookup on t using PRIMARY (session_id=`page`.session_id)  (cost=0.3 rows=1) (actual time=849e-6..877e-6 rows=1 loops=21)
+    -> Single-row index lookup on representative using PRIMARY (id=`page`.message_id)  (cost=0.933 rows=1) (actual time=879e-6..901e-6 rows=1 loops=21)
+
+=== EXPLAIN content_code ===
+-> Nested loop inner join  (cost=5.32 rows=0) (actual time=1.21..1.24 rows=21 loops=1)
+    -> Nested loop left join  (cost=3.55 rows=0) (actual time=1.2..1.22 rows=21 loops=1)
+        -> Sort: `page`.update_time DESC, `page`.session_id DESC  (cost=3.05..3.05 rows=0) (actual time=1.2..1.2 rows=21 loops=1)
+            -> Table scan on page  (cost=2.95..2.95 rows=0) (actual time=1.19..1.2 rows=21 loops=1)
+                -> Materialize  (cost=0.45..0.45 rows=0) (actual time=1.19..1.19 rows=21 loops=1)
+                    -> Limit: 21 row(s)  (cost=0.45..0.45 rows=0) (actual time=1.18..1.18 rows=21 loops=1)
+                        -> Sort: matched.update_time DESC, matched.session_id DESC, limit input to 21 row(s) per chunk  (cost=0.45..0.45 rows=0) (actual time=1.18..1.18 rows=21 loops=1)
+                            -> Index lookup on matched using <auto_key0> (match_rank=1)  (cost=0.35..0.35 rows=1) (actual time=1.13..1.15 rows=144 loops=1)
+                                -> Materialize  (cost=0..0 rows=0) (actual time=1.13..1.13 rows=168 loops=1)
+                                    -> Window aggregate: row_number() OVER (PARTITION BY m.session_id ORDER BY m.msg_time desc,m.id desc )   (actual time=0.957..1.05 rows=168 loops=1)
+                                        -> Sort: m.session_id, m.msg_time DESC, m.id DESC  (actual time=0.955..0.969 rows=168 loops=1)
+                                            -> Stream results  (cost=0.906 rows=0.03) (actual time=0.0565..0.893 rows=168 loops=1)
+                                                -> Nested loop inner join  (cost=0.906 rows=0.03) (actual time=0.0548..0.824 rows=168 loops=1)
+                                                    -> Filter: ((match m.content against ('ReportPayload_v2')) and (((m.event_type = 'message') and (m.agent = 'user') and (m.`role` = 'user')) or ((m.agent = 'Confucius') and (m.`role` = 'assistant') and (m.event_type in ('message','token')))) and (coalesce(m.run_id,'') = '') and (coalesce(m.agent_instance_id,'') = ''))  (cost=0.888 rows=0.05) (actual time=0.0521..0.562 rows=280 loops=1)
+                                                        -> Full-text index search on m using idx_scheduled_messages_content_ngram (content='ReportPayload_v2')  (cost=0.888 rows=1) (actual time=0.0509..0.464 rows=440 loops=1)
+                                                    -> Filter: (s.user_id = 'perf-u00')  (cost=1.45 rows=0.6) (actual time=789e-6..827e-6 rows=0.6 loops=280)
+                                                        -> Single-row index lookup on s using PRIMARY (session_id=m.session_id)  (cost=1.45 rows=1) (actual time=629e-6..651e-6 rows=1 loops=280)
+        -> Single-row index lookup on t using PRIMARY (session_id=`page`.session_id)  (cost=0.3 rows=1) (actual time=697e-6..720e-6 rows=1 loops=21)
+    -> Single-row index lookup on representative using PRIMARY (id=`page`.message_id)  (cost=0.933 rows=1) (actual time=706e-6..726e-6 rows=1 loops=21)
+
+=== EXPLAIN content_common ===
+-> Nested loop inner join  (cost=5.32 rows=0) (actual time=11.4..11.4 rows=21 loops=1)
+    -> Nested loop left join  (cost=3.55 rows=0) (actual time=11.4..11.4 rows=21 loops=1)
+        -> Sort: `page`.update_time DESC, `page`.session_id DESC  (cost=3.05..3.05 rows=0) (actual time=11.4..11.4 rows=21 loops=1)
+            -> Table scan on page  (cost=2.95..2.95 rows=0) (actual time=11.4..11.4 rows=21 loops=1)
+                -> Materialize  (cost=0.45..0.45 rows=0) (actual time=11.4..11.4 rows=21 loops=1)
+                    -> Limit: 21 row(s)  (cost=0.45..0.45 rows=0) (actual time=11.3..11.4 rows=21 loops=1)
+                        -> Sort: matched.update_time DESC, matched.session_id DESC, limit input to 21 row(s) per chunk  (cost=0.45..0.45 rows=0) (actual time=11.3..11.3 rows=21 loops=1)
+                            -> Index lookup on matched using <auto_key0> (match_rank=1)  (cost=0.35..0.35 rows=1) (actual time=11.3..11.3 rows=120 loops=1)
+                                -> Materialize  (cost=0..0 rows=0) (actual time=11.3..11.3 rows=1920 loops=1)
+                                    -> Window aggregate: row_number() OVER (PARTITION BY m.session_id ORDER BY m.msg_time desc,m.id desc )   (actual time=9.04..10.1 rows=1920 loops=1)
+                                        -> Sort: m.session_id, m.msg_time DESC, m.id DESC  (actual time=9.04..9.22 rows=1920 loops=1)
+                                            -> Stream results  (cost=0.906 rows=0.03) (actual time=0.41..8.05 rows=1920 loops=1)
+                                                -> Nested loop inner join  (cost=0.906 rows=0.03) (actual time=0.408..7.3 rows=1920 loops=1)
+                                                    -> Filter: ((match m.content against ('common')) and (((m.event_type = 'message') and (m.agent = 'user') and (m.`role` = 'user')) or ((m.agent = 'Confucius') and (m.`role` = 'assistant') and (m.event_type in ('message','token')))) and (coalesce(m.run_id,'') = '') and (coalesce(m.agent_instance_id,'') = ''))  (cost=0.888 rows=0.05) (actual time=0.404..5.85 rows=3200 loops=1)
+                                                        -> Full-text index search on m using idx_scheduled_messages_content_ngram (content='common')  (cost=0.888 rows=1) (actual time=0.403..4.54 rows=4000 loops=1)
+                                                    -> Filter: (s.user_id = 'perf-u00')  (cost=1.45 rows=0.6) (actual time=304e-6..346e-6 rows=0.6 loops=3200)
+                                                        -> Single-row index lookup on s using PRIMARY (session_id=m.session_id)  (cost=1.45 rows=1) (actual time=135e-6..157e-6 rows=1 loops=3200)
+        -> Single-row index lookup on t using PRIMARY (session_id=`page`.session_id)  (cost=0.3 rows=1) (actual time=980e-6..996e-6 rows=1 loops=21)
+    -> Single-row index lookup on representative using PRIMARY (id=`page`.message_id)  (cost=0.933 rows=1) (actual time=919e-6..942e-6 rows=1 loops=21)
+
+=== EXPLAIN content_task_chinese ===
+-> Nested loop inner join  (cost=5.32 rows=0) (actual time=1.37..1.4 rows=12 loops=1)
+    -> Nested loop left join  (cost=3.55 rows=0) (actual time=1.37..1.38 rows=12 loops=1)
+        -> Sort: `page`.update_time DESC, `page`.session_id DESC  (cost=3.05..3.05 rows=0) (actual time=1.37..1.37 rows=12 loops=1)
+            -> Table scan on page  (cost=2.95..2.95 rows=0) (actual time=1.36..1.36 rows=12 loops=1)
+                -> Materialize  (cost=0.45..0.45 rows=0) (actual time=1.36..1.36 rows=12 loops=1)
+                    -> Limit: 21 row(s)  (cost=0.45..0.45 rows=0) (actual time=1.36..1.36 rows=12 loops=1)
+                        -> Sort: matched.update_time DESC, matched.session_id DESC, limit input to 21 row(s) per chunk  (cost=0.45..0.45 rows=0) (actual time=1.36..1.36 rows=12 loops=1)
+                            -> Index lookup on matched using <auto_key0> (match_rank=1)  (cost=0.35..0.35 rows=1) (actual time=1.35..1.35 rows=12 loops=1)
+                                -> Materialize  (cost=0..0 rows=0) (actual time=1.35..1.35 rows=48 loops=1)
+                                    -> Window aggregate: row_number() OVER (PARTITION BY m.session_id ORDER BY m.msg_time desc,m.id desc )   (actual time=1.3..1.33 rows=48 loops=1)
+                                        -> Sort: m.session_id, m.msg_time DESC, m.id DESC  (actual time=1.3..1.3 rows=48 loops=1)
+                                            -> Stream results  (cost=0.906 rows=0.0025) (actual time=0.087..1.28 rows=48 loops=1)
+                                                -> Nested loop inner join  (cost=0.906 rows=0.0025) (actual time=0.0851..1.26 rows=48 loops=1)
+                                                    -> Filter: ((match m.content against ('季度报告')) and (((m.event_type = 'message') and (m.agent = 'user') and (m.`role` = 'user')) or ((m.agent = 'Confucius') and (m.`role` = 'assistant') and (m.event_type in ('message','token')))) and (coalesce(m.run_id,'') = '') and (coalesce(m.agent_instance_id,'') = ''))  (cost=0.888 rows=0.05) (actual time=0.0818..1.02 rows=400 loops=1)
+                                                        -> Full-text index search on m using idx_scheduled_messages_content_ngram (content='季度报告')  (cost=0.888 rows=1) (actual time=0.0807..0.806 rows=800 loops=1)
+                                                    -> Filter: ((s.user_id = 'perf-u00') and (s.task_id = 'perf-u00-t00000'))  (cost=0.35 rows=0.05) (actual time=515e-6..523e-6 rows=0.12 loops=400)
+                                                        -> Single-row index lookup on s using PRIMARY (session_id=m.session_id)  (cost=0.35 rows=1) (actual time=269e-6..291e-6 rows=1 loops=400)
+        -> Single-row index lookup on t using PRIMARY (session_id=`page`.session_id)  (cost=0.3 rows=1) (actual time=0.00104..0.00105 rows=1 loops=12)
+    -> Single-row index lookup on representative using PRIMARY (id=`page`.message_id)  (cost=0.933 rows=1) (actual time=799e-6..826e-6 rows=1 loops=12)
+
+=== EXPLAIN content_task_common ===
+-> Nested loop inner join  (cost=5.32 rows=0) (actual time=7.42..7.44 rows=12 loops=1)
+    -> Nested loop left join  (cost=3.55 rows=0) (actual time=7.42..7.43 rows=12 loops=1)
+        -> Sort: `page`.update_time DESC, `page`.session_id DESC  (cost=3.05..3.05 rows=0) (actual time=7.42..7.42 rows=12 loops=1)
+            -> Table scan on page  (cost=2.95..2.95 rows=0) (actual time=7.41..7.41 rows=12 loops=1)
+                -> Materialize  (cost=0.45..0.45 rows=0) (actual time=7.41..7.41 rows=12 loops=1)
+                    -> Limit: 21 row(s)  (cost=0.45..0.45 rows=0) (actual time=7.4..7.4 rows=12 loops=1)
+                        -> Sort: matched.update_time DESC, matched.session_id DESC, limit input to 21 row(s) per chunk  (cost=0.45..0.45 rows=0) (actual time=7.4..7.4 rows=12 loops=1)
+                            -> Index lookup on matched using <auto_key0> (match_rank=1)  (cost=0.35..0.35 rows=1) (actual time=7.4..7.4 rows=12 loops=1)
+                                -> Materialize  (cost=0..0 rows=0) (actual time=7.39..7.39 rows=192 loops=1)
+                                    -> Window aggregate: row_number() OVER (PARTITION BY m.session_id ORDER BY m.msg_time desc,m.id desc )   (actual time=7.2..7.31 rows=192 loops=1)
+                                        -> Sort: m.session_id, m.msg_time DESC, m.id DESC  (actual time=7.2..7.22 rows=192 loops=1)
+                                            -> Stream results  (cost=0.906 rows=0.0025) (actual time=0.407..7.12 rows=192 loops=1)
+                                                -> Nested loop inner join  (cost=0.906 rows=0.0025) (actual time=0.405..7.04 rows=192 loops=1)
+                                                    -> Filter: ((match m.content against ('common')) and (((m.event_type = 'message') and (m.agent = 'user') and (m.`role` = 'user')) or ((m.agent = 'Confucius') and (m.`role` = 'assistant') and (m.event_type in ('message','token')))) and (coalesce(m.run_id,'') = '') and (coalesce(m.agent_instance_id,'') = ''))  (cost=0.888 rows=0.05) (actual time=0.402..5.49 rows=3200 loops=1)
+                                                        -> Full-text index search on m using idx_scheduled_messages_content_ngram (content='common')  (cost=0.888 rows=1) (actual time=0.401..4.13 rows=4000 loops=1)
+                                                    -> Filter: ((s.user_id = 'perf-u00') and (s.task_id = 'perf-u00-t00000'))  (cost=0.35 rows=0.05) (actual time=398e-6..402e-6 rows=0.06 loops=3200)
+                                                        -> Single-row index lookup on s using PRIMARY (session_id=m.session_id)  (cost=0.35 rows=1) (actual time=138e-6..161e-6 rows=1 loops=3200)
+        -> Single-row index lookup on t using PRIMARY (session_id=`page`.session_id)  (cost=0.3 rows=1) (actual time=851e-6..878e-6 rows=1 loops=12)
+    -> Single-row index lookup on representative using PRIMARY (id=`page`.message_id)  (cost=0.933 rows=1) (actual time=816e-6..826e-6 rows=1 loops=12)
+
+=== EXPLAIN content_deep_common ===
+-> Nested loop inner join  (cost=7.47 rows=0) (actual time=10.4..10.4 rows=21 loops=1)
+    -> Nested loop left join  (cost=5.7 rows=0) (actual time=10.4..10.4 rows=21 loops=1)
+        -> Sort: `page`.update_time DESC, `page`.session_id DESC  (cost=5.2..5.2 rows=0) (actual time=10.4..10.4 rows=21 loops=1)
+            -> Table scan on page  (cost=5.1..5.1 rows=0) (actual time=10.4..10.4 rows=21 loops=1)
+                -> Materialize  (cost=2.6..2.6 rows=0) (actual time=10.4..10.4 rows=21 loops=1)
+                    -> Limit: 21 row(s)  (cost=2.6..2.6 rows=0) (actual time=10.4..10.4 rows=21 loops=1)
+                        -> Sort: matched.update_time DESC, matched.session_id DESC, limit input to 21 row(s) per chunk  (cost=2.6..2.6 rows=0) (actual time=10.4..10.4 rows=21 loops=1)
+                            -> Filter: ((matched.match_rank = 1) and ((matched.update_time < TIMESTAMP'2026-01-13 08:00:00') or ((matched.update_time = TIMESTAMP'2026-01-13 08:00:00') and (matched.session_id < 'perf-u00-s0295'))))  (cost=2.5..2.5 rows=0) (actual time=10.1..10.4 rows=59 loops=1)
+                                -> Table scan on matched  (cost=2.5..2.5 rows=0) (actual time=10.1..10.3 rows=1920 loops=1)
+                                    -> Materialize  (cost=0..0 rows=0) (actual time=10.1..10.1 rows=1920 loops=1)
+                                        -> Window aggregate: row_number() OVER (PARTITION BY m.session_id ORDER BY m.msg_time desc,m.id desc )   (actual time=8.52..9.6 rows=1920 loops=1)
+                                            -> Sort: m.session_id, m.msg_time DESC, m.id DESC  (actual time=8.52..8.69 rows=1920 loops=1)
+                                                -> Stream results  (cost=0.906 rows=0.03) (actual time=0.424..7.63 rows=1920 loops=1)
+                                                    -> Nested loop inner join  (cost=0.906 rows=0.03) (actual time=0.423..6.85 rows=1920 loops=1)
+                                                        -> Filter: ((match m.content against ('common')) and (((m.event_type = 'message') and (m.agent = 'user') and (m.`role` = 'user')) or ((m.agent = 'Confucius') and (m.`role` = 'assistant') and (m.event_type in ('message','token')))) and (coalesce(m.run_id,'') = '') and (coalesce(m.agent_instance_id,'') = ''))  (cost=0.888 rows=0.05) (actual time=0.42..5.38 rows=3200 loops=1)
+                                                            -> Full-text index search on m using idx_scheduled_messages_content_ngram (content='common')  (cost=0.888 rows=1) (actual time=0.418..4.07 rows=4000 loops=1)
+                                                        -> Filter: (s.user_id = 'perf-u00')  (cost=1.45 rows=0.6) (actual time=308e-6..348e-6 rows=0.6 loops=3200)
+                                                            -> Single-row index lookup on s using PRIMARY (session_id=m.session_id)  (cost=1.45 rows=1) (actual time=136e-6..159e-6 rows=1 loops=3200)
+        -> Single-row index lookup on t using PRIMARY (session_id=`page`.session_id)  (cost=0.3 rows=1) (actual time=960e-6..984e-6 rows=1 loops=21)
+    -> Single-row index lookup on representative using PRIMARY (id=`page`.message_id)  (cost=0.933 rows=1) (actual time=778e-6..801e-6 rows=1 loops=21)
+
+=== EXPLAIN content_operators ===
+-> Nested loop inner join  (cost=5.32 rows=0) (actual time=6.76..6.8 rows=21 loops=1)
+    -> Nested loop left join  (cost=3.55 rows=0) (actual time=6.76..6.78 rows=21 loops=1)
+        -> Sort: `page`.update_time DESC, `page`.session_id DESC  (cost=3.05..3.05 rows=0) (actual time=6.76..6.76 rows=21 loops=1)
+            -> Table scan on page  (cost=2.95..2.95 rows=0) (actual time=6.75..6.75 rows=21 loops=1)
+                -> Materialize  (cost=0.45..0.45 rows=0) (actual time=6.75..6.75 rows=21 loops=1)
+                    -> Limit: 21 row(s)  (cost=0.45..0.45 rows=0) (actual time=6.74..6.74 rows=21 loops=1)
+                        -> Sort: matched.update_time DESC, matched.session_id DESC, limit input to 21 row(s) per chunk  (cost=0.45..0.45 rows=0) (actual time=6.74..6.74 rows=21 loops=1)
+                            -> Index lookup on matched using <auto_key0> (match_rank=1)  (cost=0.35..0.35 rows=1) (actual time=6.68..6.7 rows=144 loops=1)
+                                -> Materialize  (cost=0..0 rows=0) (actual time=6.68..6.68 rows=408 loops=1)
+                                    -> Window aggregate: row_number() OVER (PARTITION BY m.session_id ORDER BY m.msg_time desc,m.id desc )   (actual time=6.27..6.49 rows=408 loops=1)
+                                        -> Sort: m.session_id, m.msg_time DESC, m.id DESC  (actual time=6.26..6.3 rows=408 loops=1)
+                                            -> Stream results  (cost=0.906 rows=0.03) (actual time=0.669..6.11 rows=408 loops=1)
+                                                -> Nested loop inner join  (cost=0.906 rows=0.03) (actual time=0.667..5.94 rows=408 loops=1)
+                                                    -> Filter: ((match m.content against ('季度报告 +* -\"(test)\" \'; DROP TABLE scheduled_tasks; --')) and (((m.event_type = 'message') and (m.agent = 'user') and (m.`role` = 'user')) or ((m.agent = 'Confucius') and (m.`role` = 'assistant') and (m.event_type in ('message','token')))) and (coalesce(m.run_id,'') = '') and (coalesce(m.agent_instance_id,'') = ''))  (cost=0.888 rows=0.05) (actual time=0.663..5.41 rows=680 loops=1)
+                                                        -> Full-text index search on m using idx_scheduled_messages_content_ngram (content='季度报告 +* -\"(test)\" \'; DROP TABLE scheduled_tasks; --')  (cost=0.888 rows=1) (actual time=0.662..5.09 rows=1240 loops=1)
+                                                    -> Filter: (s.user_id = 'perf-u00')  (cost=1.45 rows=0.6) (actual time=623e-6..665e-6 rows=0.6 loops=680)
+                                                        -> Single-row index lookup on s using PRIMARY (session_id=m.session_id)  (cost=1.45 rows=1) (actual time=446e-6..468e-6 rows=1 loops=680)
+        -> Single-row index lookup on t using PRIMARY (session_id=`page`.session_id)  (cost=0.3 rows=1) (actual time=952e-6..974e-6 rows=1 loops=21)
+    -> Single-row index lookup on representative using PRIMARY (id=`page`.message_id)  (cost=0.933 rows=1) (actual time=698e-6..718e-6 rows=1 loops=21)
+
+--- PASS: TestScheduledSearchPerformance (5.95s)
+PASS
+ok  	github.com/lush/blowball/services/scheduler/internal/store	6.168s

@@ -118,4 +118,71 @@ LEFT JOIN ` + t.Titles + ` t ON t.session_id = page.session_id
 ORDER BY page.update_time DESC, page.session_id DESC`}
 }
 
+func (mysqlDialect) ScheduledTaskSearch(columns string, t ScheduledTaskSearchTables) string {
+	return `SELECT ` + columns + `
+FROM ` + t.Tasks + ` t
+WHERE t.user_id = ?
+  AND t.deleted_at IS NULL
+  AND MATCH(t.name, t.prompt) AGAINST (? IN NATURAL LANGUAGE MODE)
+  AND (? = '' OR t.update_time < ? OR (t.update_time = ? AND t.task_id < ?))
+ORDER BY t.update_time DESC, t.task_id DESC
+LIMIT ?`
+}
+
+func (mysqlDialect) ScheduledSessionSearch(t ScheduledSessionSearchTables, taskScoped bool) ScheduledSessionSearchQueries {
+	taskFilter := ""
+	if taskScoped {
+		taskFilter = "\n  AND s.task_id = ?"
+	}
+
+	title := `SELECT s.session_id AS session_id, s.task_id AS task_id,
+       s.occurrence_id AS occurrence_id, s.run_id AS run_id,
+       s.update_time AS update_time, t.title AS title
+FROM ` + t.Sessions + ` s
+INNER JOIN ` + t.Titles + ` t ON t.session_id = s.session_id
+WHERE s.user_id = ?` + taskFilter + `
+  AND MATCH(t.title) AGAINST (? IN NATURAL LANGUAGE MODE)
+  AND (? = '' OR s.update_time < ? OR (s.update_time = ? AND s.session_id < ?))
+ORDER BY s.update_time DESC, s.session_id DESC
+LIMIT ?`
+
+	content := `SELECT page.session_id AS session_id, page.task_id AS task_id,
+       page.occurrence_id AS occurrence_id, page.run_id AS run_id,
+       page.update_time AS update_time, COALESCE(t.title, '') AS title,
+       representative.id AS message_id, representative.trace_id AS trace_id,
+       representative.msg_index AS msg_index, representative.msg_time AS msg_time,
+       representative.role AS role, representative.content AS content
+FROM (
+    SELECT matched.session_id AS session_id, matched.task_id AS task_id,
+           matched.occurrence_id AS occurrence_id, matched.run_id AS run_id,
+           matched.update_time AS update_time, matched.message_id AS message_id
+    FROM (
+        SELECT m.session_id AS session_id, s.task_id AS task_id,
+               s.occurrence_id AS occurrence_id, s.run_id AS run_id,
+               s.update_time AS update_time, m.id AS message_id,
+               ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.msg_time DESC, m.id DESC) AS match_rank
+        FROM ` + t.Messages + ` m
+        INNER JOIN ` + t.Sessions + ` s
+            ON s.session_id = m.session_id AND s.user_id = ?
+        WHERE MATCH(m.content) AGAINST (? IN NATURAL LANGUAGE MODE)` + taskFilter + `
+          AND (
+              (m.role = 'user' AND m.agent = 'user' AND m.event_type = 'message')
+              OR
+              (m.role = 'assistant' AND m.agent = 'Confucius' AND m.event_type IN ('message', 'token'))
+          )
+          AND COALESCE(m.run_id, '') = ''
+          AND COALESCE(m.agent_instance_id, '') = ''
+    ) matched
+    WHERE matched.match_rank = 1
+      AND (? = '' OR matched.update_time < ? OR (matched.update_time = ? AND matched.session_id < ?))
+    ORDER BY matched.update_time DESC, matched.session_id DESC
+    LIMIT ?
+) page
+INNER JOIN ` + t.Messages + ` representative ON representative.id = page.message_id
+LEFT JOIN ` + t.Titles + ` t ON t.session_id = page.session_id
+ORDER BY page.update_time DESC, page.session_id DESC`
+
+	return ScheduledSessionSearchQueries{TitleSingle: title, ContentSingle: content}
+}
+
 var _ Dialect = mysqlDialect{}

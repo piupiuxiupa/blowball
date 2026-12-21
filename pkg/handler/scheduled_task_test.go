@@ -37,6 +37,9 @@ type fakeScheduledTaskRPC struct {
 	listResponseCount int64
 	runsResponseCount int64
 	occurrences       []*schedulerv1.Occurrence
+	searchCalls       int
+	searchReq         *schedulerv1.SearchTasksRequest
+	searchResp        *schedulerv1.SearchTasksResponse
 }
 
 func (f *fakeScheduledTaskRPC) CreateTask(_ context.Context, req *schedulerv1.CreateTaskRequest) (*schedulerv1.CreateTaskResponse, error) {
@@ -61,6 +64,21 @@ func (f *fakeScheduledTaskRPC) ListTasks(_ context.Context, req *schedulerv1.Lis
 		return &schedulerv1.ListTasksResponse{Tasks: []*schedulerv1.Task{f.task}, Count: f.listResponseCount}, nil
 	}
 	return &schedulerv1.ListTasksResponse{Count: f.listResponseCount}, nil
+}
+
+func (f *fakeScheduledTaskRPC) SearchTasks(_ context.Context, req *schedulerv1.SearchTasksRequest) (*schedulerv1.SearchTasksResponse, error) {
+	f.searchCalls++
+	f.searchReq = req
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.searchResp != nil {
+		return f.searchResp, nil
+	}
+	if f.task != nil {
+		return &schedulerv1.SearchTasksResponse{Tasks: []*schedulerv1.Task{f.task}, Limit: req.GetLimit(), NextCursor: "next"}, nil
+	}
+	return &schedulerv1.SearchTasksResponse{Limit: req.GetLimit()}, nil
 }
 
 func (f *fakeScheduledTaskRPC) UpdateTask(_ context.Context, req *schedulerv1.UpdateTaskRequest) (*schedulerv1.UpdateTaskResponse, error) {
@@ -92,6 +110,7 @@ func newScheduledTaskHandlerTestEnv(rpc *fakeScheduledTaskRPC, authenticated boo
 	})
 	r.POST("/api/v1/scheduled-tasks", h.Create)
 	r.GET("/api/v1/scheduled-tasks", h.List)
+	r.GET("/api/v1/scheduled-tasks/search", h.Search)
 	r.GET("/api/v1/scheduled-tasks/:task_id", h.Get)
 	r.PATCH("/api/v1/scheduled-tasks/:task_id", h.Update)
 	r.DELETE("/api/v1/scheduled-tasks/:task_id", h.Delete)

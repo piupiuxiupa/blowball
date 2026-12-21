@@ -97,6 +97,7 @@ type RouteDeps struct {
 
 	ScheduledTaskCreate gin.HandlerFunc
 	ScheduledTaskList   gin.HandlerFunc
+	ScheduledTaskSearch gin.HandlerFunc
 	ScheduledTaskGet    gin.HandlerFunc
 	ScheduledTaskUpdate gin.HandlerFunc
 	ScheduledTaskDelete gin.HandlerFunc
@@ -110,6 +111,7 @@ type RouteDeps struct {
 	// Task-conversation history (read-only; api partition). There is no
 	// send-message or manual re-run handler by design.
 	ScheduledSessionList     gin.HandlerFunc
+	ScheduledSessionSearch   gin.HandlerFunc
 	ScheduledSessionGet      gin.HandlerFunc
 	ScheduledSessionMessages gin.HandlerFunc
 	ScheduledSessionDelete   gin.HandlerFunc
@@ -270,6 +272,8 @@ func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 	// agent partition deliberately does not register these routes.
 	authed.POST("/scheduled-tasks", deps.ScheduledTaskCreate)
 	authed.GET("/scheduled-tasks", deps.ScheduledTaskList)
+	// Static search must fork before :task_id so "search" is never a task ID.
+	authed.GET("/scheduled-tasks/search", deps.ScheduledTaskSearch)
 	authed.GET("/scheduled-tasks/:task_id", deps.ScheduledTaskGet)
 	authed.PATCH("/scheduled-tasks/:task_id", deps.ScheduledTaskUpdate)
 	authed.DELETE("/scheduled-tasks/:task_id", deps.ScheduledTaskDelete)
@@ -285,6 +289,8 @@ func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 	// ordinary session routes above never see these IDs (404) and these
 	// routes never see ordinary IDs.
 	authed.GET("/scheduled-sessions", deps.ScheduledSessionList)
+	// Static search must fork before :session_id so "search" is never an ID.
+	authed.GET("/scheduled-sessions/search", deps.ScheduledSessionSearch)
 	authed.GET("/scheduled-sessions/:session_id", deps.ScheduledSessionGet)
 	authed.GET("/scheduled-sessions/:session_id/messages", deps.ScheduledSessionMessages)
 	authed.DELETE("/scheduled-sessions/:session_id", deps.ScheduledSessionDelete)

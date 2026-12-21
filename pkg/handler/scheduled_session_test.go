@@ -32,6 +32,12 @@ type fakeScheduledSessions struct {
 	convertID  string
 	convertErr error
 	converted  []string
+
+	searchCalls  int
+	searchUserID string
+	searchReq    model.ScheduledSessionSearchRequest
+	searchResp   *model.ScheduledSessionSearchResponse
+	searchErr    error
 }
 
 func (f *fakeScheduledSessions) List(_ context.Context, _ string, taskID string, filter model.HistoryListFilter) ([]service.ScheduledSessionSummary, int64, error) {
@@ -39,6 +45,18 @@ func (f *fakeScheduledSessions) List(_ context.Context, _ string, taskID string,
 	f.listTaskID = taskID
 	f.listFilter = filter
 	return f.summaries, f.listCount, f.err
+}
+func (f *fakeScheduledSessions) Search(_ context.Context, userID string, request model.ScheduledSessionSearchRequest) (model.ScheduledSessionSearchResponse, error) {
+	f.searchCalls++
+	f.searchUserID = userID
+	f.searchReq = request
+	if f.searchErr != nil {
+		return model.ScheduledSessionSearchResponse{}, f.searchErr
+	}
+	if f.searchResp != nil {
+		return *f.searchResp, nil
+	}
+	return model.ScheduledSessionSearchResponse{Sessions: []model.ScheduledSessionSearchResult{}, Limit: 20}, nil
 }
 func (f *fakeScheduledSessions) GetDetail(context.Context, string, string) (*service.ScheduledSessionDetail, error) {
 	return f.detail, f.err
@@ -77,6 +95,7 @@ func scheduledSessionEnv(authenticated bool, svc *fakeScheduledSessions, occ Sch
 		c.Next()
 	})
 	r.GET("/api/v1/scheduled-sessions", h.List)
+	r.GET("/api/v1/scheduled-sessions/search", h.Search)
 	r.GET("/api/v1/scheduled-sessions/:session_id", h.Get)
 	r.GET("/api/v1/scheduled-sessions/:session_id/messages", h.Messages)
 	r.DELETE("/api/v1/scheduled-sessions/:session_id", h.Delete)

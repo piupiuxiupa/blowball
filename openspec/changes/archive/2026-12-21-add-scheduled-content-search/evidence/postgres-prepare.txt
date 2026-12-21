@@ -1,0 +1,26 @@
+=== RUN   TestScheduledSearchPerformance
+METRIC seed_duration_ms=549.9
+METRIC dataset_tasks=2000
+METRIC dataset_sessions=1000
+METRIC dataset_messages=20000
+METRIC write_before_rows=8000
+METRIC write_before_ms=209.6
+METRIC write_before_rows_per_s=38170.0
+METRIC migration_042_ms=621.5
+SIZE relation=scheduled_tasks total=2616 kB
+SIZE relation=scheduled_sessions total=1880 kB
+SIZE relation=scheduled_titles total=368 kB
+SIZE relation=scheduled_messages total=11 MB
+SIZE relation=scheduled_task_search_projection total=4184 kB
+SIZE relation=scheduled_title_search_projection total=3200 kB
+SIZE relation=scheduled_message_search_projection total=8440 kB
+SIZE_INDEX index=idx_sched_message_search_bm25 size=3592 kB
+SIZE_INDEX index=idx_sched_task_search_bm25 size=3144 kB
+SIZE_INDEX index=idx_sched_title_search_bm25 size=3032 kB
+METRIC write_after_rows=8000
+METRIC write_after_ms=738.3
+METRIC write_after_rows_per_s=10835.6
+METRIC write_amplification=3.52
+--- PASS: TestScheduledSearchPerformance (3.58s)
+PASS
+ok  	github.com/lush/blowball/services/scheduler/internal/store	3.784s

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
+	"github.com/lush/blowball/pkg/cursor"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/rpcx"
@@ -93,6 +94,29 @@ func (s *Server) ListTasks(ctx context.Context, req *schedulerv1.ListTasksReques
 		out = append(out, taskProto(&tasks[i]))
 	}
 	return &schedulerv1.ListTasksResponse{Tasks: out, Count: count}, nil
+}
+
+// SearchTasks returns one owner-scoped page of tasks matching name/prompt.
+// The Scheduler validates q/limit/cursor again so HTTP validation cannot be
+// bypassed.
+func (s *Server) SearchTasks(ctx context.Context, req *schedulerv1.SearchTasksRequest) (*schedulerv1.SearchTasksResponse, error) {
+	actor, err := actorOf(req.GetActor())
+	if err != nil {
+		return nil, err
+	}
+	page, err := s.tasks.Search(ctx, actor, model.ScheduledTaskSearchRequest{
+		Query: req.GetQ(), Limit: int(req.GetLimit()), Cursor: req.GetCursor(),
+	})
+	if err != nil {
+		return nil, searchRPCErr(err)
+	}
+	out := make([]*schedulerv1.Task, 0, len(page.Tasks))
+	for i := range page.Tasks {
+		out = append(out, taskProto(&page.Tasks[i]))
+	}
+	return &schedulerv1.SearchTasksResponse{
+		Tasks: out, Limit: int32(page.Limit), NextCursor: page.NextCursor,
+	}, nil
 }
 
 // UpdateTask replaces the task configuration (full config; expected_revision
@@ -344,6 +368,27 @@ func tsPtr(t *time.Time) *timestamppb.Timestamp {
 		return nil
 	}
 	return timestamppb.New(*t)
+}
+
+func searchRPCErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, model.ErrInvalidScheduledSearchQuery):
+		return rpcx.ToStatus(rpcx.Errorf(rpcx.CodeInvalidSearchQuery, "q must contain between 2 and 100 runes"))
+	case errors.Is(err, model.ErrInvalidScheduledSearchLimit):
+		return rpcx.ToStatus(rpcx.Errorf(rpcx.CodeInvalidSearchLimit, "limit must be between 1 and 100"))
+	case errors.Is(err, cursor.ErrInvalidScheduledSearchCursor):
+		return rpcx.ToStatus(rpcx.Errorf(rpcx.CodeInvalidSearchCursor, "invalid cursor"))
+	case errors.Is(err, task.ErrSearchUnavailable),
+		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return rpcx.ToStatus(rpcx.Errorf(rpcx.CodeSearchUnavailable, "search unavailable"))
+	default:
+		if _, ok := rpcx.AsError(err); ok {
+			return rpcx.ToStatus(err)
+		}
+		return rpcx.ToStatus(rpcx.Wrap(rpcx.CodeInternal, "scheduled task search failed", err))
+	}
 }
 
 func rpcErr(err error) error {

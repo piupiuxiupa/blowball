@@ -20,6 +20,7 @@ const (
 	MethodCreateTask = "/blowball.scheduler.v1.SchedulerService/CreateTask"
 	MethodGetTask    = "/blowball.scheduler.v1.SchedulerService/GetTask"
 	MethodListTasks  = "/blowball.scheduler.v1.SchedulerService/ListTasks"
+	MethodSearchTasks = "/blowball.scheduler.v1.SchedulerService/SearchTasks"
 	MethodUpdateTask = "/blowball.scheduler.v1.SchedulerService/UpdateTask"
 	MethodDeleteTask = "/blowball.scheduler.v1.SchedulerService/DeleteTask"
 
@@ -60,6 +61,10 @@ func DefaultAuthorizer() MethodAuthorizer {
 		MethodCreateTask: main,
 		MethodGetTask:    main,
 		MethodListTasks:  main,
+		// SearchTasks backs the owner-facing scheduled task search HTTP route
+		// on the API/all partitions; the agent/runtime partition does not
+		// expose that route and must not gain implicit access.
+		MethodSearchTasks: []string{IdentityAPI, IdentityMain},
 		MethodUpdateTask: main,
 		MethodDeleteTask: main,
 

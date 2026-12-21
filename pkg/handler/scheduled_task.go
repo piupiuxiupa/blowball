@@ -9,13 +9,17 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
+	"github.com/lush/blowball/pkg/cursor"
+	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/middleware"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/rpcx"
 	"github.com/lush/blowball/pkg/schedule"
+	"github.com/lush/blowball/pkg/trace"
 )
 
 const scheduledTaskBodyBytes = 1 << 20
@@ -27,6 +31,7 @@ type ScheduledTaskRPC interface {
 	CreateTask(ctx context.Context, req *schedulerv1.CreateTaskRequest) (*schedulerv1.CreateTaskResponse, error)
 	GetTask(ctx context.Context, req *schedulerv1.GetTaskRequest) (*schedulerv1.GetTaskResponse, error)
 	ListTasks(ctx context.Context, req *schedulerv1.ListTasksRequest) (*schedulerv1.ListTasksResponse, error)
+	SearchTasks(ctx context.Context, req *schedulerv1.SearchTasksRequest) (*schedulerv1.SearchTasksResponse, error)
 	UpdateTask(ctx context.Context, req *schedulerv1.UpdateTaskRequest) (*schedulerv1.UpdateTaskResponse, error)
 	DeleteTask(ctx context.Context, req *schedulerv1.DeleteTaskRequest) (*schedulerv1.DeleteTaskResponse, error)
 	ListOccurrences(ctx context.Context, req *schedulerv1.ListOccurrencesRequest) (*schedulerv1.ListOccurrencesResponse, error)
@@ -97,6 +102,12 @@ type scheduledTaskDTO struct {
 	BlockedReason             string                       `json:"blocked_reason,omitempty"`
 	UpdateTime                time.Time                    `json:"update_time"`
 	CreateTime                time.Time                    `json:"create_time"`
+}
+
+type scheduledTaskSearchResponseDTO struct {
+	Tasks      []scheduledTaskDTO `json:"tasks"`
+	Limit      int                `json:"limit"`
+	NextCursor string             `json:"next_cursor"`
 }
 
 type scheduledOccurrenceDTO struct {
@@ -188,6 +199,103 @@ func (h *ScheduledTaskHandler) List(c *gin.Context) {
 		tasks = append(tasks, h.taskDTO(t))
 	}
 	c.JSON(http.StatusOK, gin.H{"tasks": tasks, "count": resp.GetCount(), "limit": filter.Limit, "offset": filter.Offset})
+}
+
+// Search handles GET /api/v1/scheduled-tasks/search. All inputs are validated
+// before calling the Scheduler RPC so invalid requests never reach it.
+func (h *ScheduledTaskHandler) Search(c *gin.Context) {
+	userID, ok := scheduledTaskUser(c)
+	if !ok {
+		return
+	}
+	ctx := trace.WithContext(c.Request.Context(), middleware.TraceIDFromCtx(c))
+
+	limit := 0
+	if raw, present := c.GetQuery("limit"); present {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > model.MaxScheduledSearchLimit {
+			c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_LIMIT", "limit must be between 1 and 100"))
+			return
+		}
+		limit = parsed
+	}
+	query, err := model.NormalizeScheduledSearchQuery(c.Query("q"))
+	if err != nil {
+		writeScheduledTaskSearchError(c, ctx, err)
+		return
+	}
+	if _, err := cursor.DecodeScheduledTaskSearch(c.Query("cursor"), query); err != nil {
+		writeScheduledTaskSearchError(c, ctx, err)
+		return
+	}
+
+	resp, err := h.rpc.SearchTasks(ctx, &schedulerv1.SearchTasksRequest{
+		Actor: &schedulerv1.Actor{UserId: userID},
+		Q:     query, Limit: int32(limit), Cursor: c.Query("cursor"),
+	})
+	if err != nil {
+		writeScheduledTaskSearchError(c, ctx, err)
+		return
+	}
+	tasks := make([]scheduledTaskDTO, 0, len(resp.GetTasks()))
+	for _, t := range resp.GetTasks() {
+		tasks = append(tasks, h.taskDTO(t))
+	}
+	effectiveLimit := int(resp.GetLimit())
+	if effectiveLimit == 0 {
+		effectiveLimit = limit
+		if effectiveLimit == 0 {
+			effectiveLimit = model.DefaultScheduledSearchLimit
+		}
+	}
+	c.JSON(http.StatusOK, scheduledTaskSearchResponseDTO{
+		Tasks: tasks, Limit: effectiveLimit, NextCursor: resp.GetNextCursor(),
+	})
+}
+
+func writeScheduledTaskSearchError(c *gin.Context, ctx context.Context, err error) {
+	switch {
+	case errors.Is(err, model.ErrInvalidScheduledSearchQuery):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_QUERY", "q must contain between 2 and 100 runes"))
+	case errors.Is(err, model.ErrInvalidScheduledSearchLimit):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_LIMIT", "limit must be between 1 and 100"))
+	case errors.Is(err, cursor.ErrInvalidScheduledSearchCursor):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_CURSOR", "invalid cursor"))
+	default:
+		if de, ok := rpcx.AsError(err); ok {
+			switch de.Code {
+			case rpcx.CodeInvalidSearchQuery:
+				c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_QUERY", "q must contain between 2 and 100 runes"))
+				return
+			case rpcx.CodeInvalidSearchLimit:
+				c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_LIMIT", "limit must be between 1 and 100"))
+				return
+			case rpcx.CodeInvalidSearchCursor:
+				c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_CURSOR", "invalid cursor"))
+				return
+			case rpcx.CodeSearchUnavailable, rpcx.CodeUnavailable, rpcx.CodeDeadlineExceeded:
+				logger.FromContext(ctx).Error("scheduled task search unavailable",
+					zap.String("op", "handler.search_scheduled_tasks"),
+					zap.String("user_id", middleware.UserIDFromCtx(c)),
+					zap.Error(err))
+				c.JSON(http.StatusServiceUnavailable, errorBody("SEARCH_UNAVAILABLE", "search unavailable"))
+				return
+			}
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			logger.FromContext(ctx).Error("scheduled task search unavailable",
+				zap.String("op", "handler.search_scheduled_tasks"),
+				zap.String("user_id", middleware.UserIDFromCtx(c)),
+				zap.Error(err))
+			c.JSON(http.StatusServiceUnavailable, errorBody("SEARCH_UNAVAILABLE", "search unavailable"))
+			return
+		}
+		logger.FromContext(ctx).Error("scheduled task search failed",
+			zap.String("op", "handler.search_scheduled_tasks"),
+			zap.String("user_id", middleware.UserIDFromCtx(c)),
+			zap.Error(err))
+		c.JSON(http.StatusInternalServerError, errorBody("INTERNAL", "search scheduled tasks failed"))
+	}
 }
 
 func (h *ScheduledTaskHandler) Update(c *gin.Context) {

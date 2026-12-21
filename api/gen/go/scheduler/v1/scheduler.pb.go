@@ -1267,6 +1267,143 @@ func (x *ListTasksResponse) GetCount() int64 {
 	return 0
 }
 
+// SearchTasks searches the actor's live task definitions by name and prompt.
+// q is raw input (2-100 runes after trimming); the Scheduler re-validates q,
+// limit and cursor. Results are ordered by (update_time DESC, task_id DESC)
+// and next_cursor is empty on the last page. A page may contain fewer than
+// limit tasks when the aggregate response-size budget is reached; next_cursor
+// continues from the last returned task. Validation failures map to
+// INVALID_SEARCH_QUERY / INVALID_SEARCH_LIMIT / INVALID_SEARCH_CURSOR; a
+// deadline or cancellation maps to SEARCH_UNAVAILABLE.
+type SearchTasksRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Actor         *Actor                 `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
+	Q             string                 `protobuf:"bytes,2,opt,name=q,proto3" json:"q,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor        string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchTasksRequest) Reset() {
+	*x = SearchTasksRequest{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchTasksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchTasksRequest) ProtoMessage() {}
+
+func (x *SearchTasksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchTasksRequest.ProtoReflect.Descriptor instead.
+func (*SearchTasksRequest) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SearchTasksRequest) GetActor() *Actor {
+	if x != nil {
+		return x.Actor
+	}
+	return nil
+}
+
+func (x *SearchTasksRequest) GetQ() string {
+	if x != nil {
+		return x.Q
+	}
+	return ""
+}
+
+func (x *SearchTasksRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *SearchTasksRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+type SearchTasksResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Tasks []*Task                `protobuf:"bytes,1,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	// Effective requested limit; tasks may be fewer when bounded by response size.
+	Limit         int32  `protobuf:"varint,2,opt,name=limit,proto3" json:"limit,omitempty"`
+	NextCursor    string `protobuf:"bytes,3,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchTasksResponse) Reset() {
+	*x = SearchTasksResponse{}
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchTasksResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchTasksResponse) ProtoMessage() {}
+
+func (x *SearchTasksResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchTasksResponse.ProtoReflect.Descriptor instead.
+func (*SearchTasksResponse) Descriptor() ([]byte, []int) {
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SearchTasksResponse) GetTasks() []*Task {
+	if x != nil {
+		return x.Tasks
+	}
+	return nil
+}
+
+func (x *SearchTasksResponse) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *SearchTasksResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
 // UpdateTaskRequest uses expected_revision for optimistic concurrency. Zero
 // keeps the legacy transactional update path (compatibility for old clients);
 // a non-zero value must equal the current revision or the RPC fails with
@@ -1283,7 +1420,7 @@ type UpdateTaskRequest struct {
 
 func (x *UpdateTaskRequest) Reset() {
 	*x = UpdateTaskRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[14]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1295,7 +1432,7 @@ func (x *UpdateTaskRequest) String() string {
 func (*UpdateTaskRequest) ProtoMessage() {}
 
 func (x *UpdateTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[14]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1308,7 +1445,7 @@ func (x *UpdateTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTaskRequest.ProtoReflect.Descriptor instead.
 func (*UpdateTaskRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{14}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *UpdateTaskRequest) GetActor() *Actor {
@@ -1348,7 +1485,7 @@ type UpdateTaskResponse struct {
 
 func (x *UpdateTaskResponse) Reset() {
 	*x = UpdateTaskResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[15]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1360,7 +1497,7 @@ func (x *UpdateTaskResponse) String() string {
 func (*UpdateTaskResponse) ProtoMessage() {}
 
 func (x *UpdateTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[15]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1373,7 +1510,7 @@ func (x *UpdateTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateTaskResponse.ProtoReflect.Descriptor instead.
 func (*UpdateTaskResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{15}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *UpdateTaskResponse) GetTask() *Task {
@@ -1394,7 +1531,7 @@ type DeleteTaskRequest struct {
 
 func (x *DeleteTaskRequest) Reset() {
 	*x = DeleteTaskRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[16]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1406,7 +1543,7 @@ func (x *DeleteTaskRequest) String() string {
 func (*DeleteTaskRequest) ProtoMessage() {}
 
 func (x *DeleteTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[16]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1419,7 +1556,7 @@ func (x *DeleteTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTaskRequest.ProtoReflect.Descriptor instead.
 func (*DeleteTaskRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{16}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DeleteTaskRequest) GetActor() *Actor {
@@ -1452,7 +1589,7 @@ type DeleteTaskResponse struct {
 
 func (x *DeleteTaskResponse) Reset() {
 	*x = DeleteTaskResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[17]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1464,7 +1601,7 @@ func (x *DeleteTaskResponse) String() string {
 func (*DeleteTaskResponse) ProtoMessage() {}
 
 func (x *DeleteTaskResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[17]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1477,7 +1614,7 @@ func (x *DeleteTaskResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTaskResponse.ProtoReflect.Descriptor instead.
 func (*DeleteTaskResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{17}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DeleteTaskResponse) GetTask() *Task {
@@ -1502,7 +1639,7 @@ type ListOccurrencesRequest struct {
 
 func (x *ListOccurrencesRequest) Reset() {
 	*x = ListOccurrencesRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1514,7 +1651,7 @@ func (x *ListOccurrencesRequest) String() string {
 func (*ListOccurrencesRequest) ProtoMessage() {}
 
 func (x *ListOccurrencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[18]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1527,7 +1664,7 @@ func (x *ListOccurrencesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOccurrencesRequest.ProtoReflect.Descriptor instead.
 func (*ListOccurrencesRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{18}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListOccurrencesRequest) GetActor() *Actor {
@@ -1590,7 +1727,7 @@ type ListOccurrencesResponse struct {
 
 func (x *ListOccurrencesResponse) Reset() {
 	*x = ListOccurrencesResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1602,7 +1739,7 @@ func (x *ListOccurrencesResponse) String() string {
 func (*ListOccurrencesResponse) ProtoMessage() {}
 
 func (x *ListOccurrencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[19]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1615,7 +1752,7 @@ func (x *ListOccurrencesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOccurrencesResponse.ProtoReflect.Descriptor instead.
 func (*ListOccurrencesResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{19}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListOccurrencesResponse) GetOccurrences() []*Occurrence {
@@ -1652,7 +1789,7 @@ type GetOccurrenceRequest struct {
 
 func (x *GetOccurrenceRequest) Reset() {
 	*x = GetOccurrenceRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1664,7 +1801,7 @@ func (x *GetOccurrenceRequest) String() string {
 func (*GetOccurrenceRequest) ProtoMessage() {}
 
 func (x *GetOccurrenceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[20]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1677,7 +1814,7 @@ func (x *GetOccurrenceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOccurrenceRequest.ProtoReflect.Descriptor instead.
 func (*GetOccurrenceRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{20}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetOccurrenceRequest) GetOccurrenceId() string {
@@ -1696,7 +1833,7 @@ type GetOccurrenceResponse struct {
 
 func (x *GetOccurrenceResponse) Reset() {
 	*x = GetOccurrenceResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[21]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1708,7 +1845,7 @@ func (x *GetOccurrenceResponse) String() string {
 func (*GetOccurrenceResponse) ProtoMessage() {}
 
 func (x *GetOccurrenceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[21]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1721,7 +1858,7 @@ func (x *GetOccurrenceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOccurrenceResponse.ProtoReflect.Descriptor instead.
 func (*GetOccurrenceResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{21}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GetOccurrenceResponse) GetOccurrence() *Occurrence {
@@ -1752,7 +1889,7 @@ type AuthorizeStartRequest struct {
 
 func (x *AuthorizeStartRequest) Reset() {
 	*x = AuthorizeStartRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[22]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1764,7 +1901,7 @@ func (x *AuthorizeStartRequest) String() string {
 func (*AuthorizeStartRequest) ProtoMessage() {}
 
 func (x *AuthorizeStartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[22]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1777,7 +1914,7 @@ func (x *AuthorizeStartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizeStartRequest.ProtoReflect.Descriptor instead.
 func (*AuthorizeStartRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{22}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AuthorizeStartRequest) GetOccurrenceId() string {
@@ -1838,7 +1975,7 @@ type AuthorizeStartResponse struct {
 
 func (x *AuthorizeStartResponse) Reset() {
 	*x = AuthorizeStartResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[23]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1850,7 +1987,7 @@ func (x *AuthorizeStartResponse) String() string {
 func (*AuthorizeStartResponse) ProtoMessage() {}
 
 func (x *AuthorizeStartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[23]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1863,7 +2000,7 @@ func (x *AuthorizeStartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorizeStartResponse.ProtoReflect.Descriptor instead.
 func (*AuthorizeStartResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{23}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AuthorizeStartResponse) GetGrant() *StartGrant {
@@ -1883,7 +2020,7 @@ type GetStartGrantRequest struct {
 
 func (x *GetStartGrantRequest) Reset() {
 	*x = GetStartGrantRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[24]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1895,7 +2032,7 @@ func (x *GetStartGrantRequest) String() string {
 func (*GetStartGrantRequest) ProtoMessage() {}
 
 func (x *GetStartGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[24]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1908,7 +2045,7 @@ func (x *GetStartGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStartGrantRequest.ProtoReflect.Descriptor instead.
 func (*GetStartGrantRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{24}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GetStartGrantRequest) GetOccurrenceId() string {
@@ -1934,7 +2071,7 @@ type GetStartGrantResponse struct {
 
 func (x *GetStartGrantResponse) Reset() {
 	*x = GetStartGrantResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[25]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1946,7 +2083,7 @@ func (x *GetStartGrantResponse) String() string {
 func (*GetStartGrantResponse) ProtoMessage() {}
 
 func (x *GetStartGrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[25]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1959,7 +2096,7 @@ func (x *GetStartGrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStartGrantResponse.ProtoReflect.Descriptor instead.
 func (*GetStartGrantResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{25}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GetStartGrantResponse) GetGrant() *StartGrant {
@@ -1982,7 +2119,7 @@ type GetResourceReferencesRequest struct {
 
 func (x *GetResourceReferencesRequest) Reset() {
 	*x = GetResourceReferencesRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[26]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1994,7 +2131,7 @@ func (x *GetResourceReferencesRequest) String() string {
 func (*GetResourceReferencesRequest) ProtoMessage() {}
 
 func (x *GetResourceReferencesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[26]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2007,7 +2144,7 @@ func (x *GetResourceReferencesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResourceReferencesRequest.ProtoReflect.Descriptor instead.
 func (*GetResourceReferencesRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{26}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetResourceReferencesRequest) GetTaskId() string {
@@ -2033,7 +2170,7 @@ type GetResourceReferencesResponse struct {
 
 func (x *GetResourceReferencesResponse) Reset() {
 	*x = GetResourceReferencesResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[27]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2045,7 +2182,7 @@ func (x *GetResourceReferencesResponse) String() string {
 func (*GetResourceReferencesResponse) ProtoMessage() {}
 
 func (x *GetResourceReferencesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[27]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2058,7 +2195,7 @@ func (x *GetResourceReferencesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResourceReferencesResponse.ProtoReflect.Descriptor instead.
 func (*GetResourceReferencesResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{27}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GetResourceReferencesResponse) GetReferenced() bool {
@@ -2083,7 +2220,7 @@ type ValidateTaskActorAndConfigRequest struct {
 
 func (x *ValidateTaskActorAndConfigRequest) Reset() {
 	*x = ValidateTaskActorAndConfigRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[28]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2095,7 +2232,7 @@ func (x *ValidateTaskActorAndConfigRequest) String() string {
 func (*ValidateTaskActorAndConfigRequest) ProtoMessage() {}
 
 func (x *ValidateTaskActorAndConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[28]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2108,7 +2245,7 @@ func (x *ValidateTaskActorAndConfigRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ValidateTaskActorAndConfigRequest.ProtoReflect.Descriptor instead.
 func (*ValidateTaskActorAndConfigRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{28}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ValidateTaskActorAndConfigRequest) GetActor() *Actor {
@@ -2142,7 +2279,7 @@ type ValidateTaskActorAndConfigResponse struct {
 
 func (x *ValidateTaskActorAndConfigResponse) Reset() {
 	*x = ValidateTaskActorAndConfigResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[29]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2154,7 +2291,7 @@ func (x *ValidateTaskActorAndConfigResponse) String() string {
 func (*ValidateTaskActorAndConfigResponse) ProtoMessage() {}
 
 func (x *ValidateTaskActorAndConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[29]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2167,7 +2304,7 @@ func (x *ValidateTaskActorAndConfigResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ValidateTaskActorAndConfigResponse.ProtoReflect.Descriptor instead.
 func (*ValidateTaskActorAndConfigResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{29}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ValidateTaskActorAndConfigResponse) GetResolvedModel() string {
@@ -2196,7 +2333,7 @@ type ValidateResourceBindingRequest struct {
 
 func (x *ValidateResourceBindingRequest) Reset() {
 	*x = ValidateResourceBindingRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[30]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2208,7 +2345,7 @@ func (x *ValidateResourceBindingRequest) String() string {
 func (*ValidateResourceBindingRequest) ProtoMessage() {}
 
 func (x *ValidateResourceBindingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[30]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2221,7 +2358,7 @@ func (x *ValidateResourceBindingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateResourceBindingRequest.ProtoReflect.Descriptor instead.
 func (*ValidateResourceBindingRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{30}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ValidateResourceBindingRequest) GetActor() *Actor {
@@ -2260,7 +2397,7 @@ type ValidateResourceBindingResponse struct {
 
 func (x *ValidateResourceBindingResponse) Reset() {
 	*x = ValidateResourceBindingResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[31]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2272,7 +2409,7 @@ func (x *ValidateResourceBindingResponse) String() string {
 func (*ValidateResourceBindingResponse) ProtoMessage() {}
 
 func (x *ValidateResourceBindingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[31]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2285,7 +2422,7 @@ func (x *ValidateResourceBindingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateResourceBindingResponse.ProtoReflect.Descriptor instead.
 func (*ValidateResourceBindingResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{31}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{33}
 }
 
 type GetResourceVersionRequest struct {
@@ -2299,7 +2436,7 @@ type GetResourceVersionRequest struct {
 
 func (x *GetResourceVersionRequest) Reset() {
 	*x = GetResourceVersionRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[32]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2311,7 +2448,7 @@ func (x *GetResourceVersionRequest) String() string {
 func (*GetResourceVersionRequest) ProtoMessage() {}
 
 func (x *GetResourceVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[32]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2324,7 +2461,7 @@ func (x *GetResourceVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResourceVersionRequest.ProtoReflect.Descriptor instead.
 func (*GetResourceVersionRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{32}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *GetResourceVersionRequest) GetActor() *Actor {
@@ -2357,7 +2494,7 @@ type GetResourceVersionResponse struct {
 
 func (x *GetResourceVersionResponse) Reset() {
 	*x = GetResourceVersionResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[33]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2369,7 +2506,7 @@ func (x *GetResourceVersionResponse) String() string {
 func (*GetResourceVersionResponse) ProtoMessage() {}
 
 func (x *GetResourceVersionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[33]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2382,7 +2519,7 @@ func (x *GetResourceVersionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResourceVersionResponse.ProtoReflect.Descriptor instead.
 func (*GetResourceVersionResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{33}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *GetResourceVersionResponse) GetVersion() *ResourceVersion {
@@ -2402,7 +2539,7 @@ type GetResourceDraftRequest struct {
 
 func (x *GetResourceDraftRequest) Reset() {
 	*x = GetResourceDraftRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[34]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2414,7 +2551,7 @@ func (x *GetResourceDraftRequest) String() string {
 func (*GetResourceDraftRequest) ProtoMessage() {}
 
 func (x *GetResourceDraftRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[34]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2427,7 +2564,7 @@ func (x *GetResourceDraftRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResourceDraftRequest.ProtoReflect.Descriptor instead.
 func (*GetResourceDraftRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{34}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GetResourceDraftRequest) GetActor() *Actor {
@@ -2455,7 +2592,7 @@ type GetResourceDraftResponse struct {
 
 func (x *GetResourceDraftResponse) Reset() {
 	*x = GetResourceDraftResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[35]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2467,7 +2604,7 @@ func (x *GetResourceDraftResponse) String() string {
 func (*GetResourceDraftResponse) ProtoMessage() {}
 
 func (x *GetResourceDraftResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[35]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2480,7 +2617,7 @@ func (x *GetResourceDraftResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResourceDraftResponse.ProtoReflect.Descriptor instead.
 func (*GetResourceDraftResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{35}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GetResourceDraftResponse) GetDraftRevision() uint64 {
@@ -2520,7 +2657,7 @@ type PublishResourceRequest struct {
 
 func (x *PublishResourceRequest) Reset() {
 	*x = PublishResourceRequest{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[36]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2532,7 +2669,7 @@ func (x *PublishResourceRequest) String() string {
 func (*PublishResourceRequest) ProtoMessage() {}
 
 func (x *PublishResourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[36]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2545,7 +2682,7 @@ func (x *PublishResourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishResourceRequest.ProtoReflect.Descriptor instead.
 func (*PublishResourceRequest) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{36}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *PublishResourceRequest) GetActor() *Actor {
@@ -2588,7 +2725,7 @@ type PublishResourceResponse struct {
 
 func (x *PublishResourceResponse) Reset() {
 	*x = PublishResourceResponse{}
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[37]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2600,7 +2737,7 @@ func (x *PublishResourceResponse) String() string {
 func (*PublishResourceResponse) ProtoMessage() {}
 
 func (x *PublishResourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_scheduler_v1_scheduler_proto_msgTypes[37]
+	mi := &file_scheduler_v1_scheduler_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2613,7 +2750,7 @@ func (x *PublishResourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishResourceResponse.ProtoReflect.Descriptor instead.
 func (*PublishResourceResponse) Descriptor() ([]byte, []int) {
-	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{37}
+	return file_scheduler_v1_scheduler_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *PublishResourceResponse) GetResourceRevision() uint64 {
@@ -2759,7 +2896,17 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\x05tasks\x18\x01 \x03(\v2\x1b.blowball.scheduler.v1.TaskR\x05tasks\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
 	"nextCursor\x12\x14\n" +
-	"\x05count\x18\x03 \x01(\x03R\x05count\"\xc8\x01\n" +
+	"\x05count\x18\x03 \x01(\x03R\x05count\"\x84\x01\n" +
+	"\x12SearchTasksRequest\x122\n" +
+	"\x05actor\x18\x01 \x01(\v2\x1c.blowball.scheduler.v1.ActorR\x05actor\x12\f\n" +
+	"\x01q\x18\x02 \x01(\tR\x01q\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x04 \x01(\tR\x06cursor\"\x7f\n" +
+	"\x13SearchTasksResponse\x121\n" +
+	"\x05tasks\x18\x01 \x03(\v2\x1b.blowball.scheduler.v1.TaskR\x05tasks\x12\x14\n" +
+	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x1f\n" +
+	"\vnext_cursor\x18\x03 \x01(\tR\n" +
+	"nextCursor\"\xc8\x01\n" +
 	"\x11UpdateTaskRequest\x122\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1c.blowball.scheduler.v1.ActorR\x05actor\x12\x17\n" +
 	"\atask_id\x18\x02 \x01(\tR\x06taskId\x129\n" +
@@ -2864,12 +3011,13 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\fScheduleType\x12\x1d\n" +
 	"\x19SCHEDULE_TYPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10SCHEDULE_TYPE_AT\x10\x01\x12\x16\n" +
-	"\x12SCHEDULE_TYPE_CRON\x10\x022\xb3\b\n" +
+	"\x12SCHEDULE_TYPE_CRON\x10\x022\x99\t\n" +
 	"\x10SchedulerService\x12a\n" +
 	"\n" +
 	"CreateTask\x12(.blowball.scheduler.v1.CreateTaskRequest\x1a).blowball.scheduler.v1.CreateTaskResponse\x12X\n" +
 	"\aGetTask\x12%.blowball.scheduler.v1.GetTaskRequest\x1a&.blowball.scheduler.v1.GetTaskResponse\x12^\n" +
-	"\tListTasks\x12'.blowball.scheduler.v1.ListTasksRequest\x1a(.blowball.scheduler.v1.ListTasksResponse\x12a\n" +
+	"\tListTasks\x12'.blowball.scheduler.v1.ListTasksRequest\x1a(.blowball.scheduler.v1.ListTasksResponse\x12d\n" +
+	"\vSearchTasks\x12).blowball.scheduler.v1.SearchTasksRequest\x1a*.blowball.scheduler.v1.SearchTasksResponse\x12a\n" +
 	"\n" +
 	"UpdateTask\x12(.blowball.scheduler.v1.UpdateTaskRequest\x1a).blowball.scheduler.v1.UpdateTaskResponse\x12a\n" +
 	"\n" +
@@ -2899,7 +3047,7 @@ func file_scheduler_v1_scheduler_proto_rawDescGZIP() []byte {
 }
 
 var file_scheduler_v1_scheduler_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_scheduler_v1_scheduler_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_scheduler_v1_scheduler_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_scheduler_v1_scheduler_proto_goTypes = []any{
 	(SessionSource)(0),                         // 0: blowball.scheduler.v1.SessionSource
 	(ScheduleType)(0),                          // 1: blowball.scheduler.v1.ScheduleType
@@ -2917,48 +3065,50 @@ var file_scheduler_v1_scheduler_proto_goTypes = []any{
 	(*GetTaskResponse)(nil),                    // 13: blowball.scheduler.v1.GetTaskResponse
 	(*ListTasksRequest)(nil),                   // 14: blowball.scheduler.v1.ListTasksRequest
 	(*ListTasksResponse)(nil),                  // 15: blowball.scheduler.v1.ListTasksResponse
-	(*UpdateTaskRequest)(nil),                  // 16: blowball.scheduler.v1.UpdateTaskRequest
-	(*UpdateTaskResponse)(nil),                 // 17: blowball.scheduler.v1.UpdateTaskResponse
-	(*DeleteTaskRequest)(nil),                  // 18: blowball.scheduler.v1.DeleteTaskRequest
-	(*DeleteTaskResponse)(nil),                 // 19: blowball.scheduler.v1.DeleteTaskResponse
-	(*ListOccurrencesRequest)(nil),             // 20: blowball.scheduler.v1.ListOccurrencesRequest
-	(*ListOccurrencesResponse)(nil),            // 21: blowball.scheduler.v1.ListOccurrencesResponse
-	(*GetOccurrenceRequest)(nil),               // 22: blowball.scheduler.v1.GetOccurrenceRequest
-	(*GetOccurrenceResponse)(nil),              // 23: blowball.scheduler.v1.GetOccurrenceResponse
-	(*AuthorizeStartRequest)(nil),              // 24: blowball.scheduler.v1.AuthorizeStartRequest
-	(*AuthorizeStartResponse)(nil),             // 25: blowball.scheduler.v1.AuthorizeStartResponse
-	(*GetStartGrantRequest)(nil),               // 26: blowball.scheduler.v1.GetStartGrantRequest
-	(*GetStartGrantResponse)(nil),              // 27: blowball.scheduler.v1.GetStartGrantResponse
-	(*GetResourceReferencesRequest)(nil),       // 28: blowball.scheduler.v1.GetResourceReferencesRequest
-	(*GetResourceReferencesResponse)(nil),      // 29: blowball.scheduler.v1.GetResourceReferencesResponse
-	(*ValidateTaskActorAndConfigRequest)(nil),  // 30: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest
-	(*ValidateTaskActorAndConfigResponse)(nil), // 31: blowball.scheduler.v1.ValidateTaskActorAndConfigResponse
-	(*ValidateResourceBindingRequest)(nil),     // 32: blowball.scheduler.v1.ValidateResourceBindingRequest
-	(*ValidateResourceBindingResponse)(nil),    // 33: blowball.scheduler.v1.ValidateResourceBindingResponse
-	(*GetResourceVersionRequest)(nil),          // 34: blowball.scheduler.v1.GetResourceVersionRequest
-	(*GetResourceVersionResponse)(nil),         // 35: blowball.scheduler.v1.GetResourceVersionResponse
-	(*GetResourceDraftRequest)(nil),            // 36: blowball.scheduler.v1.GetResourceDraftRequest
-	(*GetResourceDraftResponse)(nil),           // 37: blowball.scheduler.v1.GetResourceDraftResponse
-	(*PublishResourceRequest)(nil),             // 38: blowball.scheduler.v1.PublishResourceRequest
-	(*PublishResourceResponse)(nil),            // 39: blowball.scheduler.v1.PublishResourceResponse
-	(*timestamppb.Timestamp)(nil),              // 40: google.protobuf.Timestamp
+	(*SearchTasksRequest)(nil),                 // 16: blowball.scheduler.v1.SearchTasksRequest
+	(*SearchTasksResponse)(nil),                // 17: blowball.scheduler.v1.SearchTasksResponse
+	(*UpdateTaskRequest)(nil),                  // 18: blowball.scheduler.v1.UpdateTaskRequest
+	(*UpdateTaskResponse)(nil),                 // 19: blowball.scheduler.v1.UpdateTaskResponse
+	(*DeleteTaskRequest)(nil),                  // 20: blowball.scheduler.v1.DeleteTaskRequest
+	(*DeleteTaskResponse)(nil),                 // 21: blowball.scheduler.v1.DeleteTaskResponse
+	(*ListOccurrencesRequest)(nil),             // 22: blowball.scheduler.v1.ListOccurrencesRequest
+	(*ListOccurrencesResponse)(nil),            // 23: blowball.scheduler.v1.ListOccurrencesResponse
+	(*GetOccurrenceRequest)(nil),               // 24: blowball.scheduler.v1.GetOccurrenceRequest
+	(*GetOccurrenceResponse)(nil),              // 25: blowball.scheduler.v1.GetOccurrenceResponse
+	(*AuthorizeStartRequest)(nil),              // 26: blowball.scheduler.v1.AuthorizeStartRequest
+	(*AuthorizeStartResponse)(nil),             // 27: blowball.scheduler.v1.AuthorizeStartResponse
+	(*GetStartGrantRequest)(nil),               // 28: blowball.scheduler.v1.GetStartGrantRequest
+	(*GetStartGrantResponse)(nil),              // 29: blowball.scheduler.v1.GetStartGrantResponse
+	(*GetResourceReferencesRequest)(nil),       // 30: blowball.scheduler.v1.GetResourceReferencesRequest
+	(*GetResourceReferencesResponse)(nil),      // 31: blowball.scheduler.v1.GetResourceReferencesResponse
+	(*ValidateTaskActorAndConfigRequest)(nil),  // 32: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest
+	(*ValidateTaskActorAndConfigResponse)(nil), // 33: blowball.scheduler.v1.ValidateTaskActorAndConfigResponse
+	(*ValidateResourceBindingRequest)(nil),     // 34: blowball.scheduler.v1.ValidateResourceBindingRequest
+	(*ValidateResourceBindingResponse)(nil),    // 35: blowball.scheduler.v1.ValidateResourceBindingResponse
+	(*GetResourceVersionRequest)(nil),          // 36: blowball.scheduler.v1.GetResourceVersionRequest
+	(*GetResourceVersionResponse)(nil),         // 37: blowball.scheduler.v1.GetResourceVersionResponse
+	(*GetResourceDraftRequest)(nil),            // 38: blowball.scheduler.v1.GetResourceDraftRequest
+	(*GetResourceDraftResponse)(nil),           // 39: blowball.scheduler.v1.GetResourceDraftResponse
+	(*PublishResourceRequest)(nil),             // 40: blowball.scheduler.v1.PublishResourceRequest
+	(*PublishResourceResponse)(nil),            // 41: blowball.scheduler.v1.PublishResourceResponse
+	(*timestamppb.Timestamp)(nil),              // 42: google.protobuf.Timestamp
 }
 var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
 	1,  // 0: blowball.scheduler.v1.Schedule.type:type_name -> blowball.scheduler.v1.ScheduleType
 	3,  // 1: blowball.scheduler.v1.TaskConfig.schedule:type_name -> blowball.scheduler.v1.Schedule
 	4,  // 2: blowball.scheduler.v1.Task.config:type_name -> blowball.scheduler.v1.TaskConfig
-	40, // 3: blowball.scheduler.v1.Task.next_run_at:type_name -> google.protobuf.Timestamp
-	40, // 4: blowball.scheduler.v1.Task.create_time:type_name -> google.protobuf.Timestamp
-	40, // 5: blowball.scheduler.v1.Task.update_time:type_name -> google.protobuf.Timestamp
-	40, // 6: blowball.scheduler.v1.Occurrence.scheduled_for:type_name -> google.protobuf.Timestamp
+	42, // 3: blowball.scheduler.v1.Task.next_run_at:type_name -> google.protobuf.Timestamp
+	42, // 4: blowball.scheduler.v1.Task.create_time:type_name -> google.protobuf.Timestamp
+	42, // 5: blowball.scheduler.v1.Task.update_time:type_name -> google.protobuf.Timestamp
+	42, // 6: blowball.scheduler.v1.Occurrence.scheduled_for:type_name -> google.protobuf.Timestamp
 	0,  // 7: blowball.scheduler.v1.Occurrence.session_source:type_name -> blowball.scheduler.v1.SessionSource
-	40, // 8: blowball.scheduler.v1.Occurrence.started_at:type_name -> google.protobuf.Timestamp
-	40, // 9: blowball.scheduler.v1.Occurrence.finished_at:type_name -> google.protobuf.Timestamp
-	40, // 10: blowball.scheduler.v1.Occurrence.update_time:type_name -> google.protobuf.Timestamp
-	40, // 11: blowball.scheduler.v1.Occurrence.create_time:type_name -> google.protobuf.Timestamp
-	40, // 12: blowball.scheduler.v1.StartGrant.started_at:type_name -> google.protobuf.Timestamp
-	40, // 13: blowball.scheduler.v1.StartGrant.deadline:type_name -> google.protobuf.Timestamp
-	40, // 14: blowball.scheduler.v1.ResourceVersion.create_time:type_name -> google.protobuf.Timestamp
+	42, // 8: blowball.scheduler.v1.Occurrence.started_at:type_name -> google.protobuf.Timestamp
+	42, // 9: blowball.scheduler.v1.Occurrence.finished_at:type_name -> google.protobuf.Timestamp
+	42, // 10: blowball.scheduler.v1.Occurrence.update_time:type_name -> google.protobuf.Timestamp
+	42, // 11: blowball.scheduler.v1.Occurrence.create_time:type_name -> google.protobuf.Timestamp
+	42, // 12: blowball.scheduler.v1.StartGrant.started_at:type_name -> google.protobuf.Timestamp
+	42, // 13: blowball.scheduler.v1.StartGrant.deadline:type_name -> google.protobuf.Timestamp
+	42, // 14: blowball.scheduler.v1.ResourceVersion.create_time:type_name -> google.protobuf.Timestamp
 	8,  // 15: blowball.scheduler.v1.ResourceVersion.files:type_name -> blowball.scheduler.v1.ResourceFile
 	2,  // 16: blowball.scheduler.v1.CreateTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
 	4,  // 17: blowball.scheduler.v1.CreateTaskRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
@@ -2966,64 +3116,68 @@ var file_scheduler_v1_scheduler_proto_depIdxs = []int32{
 	2,  // 19: blowball.scheduler.v1.GetTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
 	5,  // 20: blowball.scheduler.v1.GetTaskResponse.task:type_name -> blowball.scheduler.v1.Task
 	2,  // 21: blowball.scheduler.v1.ListTasksRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	40, // 22: blowball.scheduler.v1.ListTasksRequest.start_time:type_name -> google.protobuf.Timestamp
-	40, // 23: blowball.scheduler.v1.ListTasksRequest.end_time:type_name -> google.protobuf.Timestamp
+	42, // 22: blowball.scheduler.v1.ListTasksRequest.start_time:type_name -> google.protobuf.Timestamp
+	42, // 23: blowball.scheduler.v1.ListTasksRequest.end_time:type_name -> google.protobuf.Timestamp
 	5,  // 24: blowball.scheduler.v1.ListTasksResponse.tasks:type_name -> blowball.scheduler.v1.Task
-	2,  // 25: blowball.scheduler.v1.UpdateTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	4,  // 26: blowball.scheduler.v1.UpdateTaskRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
-	5,  // 27: blowball.scheduler.v1.UpdateTaskResponse.task:type_name -> blowball.scheduler.v1.Task
-	2,  // 28: blowball.scheduler.v1.DeleteTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	5,  // 29: blowball.scheduler.v1.DeleteTaskResponse.task:type_name -> blowball.scheduler.v1.Task
-	2,  // 30: blowball.scheduler.v1.ListOccurrencesRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	40, // 31: blowball.scheduler.v1.ListOccurrencesRequest.start_time:type_name -> google.protobuf.Timestamp
-	40, // 32: blowball.scheduler.v1.ListOccurrencesRequest.end_time:type_name -> google.protobuf.Timestamp
-	6,  // 33: blowball.scheduler.v1.ListOccurrencesResponse.occurrences:type_name -> blowball.scheduler.v1.Occurrence
-	6,  // 34: blowball.scheduler.v1.GetOccurrenceResponse.occurrence:type_name -> blowball.scheduler.v1.Occurrence
-	7,  // 35: blowball.scheduler.v1.AuthorizeStartResponse.grant:type_name -> blowball.scheduler.v1.StartGrant
-	7,  // 36: blowball.scheduler.v1.GetStartGrantResponse.grant:type_name -> blowball.scheduler.v1.StartGrant
-	2,  // 37: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	4,  // 38: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
-	2,  // 39: blowball.scheduler.v1.ValidateResourceBindingRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	2,  // 40: blowball.scheduler.v1.GetResourceVersionRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	9,  // 41: blowball.scheduler.v1.GetResourceVersionResponse.version:type_name -> blowball.scheduler.v1.ResourceVersion
-	2,  // 42: blowball.scheduler.v1.GetResourceDraftRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	8,  // 43: blowball.scheduler.v1.GetResourceDraftResponse.files:type_name -> blowball.scheduler.v1.ResourceFile
-	2,  // 44: blowball.scheduler.v1.PublishResourceRequest.actor:type_name -> blowball.scheduler.v1.Actor
-	10, // 45: blowball.scheduler.v1.SchedulerService.CreateTask:input_type -> blowball.scheduler.v1.CreateTaskRequest
-	12, // 46: blowball.scheduler.v1.SchedulerService.GetTask:input_type -> blowball.scheduler.v1.GetTaskRequest
-	14, // 47: blowball.scheduler.v1.SchedulerService.ListTasks:input_type -> blowball.scheduler.v1.ListTasksRequest
-	16, // 48: blowball.scheduler.v1.SchedulerService.UpdateTask:input_type -> blowball.scheduler.v1.UpdateTaskRequest
-	18, // 49: blowball.scheduler.v1.SchedulerService.DeleteTask:input_type -> blowball.scheduler.v1.DeleteTaskRequest
-	20, // 50: blowball.scheduler.v1.SchedulerService.ListOccurrences:input_type -> blowball.scheduler.v1.ListOccurrencesRequest
-	22, // 51: blowball.scheduler.v1.SchedulerService.GetOccurrence:input_type -> blowball.scheduler.v1.GetOccurrenceRequest
-	24, // 52: blowball.scheduler.v1.SchedulerService.AuthorizeStart:input_type -> blowball.scheduler.v1.AuthorizeStartRequest
-	26, // 53: blowball.scheduler.v1.SchedulerService.GetStartGrant:input_type -> blowball.scheduler.v1.GetStartGrantRequest
-	28, // 54: blowball.scheduler.v1.SchedulerService.GetResourceReferences:input_type -> blowball.scheduler.v1.GetResourceReferencesRequest
-	30, // 55: blowball.scheduler.v1.SchedulerControlService.ValidateTaskActorAndConfig:input_type -> blowball.scheduler.v1.ValidateTaskActorAndConfigRequest
-	32, // 56: blowball.scheduler.v1.SchedulerControlService.ValidateResourceBinding:input_type -> blowball.scheduler.v1.ValidateResourceBindingRequest
-	34, // 57: blowball.scheduler.v1.SchedulerControlService.GetResourceVersion:input_type -> blowball.scheduler.v1.GetResourceVersionRequest
-	36, // 58: blowball.scheduler.v1.SchedulerControlService.GetResourceDraft:input_type -> blowball.scheduler.v1.GetResourceDraftRequest
-	38, // 59: blowball.scheduler.v1.SchedulerControlService.PublishResource:input_type -> blowball.scheduler.v1.PublishResourceRequest
-	11, // 60: blowball.scheduler.v1.SchedulerService.CreateTask:output_type -> blowball.scheduler.v1.CreateTaskResponse
-	13, // 61: blowball.scheduler.v1.SchedulerService.GetTask:output_type -> blowball.scheduler.v1.GetTaskResponse
-	15, // 62: blowball.scheduler.v1.SchedulerService.ListTasks:output_type -> blowball.scheduler.v1.ListTasksResponse
-	17, // 63: blowball.scheduler.v1.SchedulerService.UpdateTask:output_type -> blowball.scheduler.v1.UpdateTaskResponse
-	19, // 64: blowball.scheduler.v1.SchedulerService.DeleteTask:output_type -> blowball.scheduler.v1.DeleteTaskResponse
-	21, // 65: blowball.scheduler.v1.SchedulerService.ListOccurrences:output_type -> blowball.scheduler.v1.ListOccurrencesResponse
-	23, // 66: blowball.scheduler.v1.SchedulerService.GetOccurrence:output_type -> blowball.scheduler.v1.GetOccurrenceResponse
-	25, // 67: blowball.scheduler.v1.SchedulerService.AuthorizeStart:output_type -> blowball.scheduler.v1.AuthorizeStartResponse
-	27, // 68: blowball.scheduler.v1.SchedulerService.GetStartGrant:output_type -> blowball.scheduler.v1.GetStartGrantResponse
-	29, // 69: blowball.scheduler.v1.SchedulerService.GetResourceReferences:output_type -> blowball.scheduler.v1.GetResourceReferencesResponse
-	31, // 70: blowball.scheduler.v1.SchedulerControlService.ValidateTaskActorAndConfig:output_type -> blowball.scheduler.v1.ValidateTaskActorAndConfigResponse
-	33, // 71: blowball.scheduler.v1.SchedulerControlService.ValidateResourceBinding:output_type -> blowball.scheduler.v1.ValidateResourceBindingResponse
-	35, // 72: blowball.scheduler.v1.SchedulerControlService.GetResourceVersion:output_type -> blowball.scheduler.v1.GetResourceVersionResponse
-	37, // 73: blowball.scheduler.v1.SchedulerControlService.GetResourceDraft:output_type -> blowball.scheduler.v1.GetResourceDraftResponse
-	39, // 74: blowball.scheduler.v1.SchedulerControlService.PublishResource:output_type -> blowball.scheduler.v1.PublishResourceResponse
-	60, // [60:75] is the sub-list for method output_type
-	45, // [45:60] is the sub-list for method input_type
-	45, // [45:45] is the sub-list for extension type_name
-	45, // [45:45] is the sub-list for extension extendee
-	0,  // [0:45] is the sub-list for field type_name
+	2,  // 25: blowball.scheduler.v1.SearchTasksRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	5,  // 26: blowball.scheduler.v1.SearchTasksResponse.tasks:type_name -> blowball.scheduler.v1.Task
+	2,  // 27: blowball.scheduler.v1.UpdateTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	4,  // 28: blowball.scheduler.v1.UpdateTaskRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
+	5,  // 29: blowball.scheduler.v1.UpdateTaskResponse.task:type_name -> blowball.scheduler.v1.Task
+	2,  // 30: blowball.scheduler.v1.DeleteTaskRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	5,  // 31: blowball.scheduler.v1.DeleteTaskResponse.task:type_name -> blowball.scheduler.v1.Task
+	2,  // 32: blowball.scheduler.v1.ListOccurrencesRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	42, // 33: blowball.scheduler.v1.ListOccurrencesRequest.start_time:type_name -> google.protobuf.Timestamp
+	42, // 34: blowball.scheduler.v1.ListOccurrencesRequest.end_time:type_name -> google.protobuf.Timestamp
+	6,  // 35: blowball.scheduler.v1.ListOccurrencesResponse.occurrences:type_name -> blowball.scheduler.v1.Occurrence
+	6,  // 36: blowball.scheduler.v1.GetOccurrenceResponse.occurrence:type_name -> blowball.scheduler.v1.Occurrence
+	7,  // 37: blowball.scheduler.v1.AuthorizeStartResponse.grant:type_name -> blowball.scheduler.v1.StartGrant
+	7,  // 38: blowball.scheduler.v1.GetStartGrantResponse.grant:type_name -> blowball.scheduler.v1.StartGrant
+	2,  // 39: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	4,  // 40: blowball.scheduler.v1.ValidateTaskActorAndConfigRequest.config:type_name -> blowball.scheduler.v1.TaskConfig
+	2,  // 41: blowball.scheduler.v1.ValidateResourceBindingRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	2,  // 42: blowball.scheduler.v1.GetResourceVersionRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	9,  // 43: blowball.scheduler.v1.GetResourceVersionResponse.version:type_name -> blowball.scheduler.v1.ResourceVersion
+	2,  // 44: blowball.scheduler.v1.GetResourceDraftRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	8,  // 45: blowball.scheduler.v1.GetResourceDraftResponse.files:type_name -> blowball.scheduler.v1.ResourceFile
+	2,  // 46: blowball.scheduler.v1.PublishResourceRequest.actor:type_name -> blowball.scheduler.v1.Actor
+	10, // 47: blowball.scheduler.v1.SchedulerService.CreateTask:input_type -> blowball.scheduler.v1.CreateTaskRequest
+	12, // 48: blowball.scheduler.v1.SchedulerService.GetTask:input_type -> blowball.scheduler.v1.GetTaskRequest
+	14, // 49: blowball.scheduler.v1.SchedulerService.ListTasks:input_type -> blowball.scheduler.v1.ListTasksRequest
+	16, // 50: blowball.scheduler.v1.SchedulerService.SearchTasks:input_type -> blowball.scheduler.v1.SearchTasksRequest
+	18, // 51: blowball.scheduler.v1.SchedulerService.UpdateTask:input_type -> blowball.scheduler.v1.UpdateTaskRequest
+	20, // 52: blowball.scheduler.v1.SchedulerService.DeleteTask:input_type -> blowball.scheduler.v1.DeleteTaskRequest
+	22, // 53: blowball.scheduler.v1.SchedulerService.ListOccurrences:input_type -> blowball.scheduler.v1.ListOccurrencesRequest
+	24, // 54: blowball.scheduler.v1.SchedulerService.GetOccurrence:input_type -> blowball.scheduler.v1.GetOccurrenceRequest
+	26, // 55: blowball.scheduler.v1.SchedulerService.AuthorizeStart:input_type -> blowball.scheduler.v1.AuthorizeStartRequest
+	28, // 56: blowball.scheduler.v1.SchedulerService.GetStartGrant:input_type -> blowball.scheduler.v1.GetStartGrantRequest
+	30, // 57: blowball.scheduler.v1.SchedulerService.GetResourceReferences:input_type -> blowball.scheduler.v1.GetResourceReferencesRequest
+	32, // 58: blowball.scheduler.v1.SchedulerControlService.ValidateTaskActorAndConfig:input_type -> blowball.scheduler.v1.ValidateTaskActorAndConfigRequest
+	34, // 59: blowball.scheduler.v1.SchedulerControlService.ValidateResourceBinding:input_type -> blowball.scheduler.v1.ValidateResourceBindingRequest
+	36, // 60: blowball.scheduler.v1.SchedulerControlService.GetResourceVersion:input_type -> blowball.scheduler.v1.GetResourceVersionRequest
+	38, // 61: blowball.scheduler.v1.SchedulerControlService.GetResourceDraft:input_type -> blowball.scheduler.v1.GetResourceDraftRequest
+	40, // 62: blowball.scheduler.v1.SchedulerControlService.PublishResource:input_type -> blowball.scheduler.v1.PublishResourceRequest
+	11, // 63: blowball.scheduler.v1.SchedulerService.CreateTask:output_type -> blowball.scheduler.v1.CreateTaskResponse
+	13, // 64: blowball.scheduler.v1.SchedulerService.GetTask:output_type -> blowball.scheduler.v1.GetTaskResponse
+	15, // 65: blowball.scheduler.v1.SchedulerService.ListTasks:output_type -> blowball.scheduler.v1.ListTasksResponse
+	17, // 66: blowball.scheduler.v1.SchedulerService.SearchTasks:output_type -> blowball.scheduler.v1.SearchTasksResponse
+	19, // 67: blowball.scheduler.v1.SchedulerService.UpdateTask:output_type -> blowball.scheduler.v1.UpdateTaskResponse
+	21, // 68: blowball.scheduler.v1.SchedulerService.DeleteTask:output_type -> blowball.scheduler.v1.DeleteTaskResponse
+	23, // 69: blowball.scheduler.v1.SchedulerService.ListOccurrences:output_type -> blowball.scheduler.v1.ListOccurrencesResponse
+	25, // 70: blowball.scheduler.v1.SchedulerService.GetOccurrence:output_type -> blowball.scheduler.v1.GetOccurrenceResponse
+	27, // 71: blowball.scheduler.v1.SchedulerService.AuthorizeStart:output_type -> blowball.scheduler.v1.AuthorizeStartResponse
+	29, // 72: blowball.scheduler.v1.SchedulerService.GetStartGrant:output_type -> blowball.scheduler.v1.GetStartGrantResponse
+	31, // 73: blowball.scheduler.v1.SchedulerService.GetResourceReferences:output_type -> blowball.scheduler.v1.GetResourceReferencesResponse
+	33, // 74: blowball.scheduler.v1.SchedulerControlService.ValidateTaskActorAndConfig:output_type -> blowball.scheduler.v1.ValidateTaskActorAndConfigResponse
+	35, // 75: blowball.scheduler.v1.SchedulerControlService.ValidateResourceBinding:output_type -> blowball.scheduler.v1.ValidateResourceBindingResponse
+	37, // 76: blowball.scheduler.v1.SchedulerControlService.GetResourceVersion:output_type -> blowball.scheduler.v1.GetResourceVersionResponse
+	39, // 77: blowball.scheduler.v1.SchedulerControlService.GetResourceDraft:output_type -> blowball.scheduler.v1.GetResourceDraftResponse
+	41, // 78: blowball.scheduler.v1.SchedulerControlService.PublishResource:output_type -> blowball.scheduler.v1.PublishResourceResponse
+	63, // [63:79] is the sub-list for method output_type
+	47, // [47:63] is the sub-list for method input_type
+	47, // [47:47] is the sub-list for extension type_name
+	47, // [47:47] is the sub-list for extension extendee
+	0,  // [0:47] is the sub-list for field type_name
 }
 
 func init() { file_scheduler_v1_scheduler_proto_init() }
@@ -3037,7 +3191,7 @@ func file_scheduler_v1_scheduler_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_scheduler_v1_scheduler_proto_rawDesc), len(file_scheduler_v1_scheduler_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   38,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

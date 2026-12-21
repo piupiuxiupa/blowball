@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lush/blowball/pkg/cursor"
 	"github.com/lush/blowball/pkg/logger"
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/store/mysql"
@@ -31,6 +32,7 @@ type ScheduledSessionStore interface {
 	CreateScheduledSession(ctx context.Context, sess model.Session) (*model.Session, error)
 	GetScheduledSessionByID(ctx context.Context, sessionID string) (*model.Session, error)
 	ListScheduledSessions(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]mysql.SessionWithTitle, int64, error)
+	SearchScheduledSessions(ctx context.Context, userID string, params model.ScheduledSessionSearchParams) ([]model.ScheduledSessionSearchResult, string, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 	ListMessagesPaged(ctx context.Context, sessionID, cursorStr string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
 	ListToolCalls(ctx context.Context, sessionID string) ([]model.ToolCall, error)
@@ -151,6 +153,58 @@ func (s *ScheduledSessions) List(ctx context.Context, userID, taskID string, fil
 		})
 	}
 	return out, count, nil
+}
+
+// Search validates the scope/query/cursor inputs, then runs one source-bound
+// scheduled title or content search with the fixed storage deadline. It never
+// reads Redis and never falls back to the ordinary session tables.
+func (s *ScheduledSessions) Search(ctx context.Context, userID string, request model.ScheduledSessionSearchRequest) (model.ScheduledSessionSearchResponse, error) {
+	query, err := model.NormalizeScheduledSearchQuery(request.Query)
+	if err != nil {
+		return model.ScheduledSessionSearchResponse{}, err
+	}
+	scope, err := model.NormalizeScheduledSessionSearchScope(request.Scope)
+	if err != nil {
+		return model.ScheduledSessionSearchResponse{}, err
+	}
+	limit, err := model.NormalizeScheduledSearchLimit(request.Limit)
+	if err != nil {
+		return model.ScheduledSessionSearchResponse{}, err
+	}
+	taskID := model.NormalizeScheduledSessionSearchTaskID(request.TaskID)
+	decoded, err := cursor.DecodeScheduledSessionSearch(request.Cursor, query, string(scope), taskID)
+	if err != nil {
+		return model.ScheduledSessionSearchResponse{}, err
+	}
+
+	params := model.ScheduledSessionSearchParams{
+		Query: query, Scope: scope, TaskID: taskID, Limit: limit,
+	}
+	if request.Cursor != "" {
+		params.AfterUpdateTime = decoded.UpdateTime
+		params.AfterSessionID = decoded.SessionID
+	}
+
+	searchCtx, cancel := context.WithTimeout(ctx, model.ScheduledSearchTimeout)
+	defer cancel()
+	rows, next, err := s.store.SearchScheduledSessions(searchCtx, userID, params)
+	if err == nil && searchCtx.Err() != nil {
+		err = searchCtx.Err()
+	}
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
+			return model.ScheduledSessionSearchResponse{}, fmt.Errorf("%w: %w", model.ErrScheduledSearchUnavailable, err)
+		}
+		return model.ScheduledSessionSearchResponse{}, fmt.Errorf("scheduled_session.search: %w", err)
+	}
+	if rows == nil {
+		rows = make([]model.ScheduledSessionSearchResult, 0)
+	}
+	return model.ScheduledSessionSearchResponse{
+		Sessions:   rows,
+		Limit:      limit,
+		NextCursor: next,
+	}, nil
 }
 
 // SessionExists reports whether a scheduled session row still exists (the

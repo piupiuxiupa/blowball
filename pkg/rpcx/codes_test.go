@@ -25,6 +25,10 @@ func TestErrorRoundTripPreservesDomainCode(t *testing.T) {
 		{CodeResourceReadOnly, codes.FailedPrecondition},
 		{CodePermissionDenied, codes.PermissionDenied},
 		{CodeUnavailable, codes.Unavailable},
+		{CodeSearchUnavailable, codes.Unavailable},
+		{CodeInvalidSearchQuery, codes.InvalidArgument},
+		{CodeInvalidSearchLimit, codes.InvalidArgument},
+		{CodeInvalidSearchCursor, codes.InvalidArgument},
 		{CodeResourceLimit, codes.ResourceExhausted},
 	}
 	for _, tc := range cases {
@@ -69,6 +73,9 @@ func TestHTTPStatusMapping(t *testing.T) {
 	}{
 		{CodeInvalidArgument, 400},
 		{CodeInvalidModel, 400},
+		{CodeInvalidSearchQuery, 400},
+		{CodeInvalidSearchLimit, 400},
+		{CodeInvalidSearchCursor, 400},
 		{"INVALID_TIME_FIELD", 400},
 		{"INVALID_TIME_RANGE", 400},
 		{CodeUnauthenticated, 401},
@@ -78,6 +85,7 @@ func TestHTTPStatusMapping(t *testing.T) {
 		{CodeExecutionUncertain, 409},
 		{CodeResourceLimit, 429},
 		{CodeUnavailable, 503},
+		{CodeSearchUnavailable, 503},
 	}
 	for _, tc := range cases {
 		got, code, _ := HTTPStatus(Errorf(tc.code, "x"))

@@ -51,6 +51,10 @@ const (
 	CodeUserUnavailable     = "USER_UNAVAILABLE"
 	CodeStartRejected       = "START_REJECTED"
 	CodeExecutionInProgress = "EXECUTION_IN_PROGRESS"
+	CodeInvalidSearchQuery  = "INVALID_SEARCH_QUERY"
+	CodeInvalidSearchLimit  = "INVALID_SEARCH_LIMIT"
+	CodeInvalidSearchCursor = "INVALID_SEARCH_CURSOR"
+	CodeSearchUnavailable   = "SEARCH_UNAVAILABLE"
 )
 
 // Error is a domain error that survives the gRPC wire. Detail is the
@@ -89,7 +93,8 @@ func AsError(err error) (*Error, bool) {
 func grpcCode(code string) codes.Code {
 	switch code {
 	case CodeInvalidArgument, CodeInvalidModel, CodeInvalidEffort,
-		CodeInvalidTimeField, CodeInvalidTimeRange:
+		CodeInvalidTimeField, CodeInvalidTimeRange,
+		CodeInvalidSearchQuery, CodeInvalidSearchLimit, CodeInvalidSearchCursor:
 		return codes.InvalidArgument
 	case CodeNotFound:
 		return codes.NotFound
@@ -102,7 +107,7 @@ func grpcCode(code string) codes.Code {
 		return codes.Unauthenticated
 	case CodePermissionDenied:
 		return codes.PermissionDenied
-	case CodeUnavailable:
+	case CodeUnavailable, CodeSearchUnavailable:
 		return codes.Unavailable
 	case CodeDeadlineExceeded:
 		return codes.DeadlineExceeded
@@ -192,7 +197,9 @@ func isDomainCode(v string) bool {
 		CodeResourceExhausted, CodeSessionPolicy, CodeExecutionUncertain,
 		CodeResourceConflict, CodeResourceReadOnly, CodeResourceLimit,
 		CodeInvalidModel, CodeInvalidEffort, CodeTaskOverlap, CodeSessionBusy,
-		CodeUserUnavailable, CodeStartRejected, CodeExecutionInProgress:
+		CodeUserUnavailable, CodeStartRejected, CodeExecutionInProgress,
+		CodeInvalidSearchQuery, CodeInvalidSearchLimit, CodeInvalidSearchCursor,
+		CodeSearchUnavailable:
 		return true
 	default:
 		return false
@@ -211,7 +218,8 @@ func HTTPStatus(err error) (statusCode int, code string, message string) {
 	}
 	switch de.Code {
 	case CodeInvalidArgument, CodeInvalidModel, CodeInvalidEffort,
-		CodeInvalidTimeField, CodeInvalidTimeRange:
+		CodeInvalidTimeField, CodeInvalidTimeRange,
+		CodeInvalidSearchQuery, CodeInvalidSearchLimit, CodeInvalidSearchCursor:
 		return 400, de.Code, de.Detail
 	case CodeUnauthenticated:
 		return 401, de.Code, de.Detail
@@ -226,7 +234,7 @@ func HTTPStatus(err error) (statusCode int, code string, message string) {
 		return 409, de.Code, de.Detail
 	case CodeResourceExhausted, CodeResourceLimit:
 		return 429, de.Code, de.Detail
-	case CodeUnavailable:
+	case CodeUnavailable, CodeSearchUnavailable:
 		return 503, de.Code, de.Detail
 	case CodeDeadlineExceeded:
 		return 504, de.Code, de.Detail

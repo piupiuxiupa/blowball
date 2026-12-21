@@ -1,0 +1,58 @@
+=== MySQL 8.0 targeted lifecycle/behavior tests ===
+=== RUN   TestScheduledContentSearchMigration_ExistingRowsOperatorsAndRollback
+--- PASS: TestScheduledContentSearchMigration_ExistingRowsOperatorsAndRollback (0.66s)
+=== RUN   TestScheduledSessionSearchSQLShape
+--- PASS: TestScheduledSessionSearchSQLShape (0.00s)
+=== RUN   TestScheduledSessionSearch_RealBackendTitleAndContentBehavior
+--- PASS: TestScheduledSessionSearch_RealBackendTitleAndContentBehavior (0.54s)
+=== RUN   TestScheduledSessionSearch_ValidationAndSourceGuard
+--- PASS: TestScheduledSessionSearch_ValidationAndSourceGuard (0.00s)
+PASS
+ok  	github.com/lush/blowball/pkg/store/mysql	1.395s
+=== RUN   TestScheduledTaskSearchSQLShape
+--- PASS: TestScheduledTaskSearchSQLShape (0.00s)
+=== RUN   TestSearchTasks_RealBackendScopePaginationAndTies
+--- PASS: TestSearchTasks_RealBackendScopePaginationAndTies (0.17s)
+=== RUN   TestSearchTasks_ValidationAndKeysetGuards
+--- PASS: TestSearchTasks_ValidationAndKeysetGuards (0.00s)
+PASS
+ok  	github.com/lush/blowball/services/scheduler/internal/store	0.353s
+=== RUN   TestScheduledContentSearch_HTTPDeletedParentHistoryAndDeletedSessionExclusion
+--- PASS: TestScheduledContentSearch_HTTPDeletedParentHistoryAndDeletedSessionExclusion (0.84s)
+PASS
+ok  	github.com/lush/blowball/test/integration	1.504s
+=== PostgreSQL 17 (pg_search 0.26.5) targeted lifecycle/behavior tests ===
+=== RUN   TestPostgresScheduledSearchMigration_BackfillsExistingRows
+--- PASS: TestPostgresScheduledSearchMigration_BackfillsExistingRows (1.10s)
+=== RUN   TestPostgresScheduledSearchProjections_SyncLifecycleAndExclusions
+--- PASS: TestPostgresScheduledSearchProjections_SyncLifecycleAndExclusions (0.66s)
+=== RUN   TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites
+=== RUN   TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites/message_updated_to_excluded_type
+=== RUN   TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites/task_soft_deleted
+=== RUN   TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites/title_deleted
+--- PASS: TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites (2.07s)
+    --- PASS: TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites/message_updated_to_excluded_type (0.78s)
+    --- PASS: TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites/task_soft_deleted (0.38s)
+    --- PASS: TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites/title_deleted (0.37s)
+=== RUN   TestPostgresScheduledSearch_StaleProjectionCannotLeakExcludedRepresentative
+--- PASS: TestPostgresScheduledSearch_StaleProjectionCannotLeakExcludedRepresentative (0.97s)
+=== RUN   TestScheduledSessionSearchSQLShape
+--- PASS: TestScheduledSessionSearchSQLShape (0.00s)
+=== RUN   TestScheduledSessionSearch_RealBackendTitleAndContentBehavior
+--- PASS: TestScheduledSessionSearch_RealBackendTitleAndContentBehavior (1.07s)
+=== RUN   TestScheduledSessionSearch_ValidationAndSourceGuard
+--- PASS: TestScheduledSessionSearch_ValidationAndSourceGuard (0.00s)
+PASS
+ok  	github.com/lush/blowball/pkg/store/mysql	6.065s
+=== RUN   TestScheduledTaskSearchSQLShape
+--- PASS: TestScheduledTaskSearchSQLShape (0.00s)
+=== RUN   TestSearchTasks_RealBackendScopePaginationAndTies
+--- PASS: TestSearchTasks_RealBackendScopePaginationAndTies (0.84s)
+=== RUN   TestSearchTasks_ValidationAndKeysetGuards
+--- PASS: TestSearchTasks_ValidationAndKeysetGuards (0.00s)
+PASS
+ok  	github.com/lush/blowball/services/scheduler/internal/store	1.015s
+=== RUN   TestScheduledContentSearch_HTTPDeletedParentHistoryAndDeletedSessionExclusion
+--- PASS: TestScheduledContentSearch_HTTPDeletedParentHistoryAndDeletedSessionExclusion (1.01s)
+PASS
+ok  	github.com/lush/blowball/test/integration	1.393s

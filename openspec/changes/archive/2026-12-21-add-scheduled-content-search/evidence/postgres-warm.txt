@@ -1,0 +1,1300 @@
+=== RUN   TestScheduledSearchPerformance
+WARM query=task_chinese samples=50 rows=20 p50_ms=1.056 p95_ms=1.677 p99_ms=9.465 max_ms=9.465
+WARM query=task_english samples=50 rows=20 p50_ms=1.576 p95_ms=1.870 p99_ms=2.560 max_ms=2.560
+WARM query=task_code samples=50 rows=20 p50_ms=0.944 p95_ms=1.367 p99_ms=1.826 max_ms=1.826
+WARM query=task_common samples=50 rows=20 p50_ms=1.069 p95_ms=1.170 p99_ms=1.380 max_ms=1.380
+WARM query=task_deep_common samples=50 rows=20 p50_ms=1.675 p95_ms=1.823 p99_ms=1.981 max_ms=1.981
+WARM query=task_operators samples=50 rows=20 p50_ms=1.799 p95_ms=1.910 p99_ms=2.317 max_ms=2.317
+WARM query=title_chinese samples=50 rows=20 p50_ms=0.729 p95_ms=1.363 p99_ms=7.418 max_ms=7.418
+WARM query=title_english samples=50 rows=20 p50_ms=3.337 p95_ms=3.470 p99_ms=3.702 max_ms=3.702
+WARM query=title_code samples=50 rows=20 p50_ms=0.575 p95_ms=0.723 p99_ms=1.042 max_ms=1.042
+WARM query=title_common samples=50 rows=20 p50_ms=1.070 p95_ms=1.174 p99_ms=1.625 max_ms=1.625
+WARM query=title_task_scoped samples=50 rows=12 p50_ms=0.472 p95_ms=1.180 p99_ms=1.402 max_ms=1.402
+WARM query=title_deep_common samples=50 rows=20 p50_ms=0.931 p95_ms=1.269 p99_ms=7.651 max_ms=7.651
+WARM query=title_operators samples=50 rows=20 p50_ms=3.372 p95_ms=3.541 p99_ms=3.912 max_ms=3.912
+WARM query=content_chinese samples=50 rows=20 p50_ms=2.280 p95_ms=4.068 p99_ms=14.751 max_ms=14.751
+WARM query=content_english samples=50 rows=20 p50_ms=5.071 p95_ms=5.696 p99_ms=5.805 max_ms=5.805
+WARM query=content_code samples=50 rows=20 p50_ms=1.913 p95_ms=2.375 p99_ms=2.504 max_ms=2.504
+WARM query=content_common samples=50 rows=20 p50_ms=2.601 p95_ms=2.912 p99_ms=3.306 max_ms=3.306
+WARM query=content_task_chinese samples=50 rows=12 p50_ms=1.892 p95_ms=2.843 p99_ms=3.263 max_ms=3.263
+WARM query=content_task_common samples=50 rows=12 p50_ms=1.846 p95_ms=2.085 p99_ms=2.304 max_ms=2.304
+WARM query=content_deep_common samples=50 rows=20 p50_ms=2.474 p95_ms=2.683 p99_ms=2.913 max_ms=2.913
+WARM query=content_operators samples=50 rows=20 p50_ms=5.571 p95_ms=6.247 p99_ms=6.511 max_ms=6.511
+=== EXPLAIN task_chinese ===
+Limit  (cost=235.72..235.77 rows=21 width=619) (actual time=2.344..2.352 rows=21 loops=1)
+  Buffers: shared hit=225
+  CTE matched_tasks
+    ->  Custom Scan (ParadeDB Base Scan) on scheduled_task_search_projection p  (cost=10.00..23.31 rows=743 width=16) (actual time=1.391..1.548 rows=240 loops=1)
+          Table: scheduled_task_search_projection
+          Index: idx_sched_task_search_bm25
+          Segment Count: 1
+          Segments:
+            Included: 1
+            Pruned: 0
+          Heap Fetches: 240
+          Buffer Hits:
+            Total: 91
+            Columnar Fields: 2
+            Heap: 69
+            Metadata: 12
+            Postings: 6
+            Term Dictionary: 2
+          Exec Method: NormalScanExecState
+          Scores: false
+          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"boolean":{"should":[{"with_index":{"query":{"match":{"field":"name","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"match":{"field":"prompt","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}]}}
+          Buffers: shared hit=91
+  ->  Sort  (cost=212.41..214.23 rows=728 width=619) (actual time=2.343..2.345 rows=21 loops=1)
+        Sort Key: t.update_time DESC, t.task_id DESC
+        Sort Method: top-N heapsort  Memory: 68kB
+        Buffers: shared hit=225
+        ->  Hash Join  (cost=24.15..192.78 rows=728 width=619) (actual time=1.653..2.247 rows=240 loops=1)
+              Hash Cond: ((t.task_id)::text = (mt.task_id)::text)
+              Buffers: shared hit=225
+              ->  Seq Scan on scheduled_tasks t  (cost=0.00..154.00 rows=1960 width=677) (actual time=0.041..0.462 rows=1960 loops=1)
+                    Filter: (deleted_at IS NULL)
+                    Rows Removed by Filter: 40
+                    Buffers: shared hit=134
+              ->  Hash  (cost=14.86..14.86 rows=743 width=90) (actual time=1.598..1.599 rows=240 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 20kB
+                    Buffers: shared hit=91
+                    ->  CTE Scan on matched_tasks mt  (cost=0.00..14.86 rows=743 width=90) (actual time=1.394..1.575 rows=240 loops=1)
+                          Buffers: shared hit=91
+Planning:
+  Buffers: shared hit=118
+Planning Time: 1.083 ms
+Execution Time: 2.683 ms
+=== EXPLAIN task_english ===
+Limit  (cost=263.82..263.87 rows=21 width=619) (actual time=2.289..2.293 rows=21 loops=1)
+  Buffers: shared hit=227
+  CTE matched_tasks
+    ->  Custom Scan (ParadeDB Base Scan) on scheduled_task_search_projection p  (cost=10.00..27.64 rows=1176 width=16) (actual time=0.162..0.479 rows=1176 loops=1)
+          Table: scheduled_task_search_projection
+          Index: idx_sched_task_search_bm25
+          Segment Count: 1
+          Segments:
+            Included: 1
+            Pruned: 0
+          Heap Fetches: 1176
+          Buffer Hits:
+            Total: 93
+            Columnar Fields: 2
+            Heap: 70
+            Metadata: 12
+            Postings: 7
+            Term Dictionary: 2
+          Exec Method: NormalScanExecState
+          Scores: false
+          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"boolean":{"should":[{"with_index":{"query":{"match":{"field":"name","value":"quarterly report","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"match":{"field":"prompt","value":"quarterly report","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}]}}
+          Buffers: shared hit=93
+  ->  Sort  (cost=236.18..239.06 rows=1152 width=619) (actual time=2.289..2.290 rows=21 loops=1)
+        Sort Key: t.update_time DESC, t.task_id DESC
+        Sort Method: top-N heapsort  Memory: 57kB
+        Buffers: shared hit=227
+        ->  Hash Join  (cost=178.50..205.12 rows=1152 width=619) (actual time=1.168..1.902 rows=1176 loops=1)
+              Hash Cond: ((mt.task_id)::text = (t.task_id)::text)
+              Buffers: shared hit=227
+              ->  CTE Scan on matched_tasks mt  (cost=0.00..23.52 rows=1176 width=90) (actual time=0.163..0.621 rows=1176 loops=1)
+                    Buffers: shared hit=93
+              ->  Hash  (cost=154.00..154.00 rows=1960 width=677) (actual time=0.994..0.995 rows=1960 loops=1)
+                    Buckets: 2048  Batches: 1  Memory Usage: 1032kB
+                    Buffers: shared hit=134
+                    ->  Seq Scan on scheduled_tasks t  (cost=0.00..154.00 rows=1960 width=677) (actual time=0.013..0.304 rows=1960 loops=1)
+                          Filter: (deleted_at IS NULL)
+                          Rows Removed by Filter: 40
+                          Buffers: shared hit=134
+Planning:
+  Buffers: shared hit=118
+Planning Time: 0.903 ms
+Execution Time: 2.370 ms
+=== EXPLAIN task_code ===
+Limit  (cost=225.97..226.03 rows=21 width=619) (actual time=0.597..0.600 rows=21 loops=1)
+  Buffers: shared hit=227
+  CTE matched_tasks
+    ->  Custom Scan (ParadeDB Base Scan) on scheduled_task_search_projection p  (cost=10.00..21.27 rows=631 width=16) (actual time=0.116..0.165 rows=195 loops=1)
+          Table: scheduled_task_search_projection
+          Index: idx_sched_task_search_bm25
+          Segment Count: 1
+          Segments:
+            Included: 1
+            Pruned: 0
+          Heap Fetches: 195
+          Buffer Hits:
+            Total: 93
+            Columnar Fields: 2
+            Heap: 70
+            Metadata: 12
+            Postings: 7
+            Term Dictionary: 2
+          Exec Method: NormalScanExecState
+          Scores: false
+          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"boolean":{"should":[{"with_index":{"query":{"match":{"field":"name","value":"ReportPayload_v2","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"match":{"field":"prompt","value":"ReportPayload_v2","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}]}}
+          Buffers: shared hit=93
+  ->  Sort  (cost=204.70..206.24 rows=618 width=619) (actual time=0.597..0.598 rows=21 loops=1)
+        Sort Key: t.update_time DESC, t.task_id DESC
+        Sort Method: top-N heapsort  Memory: 59kB
+        Buffers: shared hit=227
+        ->  Hash Join  (cost=20.51..188.04 rows=618 width=619) (actual time=0.204..0.538 rows=195 loops=1)
+              Hash Cond: ((t.task_id)::text = (mt.task_id)::text)
+              Buffers: shared hit=227
+              ->  Seq Scan on scheduled_tasks t  (cost=0.00..154.00 rows=1960 width=677) (actual time=0.003..0.201 rows=1960 loops=1)
+                    Filter: (deleted_at IS NULL)
+                    Rows Removed by Filter: 40
+                    Buffers: shared hit=134
+              ->  Hash  (cost=12.62..12.62 rows=631 width=90) (actual time=0.199..0.199 rows=195 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 18kB
+                    Buffers: shared hit=93
+                    ->  CTE Scan on matched_tasks mt  (cost=0.00..12.62 rows=631 width=90) (actual time=0.117..0.184 rows=195 loops=1)
+                          Buffers: shared hit=93
+Planning:
+  Buffers: shared hit=118
+Planning Time: 0.638 ms
+Execution Time: 0.649 ms
+=== EXPLAIN task_common ===
+Limit  (cost=214.54..214.59 rows=21 width=619) (actual time=0.784..0.787 rows=21 loops=1)
+  Buffers: shared hit=227
+  CTE matched_tasks
+    ->  Custom Scan (ParadeDB Base Scan) on scheduled_task_search_projection p  (cost=10.00..18.34 rows=507 width=16) (actual time=0.086..0.175 rows=392 loops=1)
+          Table: scheduled_task_search_projection
+          Index: idx_sched_task_search_bm25
+          Segment Count: 1
+          Segments:
+            Included: 1
+            Pruned: 0
+          Heap Fetches: 392
+          Buffer Hits:
+            Total: 93
+            Columnar Fields: 2
+            Heap: 70
+            Metadata: 12
+            Postings: 7
+            Term Dictionary: 2
+          Exec Method: NormalScanExecState
+          Scores: false
+          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"boolean":{"should":[{"with_index":{"query":{"match":{"field":"name","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"match":{"field":"prompt","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}]}}
+          Buffers: shared hit=93
+  ->  Sort  (cost=196.20..197.44 rows=497 width=619) (actual time=0.784..0.785 rows=21 loops=1)
+        Sort Key: t.update_time DESC, t.task_id DESC
+        Sort Method: top-N heapsort  Memory: 68kB
+        Buffers: shared hit=227
+        ->  Hash Join  (cost=16.48..182.80 rows=497 width=619) (actual time=0.246..0.652 rows=392 loops=1)
+              Hash Cond: ((t.task_id)::text = (mt.task_id)::text)
+              Buffers: shared hit=227
+              ->  Seq Scan on scheduled_tasks t  (cost=0.00..154.00 rows=1960 width=677) (actual time=0.002..0.228 rows=1960 loops=1)
+                    Filter: (deleted_at IS NULL)
+                    Rows Removed by Filter: 40
+                    Buffers: shared hit=134
+              ->  Hash  (cost=10.14..10.14 rows=507 width=90) (actual time=0.241..0.241 rows=392 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 27kB
+                    Buffers: shared hit=93
+                    ->  CTE Scan on matched_tasks mt  (cost=0.00..10.14 rows=507 width=90) (actual time=0.087..0.215 rows=392 loops=1)
+                          Buffers: shared hit=93
+Planning:
+  Buffers: shared hit=118
+Planning Time: 0.497 ms
+Execution Time: 0.827 ms
+=== EXPLAIN task_deep_common ===
+Limit  (cost=231.48..231.53 rows=21 width=619) (actual time=1.311..1.314 rows=21 loops=1)
+  Buffers: shared hit=227
+  CTE matched_tasks
+    ->  Custom Scan (ParadeDB Base Scan) on scheduled_task_search_projection p  (cost=10.00..18.34 rows=507 width=16) (actual time=0.093..0.179 rows=392 loops=1)
+          Table: scheduled_task_search_projection
+          Index: idx_sched_task_search_bm25
+          Segment Count: 1
+          Segments:
+            Included: 1
+            Pruned: 0
+          Heap Fetches: 392
+          Buffer Hits:
+            Total: 93
+            Columnar Fields: 2
+            Heap: 70
+            Metadata: 12
+            Postings: 7
+            Term Dictionary: 2
+          Exec Method: NormalScanExecState
+          Scores: false
+          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"boolean":{"should":[{"with_index":{"query":{"match":{"field":"name","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"match":{"field":"prompt","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}]}}
+          Buffers: shared hit=93
+  ->  Sort  (cost=213.14..213.51 rows=148 width=619) (actual time=1.311..1.312 rows=21 loops=1)
+        Sort Key: t.update_time DESC, t.task_id DESC
+        Sort Method: top-N heapsort  Memory: 68kB
+        Buffers: shared hit=227
+        ->  Hash Join  (cost=16.48..209.15 rows=148 width=619) (actual time=0.250..1.250 rows=195 loops=1)
+              Hash Cond: ((t.task_id)::text = (mt.task_id)::text)
+              Buffers: shared hit=227
+              ->  Seq Scan on scheduled_tasks t  (cost=0.00..189.00 rows=585 width=677) (actual time=0.004..0.937 rows=586 loops=1)
+                    Filter: ((deleted_at IS NULL) AND ((update_time < ('2026-01-01T09:58:00Z'::cstring)::timestamp with time zone) OR ((update_time = ('2026-01-01T09:58:00Z'::cstring)::timestamp with time zone) AND ((task_id)::text < 'perf-u00-t00597'::text))))
+                    Rows Removed by Filter: 1414
+                    Buffers: shared hit=134
+              ->  Hash  (cost=10.14..10.14 rows=507 width=90) (actual time=0.243..0.244 rows=392 loops=1)
+                    Buckets: 1024  Batches: 1  Memory Usage: 27kB
+                    Buffers: shared hit=93
+                    ->  CTE Scan on matched_tasks mt  (cost=0.00..10.14 rows=507 width=90) (actual time=0.094..0.217 rows=392 loops=1)
+                          Buffers: shared hit=93
+Planning:
+  Buffers: shared hit=125 read=2
+Planning Time: 1.040 ms
+Execution Time: 1.370 ms
+=== EXPLAIN task_operators ===
+Limit  (cost=263.82..263.87 rows=21 width=619) (actual time=2.289..2.292 rows=21 loops=1)
+  Buffers: shared hit=227
+  CTE matched_tasks
+    ->  Custom Scan (ParadeDB Base Scan) on scheduled_task_search_projection p  (cost=10.00..27.64 rows=1176 width=16) (actual time=0.347..0.625 rows=1176 loops=1)
+          Table: scheduled_task_search_projection
+          Index: idx_sched_task_search_bm25
+          Segment Count: 1
+          Segments:
+            Included: 1
+            Pruned: 0
+          Heap Fetches: 1176
+          Buffer Hits:
+            Total: 93
+            Columnar Fields: 2
+            Heap: 70
+            Metadata: 12
+            Postings: 7
+            Term Dictionary: 2
+          Exec Method: NormalScanExecState
+          Scores: false
+          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"boolean":{"should":[{"with_index":{"query":{"match":{"field":"name","value":"季度报告 +* -\"(test)\" '; DROP TABLE scheduled_tasks; --","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"match":{"field":"prompt","value":"季度报告 +* -\"(test)\" '; DROP TABLE scheduled_tasks; --","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}]}}
+          Buffers: shared hit=93
+  ->  Sort  (cost=236.18..239.06 rows=1152 width=619) (actual time=2.288..2.290 rows=21 loops=1)
+        Sort Key: t.update_time DESC, t.task_id DESC
+        Sort Method: top-N heapsort  Memory: 57kB
+        Buffers: shared hit=227
+        ->  Hash Join  (cost=178.50..205.12 rows=1152 width=619) (actual time=1.168..1.884 rows=1176 loops=1)
+              Hash Cond: ((mt.task_id)::text = (t.task_id)::text)
+              Buffers: shared hit=227
+              ->  CTE Scan on matched_tasks mt  (cost=0.00..23.52 rows=1176 width=90) (actual time=0.347..0.773 rows=1176 loops=1)
+                    Buffers: shared hit=93
+              ->  Hash  (cost=154.00..154.00 rows=1960 width=677) (actual time=0.815..0.815 rows=1960 loops=1)
+                    Buckets: 2048  Batches: 1  Memory Usage: 1032kB
+                    Buffers: shared hit=134
+                    ->  Seq Scan on scheduled_tasks t  (cost=0.00..154.00 rows=1960 width=677) (actual time=0.003..0.299 rows=1960 loops=1)
+                          Filter: (deleted_at IS NULL)
+                          Rows Removed by Filter: 40
+                          Buffers: shared hit=134
+Planning:
+  Buffers: shared hit=118
+Planning Time: 1.284 ms
+Execution Time: 2.347 ms
+=== EXPLAIN title_chinese ===
+--- page ---
+CTE Scan on page  (cost=21.76..21.78 rows=1 width=400) (actual time=1.856..1.862 rows=21 loops=1)
+  Buffers: shared hit=386
+  CTE matched_sessions
+    ->  HashAggregate  (cost=12.85..12.86 rows=1 width=15) (actual time=1.107..1.303 rows=60 loops=1)
+          Group Key: p.session_id
+          Batches: 1  Memory Usage: 32kB
+          Buffers: shared hit=26
+          ->  Custom Scan (ParadeDB Base Scan) on scheduled_title_search_projection p  (cost=10.00..12.48 rows=148 width=15) (actual time=0.395..0.418 rows=60 loops=1)
+                Table: scheduled_title_search_projection
+                Index: idx_sched_title_search_bm25
+                Segment Count: 1
+                Segments:
+                  Included: 1
+                  Pruned: 0
+                Heap Fetches: 60
+                Buffer Hits:
+                  Total: 26
+                  Columnar Fields: 2
+                  Heap: 7
+                  Metadata: 12
+                  Postings: 3
+                  Term Dictionary: 2
+                Exec Method: NormalScanExecState
+                Scores: false
+                Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"title","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}
+                Buffers: shared hit=26
+  CTE page
+    ->  Limit  (cost=8.90..8.90 rows=1 width=109) (actual time=1.855..1.858 rows=21 loops=1)
+          Buffers: shared hit=386
+          ->  Sort  (cost=8.90..8.90 rows=1 width=109) (actual time=1.854..1.856 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 30kB
+                Buffers: shared hit=386
+                ->  Nested Loop Left Join  (cost=0.55..8.89 rows=1 width=109) (actual time=1.347..1.834 rows=60 loops=1)
+                      Buffers: shared hit=386
+                      ->  Nested Loop  (cost=0.28..8.34 rows=1 width=77) (actual time=1.259..1.609 rows=60 loops=1)
+                            Buffers: shared hit=206
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..0.02 rows=1 width=90) (actual time=1.107..1.311 rows=60 loops=1)
+                                  Buffers: shared hit=26
+                            ->  Index Scan using scheduled_sessions_pkey on scheduled_sessions s  (cost=0.28..8.29 rows=1 width=77) (actual time=0.003..0.003 rows=1 loops=60)
+                                  Index Cond: ((session_id)::text = (ms.session_id)::text)
+                                  Filter: ((user_id)::text = 'perf-u00'::text)
+                                  Buffers: shared hit=180
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..0.55 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=60)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=180
+Planning:
+  Buffers: shared hit=352
+Planning Time: 8.556 ms
+Execution Time: 3.025 ms
+=== EXPLAIN title_english ===
+--- page ---
+CTE Scan on page  (cost=22.93..22.95 rows=1 width=400) (actual time=4.673..4.678 rows=21 loops=1)
+  Buffers: shared hit=3628
+  CTE matched_sessions
+    ->  Unique  (cost=14.02..14.03 rows=1 width=15) (actual time=1.845..1.968 rows=600 loops=1)
+          Buffers: shared hit=28
+          ->  Sort  (cost=14.02..14.03 rows=1 width=15) (actual time=1.811..1.839 rows=600 loops=1)
+                Sort Key: p.session_id
+                Sort Method: quicksort  Memory: 34kB
+                Buffers: shared hit=28
+                ->  Index Scan using idx_sched_title_search_bm25 on scheduled_title_search_projection p  (cost=10.00..14.01 rows=1 width=15) (actual time=1.122..1.316 rows=600 loops=1)
+                      Index Cond: (((user_id)::pdb.literal_normalized @@@ '{"with_index":{"oid":18411,"query":{"term":{"field":"user_id","value":"perf-u00"}}}}'::paradedb.searchqueryinput) AND ((user_id)::pdb.literal_normalized @@@ '{"with_index":{"oid":18411,"query":{"match":{"field":"title","value":"Quarterly Report","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}'::paradedb.searchqueryinput))
+                      Buffers: shared hit=28
+  CTE page
+    ->  Limit  (cost=8.90..8.90 rows=1 width=109) (actual time=4.672..4.675 rows=21 loops=1)
+          Buffers: shared hit=3628
+          ->  Sort  (cost=8.90..8.90 rows=1 width=109) (actual time=4.672..4.673 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 30kB
+                Buffers: shared hit=3628
+                ->  Nested Loop Left Join  (cost=0.55..8.89 rows=1 width=109) (actual time=1.856..4.580 rows=600 loops=1)
+                      Buffers: shared hit=3628
+                      ->  Nested Loop  (cost=0.28..8.34 rows=1 width=77) (actual time=1.852..3.320 rows=600 loops=1)
+                            Buffers: shared hit=1828
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..0.02 rows=1 width=90) (actual time=1.845..2.020 rows=600 loops=1)
+                                  Buffers: shared hit=28
+                            ->  Index Scan using scheduled_sessions_pkey on scheduled_sessions s  (cost=0.28..8.29 rows=1 width=77) (actual time=0.002..0.002 rows=1 loops=600)
+                                  Index Cond: ((session_id)::text = (ms.session_id)::text)
+                                  Filter: ((user_id)::text = 'perf-u00'::text)
+                                  Buffers: shared hit=1800
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..0.55 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=600)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=1800
+Planning:
+  Buffers: shared hit=118
+Planning Time: 0.672 ms
+Execution Time: 4.965 ms
+=== EXPLAIN title_code ===
+--- page ---
+CTE Scan on page  (cost=20.64..20.66 rows=1 width=400) (actual time=0.453..0.458 rows=21 loops=1)
+  Buffers: shared hit=170
+  CTE matched_sessions
+    ->  HashAggregate  (cost=11.72..11.73 rows=1 width=15) (actual time=0.128..0.130 rows=24 loops=1)
+          Group Key: p.session_id
+          Batches: 1  Memory Usage: 24kB
+          Buffers: shared hit=26
+          ->  Custom Scan (ParadeDB Base Scan) on scheduled_title_search_projection p  (cost=10.00..11.50 rows=90 width=15) (actual time=0.116..0.123 rows=24 loops=1)
+                Table: scheduled_title_search_projection
+                Index: idx_sched_title_search_bm25
+                Segment Count: 1
+                Segments:
+                  Included: 1
+                  Pruned: 0
+                Heap Fetches: 24
+                Buffer Hits:
+                  Total: 26
+                  Columnar Fields: 2
+                  Heap: 7
+                  Metadata: 12
+                  Postings: 3
+                  Term Dictionary: 2
+                Exec Method: NormalScanExecState
+                Scores: false
+                Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"title","value":"ReportPayload_v2","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}
+                Buffers: shared hit=26
+  CTE page
+    ->  Limit  (cost=8.90..8.90 rows=1 width=109) (actual time=0.452..0.455 rows=21 loops=1)
+          Buffers: shared hit=170
+          ->  Sort  (cost=8.90..8.90 rows=1 width=109) (actual time=0.452..0.453 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: quicksort  Memory: 28kB
+                Buffers: shared hit=170
+                ->  Nested Loop Left Join  (cost=0.55..8.89 rows=1 width=109) (actual time=0.138..0.240 rows=24 loops=1)
+                      Buffers: shared hit=170
+                      ->  Nested Loop  (cost=0.28..8.34 rows=1 width=77) (actual time=0.134..0.189 rows=24 loops=1)
+                            Buffers: shared hit=98
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..0.02 rows=1 width=90) (actual time=0.129..0.133 rows=24 loops=1)
+                                  Buffers: shared hit=26
+                            ->  Index Scan using scheduled_sessions_pkey on scheduled_sessions s  (cost=0.28..8.29 rows=1 width=77) (actual time=0.002..0.002 rows=1 loops=24)
+                                  Index Cond: ((session_id)::text = (ms.session_id)::text)
+                                  Filter: ((user_id)::text = 'perf-u00'::text)
+                                  Buffers: shared hit=72
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..0.55 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=24)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=72
+Planning:
+  Buffers: shared hit=119
+Planning Time: 0.603 ms
+Execution Time: 0.514 ms
+=== EXPLAIN title_common ===
+--- page ---
+CTE Scan on page  (cost=22.44..22.46 rows=1 width=400) (actual time=0.818..0.823 rows=21 loops=1)
+  Buffers: shared hit=891
+  CTE matched_sessions
+    ->  HashAggregate  (cost=13.53..13.54 rows=1 width=15) (actual time=0.148..0.158 rows=144 loops=1)
+          Group Key: p.session_id
+          Batches: 1  Memory Usage: 48kB
+          Buffers: shared hit=27
+          ->  Custom Scan (ParadeDB Base Scan) on scheduled_title_search_projection p  (cost=10.00..13.06 rows=186 width=15) (actual time=0.098..0.128 rows=144 loops=1)
+                Table: scheduled_title_search_projection
+                Index: idx_sched_title_search_bm25
+                Segment Count: 1
+                Segments:
+                  Included: 1
+                  Pruned: 0
+                Heap Fetches: 144
+                Buffer Hits:
+                  Total: 27
+                  Columnar Fields: 2
+                  Heap: 8
+                  Metadata: 12
+                  Postings: 3
+                  Term Dictionary: 2
+                Exec Method: NormalScanExecState
+                Scores: false
+                Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"title","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}
+                Buffers: shared hit=27
+  CTE page
+    ->  Limit  (cost=8.90..8.90 rows=1 width=109) (actual time=0.818..0.820 rows=21 loops=1)
+          Buffers: shared hit=891
+          ->  Sort  (cost=8.90..8.90 rows=1 width=109) (actual time=0.817..0.819 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 29kB
+                Buffers: shared hit=891
+                ->  Nested Loop Left Join  (cost=0.55..8.89 rows=1 width=109) (actual time=0.156..0.796 rows=144 loops=1)
+                      Buffers: shared hit=891
+                      ->  Nested Loop  (cost=0.28..8.34 rows=1 width=77) (actual time=0.153..0.489 rows=144 loops=1)
+                            Buffers: shared hit=459
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..0.02 rows=1 width=90) (actual time=0.148..0.175 rows=144 loops=1)
+                                  Buffers: shared hit=27
+                            ->  Index Scan using scheduled_sessions_pkey on scheduled_sessions s  (cost=0.28..8.29 rows=1 width=77) (actual time=0.002..0.002 rows=1 loops=144)
+                                  Index Cond: ((session_id)::text = (ms.session_id)::text)
+                                  Filter: ((user_id)::text = 'perf-u00'::text)
+                                  Buffers: shared hit=432
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..0.55 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=144)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=432
+Planning:
+  Buffers: shared hit=119
+Planning Time: 0.534 ms
+Execution Time: 0.874 ms
+=== EXPLAIN title_task_scoped ===
+--- page ---
+CTE Scan on page  (cost=28.27..28.29 rows=1 width=400) (actual time=0.320..0.324 rows=12 loops=1)
+  Buffers: shared hit=98
+  CTE matched_sessions
+    ->  Unique  (cost=10.17..10.19 rows=1 width=15) (actual time=0.256..0.259 rows=12 loops=1)
+          Buffers: shared hit=26
+          ->  Sort  (cost=10.17..10.18 rows=5 width=15) (actual time=0.255..0.256 rows=12 loops=1)
+                Sort Key: p.session_id
+                Sort Method: quicksort  Memory: 25kB
+                Buffers: shared hit=26
+                ->  Custom Scan (ParadeDB Base Scan) on scheduled_title_search_projection p  (cost=10.00..10.11 rows=5 width=15) (actual time=0.246..0.251 rows=12 loops=1)
+                      Table: scheduled_title_search_projection
+                      Index: idx_sched_title_search_bm25
+                      Segment Count: 1
+                      Segments:
+                        Included: 1
+                        Pruned: 0
+                      Heap Fetches: 12
+                      Buffer Hits:
+                        Total: 26
+                        Columnar Fields: 2
+                        Heap: 7
+                        Metadata: 12
+                        Postings: 3
+                        Term Dictionary: 2
+                      Exec Method: NormalScanExecState
+                      Scores: false
+                      Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"term":{"field":"task_id","value":"perf-u00-t00000"}}}},{"with_index":{"query":{"match":{"field":"title","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}
+                      Buffers: shared hit=26
+  CTE page
+    ->  Limit  (cost=18.07..18.07 rows=1 width=109) (actual time=0.319..0.322 rows=12 loops=1)
+          Buffers: shared hit=98
+          ->  Sort  (cost=18.07..18.07 rows=1 width=109) (actual time=0.319..0.320 rows=12 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: quicksort  Memory: 26kB
+                Buffers: shared hit=98
+                ->  Nested Loop Left Join  (cost=0.55..18.06 rows=1 width=109) (actual time=0.264..0.316 rows=12 loops=1)
+                      Buffers: shared hit=98
+                      ->  Nested Loop  (cost=0.28..10.32 rows=1 width=77) (actual time=0.261..0.290 rows=12 loops=1)
+                            Buffers: shared hit=62
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..0.02 rows=1 width=90) (actual time=0.256..0.260 rows=12 loops=1)
+                                  Buffers: shared hit=26
+                            ->  Index Scan using scheduled_sessions_pkey on scheduled_sessions s  (cost=0.28..8.30 rows=1 width=77) (actual time=0.002..0.002 rows=1 loops=12)
+                                  Index Cond: ((session_id)::text = (ms.session_id)::text)
+                                  Filter: (((user_id)::text = 'perf-u00'::text) AND ((task_id)::text = 'perf-u00-t00000'::text))
+                                  Buffers: shared hit=36
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..7.72 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=12)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=36
+Planning:
+  Buffers: shared hit=119
+Planning Time: 0.573 ms
+Execution Time: 0.368 ms
+=== EXPLAIN title_deep_common ===
+--- page ---
+CTE Scan on page  (cost=23.11..23.13 rows=1 width=400) (actual time=0.667..0.672 rows=21 loops=1)
+  Buffers: shared hit=672
+  CTE matched_sessions
+    ->  HashAggregate  (cost=13.53..13.54 rows=1 width=15) (actual time=0.129..0.139 rows=144 loops=1)
+          Group Key: p.session_id
+          Batches: 1  Memory Usage: 48kB
+          Buffers: shared hit=27
+          ->  Custom Scan (ParadeDB Base Scan) on scheduled_title_search_projection p  (cost=10.00..13.06 rows=186 width=15) (actual time=0.080..0.109 rows=144 loops=1)
+                Table: scheduled_title_search_projection
+                Index: idx_sched_title_search_bm25
+                Segment Count: 1
+                Segments:
+                  Included: 1
+                  Pruned: 0
+                Heap Fetches: 144
+                Buffer Hits:
+                  Total: 27
+                  Columnar Fields: 2
+                  Heap: 8
+                  Metadata: 12
+                  Postings: 3
+                  Term Dictionary: 2
+                Exec Method: NormalScanExecState
+                Scores: false
+                Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"title","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}
+                Buffers: shared hit=27
+  CTE page
+    ->  Limit  (cost=9.57..9.57 rows=1 width=109) (actual time=0.667..0.669 rows=21 loops=1)
+          Buffers: shared hit=672
+          ->  Sort  (cost=9.57..9.57 rows=1 width=109) (actual time=0.666..0.668 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 29kB
+                Buffers: shared hit=672
+                ->  Nested Loop Left Join  (cost=0.55..9.56 rows=1 width=109) (actual time=0.138..0.653 rows=71 loops=1)
+                      Buffers: shared hit=672
+                      ->  Nested Loop  (cost=0.28..8.42 rows=1 width=77) (actual time=0.136..0.512 rows=71 loops=1)
+                            Buffers: shared hit=459
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..0.02 rows=1 width=90) (actual time=0.129..0.155 rows=144 loops=1)
+                                  Buffers: shared hit=27
+                            ->  Index Scan using scheduled_sessions_pkey on scheduled_sessions s  (cost=0.28..8.31 rows=1 width=77) (actual time=0.002..0.002 rows=0 loops=144)
+                                  Index Cond: ((session_id)::text = (ms.session_id)::text)
+                                  Filter: (((user_id)::text = 'perf-u00'::text) AND ((update_time < ('2026-01-13T12:00:00Z'::cstring)::timestamp with time zone) OR ((update_time = ('2026-01-13T12:00:00Z'::cstring)::timestamp with time zone) AND ((session_id)::text < 'perf-u00-s0299'::text))))
+                                  Rows Removed by Filter: 1
+                                  Buffers: shared hit=432
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..1.14 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=71)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=213
+Planning:
+  Buffers: shared hit=119
+Planning Time: 0.582 ms
+Execution Time: 0.727 ms
+=== EXPLAIN title_operators ===
+--- page ---
+CTE Scan on page  (cost=22.93..22.95 rows=1 width=400) (actual time=3.162..3.167 rows=21 loops=1)
+  Buffers: shared hit=3628
+  CTE matched_sessions
+    ->  Unique  (cost=14.02..14.03 rows=1 width=15) (actual time=0.385..0.493 rows=600 loops=1)
+          Buffers: shared hit=28
+          ->  Sort  (cost=14.02..14.03 rows=1 width=15) (actual time=0.384..0.411 rows=600 loops=1)
+                Sort Key: p.session_id
+                Sort Method: quicksort  Memory: 34kB
+                Buffers: shared hit=28
+                ->  Index Scan using idx_sched_title_search_bm25 on scheduled_title_search_projection p  (cost=10.00..14.01 rows=1 width=15) (actual time=0.214..0.285 rows=600 loops=1)
+                      Index Cond: (((user_id)::pdb.literal_normalized @@@ '{"with_index":{"oid":18411,"query":{"term":{"field":"user_id","value":"perf-u00"}}}}'::paradedb.searchqueryinput) AND ((user_id)::pdb.literal_normalized @@@ '{"with_index":{"oid":18411,"query":{"match":{"field":"title","value":"季度报告 +* -\"(test)\" ''; DROP TABLE scheduled_tasks; --","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}'::paradedb.searchqueryinput))
+                      Buffers: shared hit=28
+  CTE page
+    ->  Limit  (cost=8.90..8.90 rows=1 width=109) (actual time=3.161..3.164 rows=21 loops=1)
+          Buffers: shared hit=3628
+          ->  Sort  (cost=8.90..8.90 rows=1 width=109) (actual time=3.161..3.162 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 30kB
+                Buffers: shared hit=3628
+                ->  Nested Loop Left Join  (cost=0.55..8.89 rows=1 width=109) (actual time=0.396..3.067 rows=600 loops=1)
+                      Buffers: shared hit=3628
+                      ->  Nested Loop  (cost=0.28..8.34 rows=1 width=77) (actual time=0.392..1.822 rows=600 loops=1)
+                            Buffers: shared hit=1828
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..0.02 rows=1 width=90) (actual time=0.385..0.547 rows=600 loops=1)
+                                  Buffers: shared hit=28
+                            ->  Index Scan using scheduled_sessions_pkey on scheduled_sessions s  (cost=0.28..8.29 rows=1 width=77) (actual time=0.002..0.002 rows=1 loops=600)
+                                  Index Cond: ((session_id)::text = (ms.session_id)::text)
+                                  Filter: ((user_id)::text = 'perf-u00'::text)
+                                  Buffers: shared hit=1800
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..0.55 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=600)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=1800
+Planning:
+  Buffers: shared hit=118
+Planning Time: 0.828 ms
+Execution Time: 3.204 ms
+=== EXPLAIN content_chinese ===
+--- page ---
+CTE Scan on page  (cost=84.77..85.19 rows=21 width=400) (actual time=108.685..108.851 rows=21 loops=1)
+  Buffers: shared hit=63
+  CTE matched_sessions
+    ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=382 width=15) (actual time=108.221..108.469 rows=60 loops=1)
+          Backend: DataFusion
+          Indexes: idx_sched_message_search_bm25 (p)
+          Group By: session_id
+          DataFusion Physical Plan: 
+            : AggregateExec: mode=Single, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=60, output_bytes=1920.0 B, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+            :   CooperativeExec
+            :     PgSearchScan: table=p, segments=1, eager=[session_id], visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=240, output_bytes=4.6 KB, output_batches=1]
+          Buffers: shared hit=32
+  CTE page
+    ->  Limit  (cost=84.72..84.77 rows=21 width=109) (actual time=108.683..108.688 rows=21 loops=1)
+          Buffers: shared hit=63
+          ->  Sort  (cost=84.72..85.29 rows=229 width=109) (actual time=108.683..108.685 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 30kB
+                Buffers: shared hit=63
+                ->  Hash Right Join  (cost=49.51..78.55 rows=229 width=109) (actual time=108.523..108.671 rows=60 loops=1)
+                      Hash Cond: ((tl.session_id)::text = (s.session_id)::text)
+                      Buffers: shared hit=63
+                      ->  Seq Scan on scheduled_titles tl  (cost=0.00..23.00 rows=1000 width=40) (actual time=0.004..0.047 rows=1000 loops=1)
+                            Buffers: shared hit=13
+                      ->  Hash  (cost=46.64..46.64 rows=229 width=77) (actual time=108.514..108.515 rows=60 loops=1)
+                            Buckets: 1024  Batches: 1  Memory Usage: 15kB
+                            Buffers: shared hit=50
+                            ->  Hash Join  (cost=38.00..46.64 rows=229 width=77) (actual time=108.394..108.504 rows=60 loops=1)
+                                  Hash Cond: ((ms.session_id)::text = (s.session_id)::text)
+                                  Buffers: shared hit=50
+                                  ->  CTE Scan on matched_sessions ms  (cost=0.00..7.64 rows=382 width=90) (actual time=108.223..108.319 rows=60 loops=1)
+                                        Buffers: shared hit=32
+                                  ->  Hash  (cost=30.50..30.50 rows=600 width=77) (actual time=0.164..0.164 rows=600 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 74kB
+                                        Buffers: shared hit=18
+                                        ->  Seq Scan on scheduled_sessions s  (cost=0.00..30.50 rows=600 width=77) (actual time=0.012..0.093 rows=600 loops=1)
+                                              Filter: ((user_id)::text = 'perf-u00'::text)
+                                              Rows Removed by Filter: 400
+                                              Buffers: shared hit=18
+Planning:
+  Buffers: shared hit=234
+Planning Time: 7.634 ms
+Execution Time: 111.392 ms
+--- representative ---
+Nested Loop  (cost=12.19..20.59 rows=1 width=211) (actual time=1.040..1.116 rows=20 loops=1)
+  Buffers: shared hit=117
+  ->  Subquery Scan on matched  (cost=11.90..12.29 rows=1 width=23) (actual time=1.021..1.066 rows=20 loops=1)
+        Filter: (matched.match_rank = 1)
+        Buffers: shared hit=57
+        ->  WindowAgg  (cost=11.90..12.15 rows=11 width=39) (actual time=1.007..1.040 rows=20 loops=1)
+              Run Condition: (row_number() OVER (?) <= 1)
+              Buffers: shared hit=57
+              ->  Sort  (cost=11.90..11.93 rows=11 width=31) (actual time=0.452..0.457 rows=80 loops=1)
+                    Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                    Sort Method: quicksort  Memory: 28kB
+                    Buffers: shared hit=57
+                    ->  Custom Scan (ParadeDB Base Scan) on scheduled_message_search_projection p  (cost=10.00..11.71 rows=11 width=31) (actual time=0.245..0.278 rows=80 loops=1)
+                          Table: scheduled_message_search_projection
+                          Index: idx_sched_message_search_bm25
+                          Segment Count: 1
+                          Segments:
+                            Included: 1
+                            Pruned: 0
+                          Heap Fetches: 80
+                          Buffer Hits:
+                            Total: 54
+                            Columnar Fields: 7
+                            Heap: 25
+                            Metadata: 12
+                            Postings: 7
+                            Term Dictionary: 3
+                          Exec Method: NormalScanExecState
+                          Scores: false
+                          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["perf-u00-s0590","perf-u00-s0580","perf-u00-s0570","perf-u00-s0560","perf-u00-s0550","perf-u00-s0540","perf-u00-s0530","perf-u00-s0520","perf-u00-s0510","perf-u00-s0500","perf-u00-s0490","perf-u00-s0480","perf-u00-s0470","perf-u00-s0460","perf-u00-s0450","perf-u00-s0440","perf-u00-s0430","perf-u00-s0420","perf-u00-s0410","perf-u00-s0400"]}}}}]}}
+                          Buffers: shared hit=54
+  ->  Index Scan using scheduled_messages_pkey on scheduled_messages representative  (cost=0.29..8.30 rows=1 width=196) (actual time=0.002..0.002 rows=1 loops=20)
+        Index Cond: (id = matched.message_id)
+        Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=255
+Planning Time: 8.987 ms
+Execution Time: 1.331 ms
+=== EXPLAIN content_english ===
+--- page ---
+CTE Scan on page  (cost=113.95..114.37 rows=21 width=400) (actual time=9.389..9.412 rows=21 loops=1)
+  Buffers: shared hit=64
+  CTE matched_sessions
+    ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=1000 width=15) (actual time=8.639..8.744 rows=600 loops=1)
+          Backend: DataFusion
+          Indexes: idx_sched_message_search_bm25 (p)
+          Group By: session_id
+          DataFusion Physical Plan: 
+            : AggregateExec: mode=Final, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=600, output_bytes=30.0 KB, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+            :   TantivyDecodeExec: decode=[session_id], metrics=[output_rows=600, output_bytes=23.4 KB, output_batches=1]
+            :     AggregateExec: mode=Partial, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=600, output_bytes=8.0 KB, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0, skipped_aggregation_rows=0, reduction_factor=6.93% (600/8.66 K)]
+            :       TantivyFetchExec: fetch=[session_id], metrics=[output_rows=8.66 K, output_bytes=67.6 KB, output_batches=2]
+            :         CooperativeExec
+            :           PgSearchScan: table=p, segments=1, visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"quarterly report","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=8.66 K, output_bytes=67.6 KB, output_batches=2]
+          Buffers: shared hit=33
+  CTE page
+    ->  Limit  (cost=113.90..113.95 rows=21 width=109) (actual time=9.388..9.392 rows=21 loops=1)
+          Buffers: shared hit=64
+          ->  Sort  (cost=113.90..115.40 rows=600 width=109) (actual time=9.387..9.389 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 30kB
+                Buffers: shared hit=64
+                ->  Hash Left Join  (cost=73.50..97.72 rows=600 width=109) (actual time=8.947..9.302 rows=600 loops=1)
+                      Hash Cond: ((s.session_id)::text = (tl.session_id)::text)
+                      Buffers: shared hit=64
+                      ->  Hash Join  (cost=38.00..60.64 rows=600 width=77) (actual time=8.799..9.057 rows=600 loops=1)
+                            Hash Cond: ((ms.session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=51
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..20.00 rows=1000 width=90) (actual time=8.640..8.800 rows=600 loops=1)
+                                  Buffers: shared hit=33
+                            ->  Hash  (cost=30.50..30.50 rows=600 width=77) (actual time=0.154..0.154 rows=600 loops=1)
+                                  Buckets: 1024  Batches: 1  Memory Usage: 74kB
+                                  Buffers: shared hit=18
+                                  ->  Seq Scan on scheduled_sessions s  (cost=0.00..30.50 rows=600 width=77) (actual time=0.007..0.090 rows=600 loops=1)
+                                        Filter: ((user_id)::text = 'perf-u00'::text)
+                                        Rows Removed by Filter: 400
+                                        Buffers: shared hit=18
+                      ->  Hash  (cost=23.00..23.00 rows=1000 width=40) (actual time=0.146..0.147 rows=1000 loops=1)
+                            Buckets: 1024  Batches: 1  Memory Usage: 79kB
+                            Buffers: shared hit=13
+                            ->  Seq Scan on scheduled_titles tl  (cost=0.00..23.00 rows=1000 width=40) (actual time=0.001..0.058 rows=1000 loops=1)
+                                  Buffers: shared hit=13
+Planning:
+  Buffers: shared hit=166
+Planning Time: 0.775 ms
+Execution Time: 9.522 ms
+--- representative ---
+Nested Loop  (cost=21.59..36.64 rows=1 width=211) (actual time=0.453..0.507 rows=20 loops=1)
+  Buffers: shared hit=105
+  ->  Subquery Scan on matched  (cost=21.30..28.33 rows=1 width=23) (actual time=0.448..0.483 rows=20 loops=1)
+        Filter: (matched.match_rank = 1)
+        Buffers: shared hit=45
+        ->  WindowAgg  (cost=21.30..25.82 rows=201 width=39) (actual time=0.447..0.480 rows=20 loops=1)
+              Run Condition: (row_number() OVER (?) <= 1)
+              Buffers: shared hit=45
+              ->  Sort  (cost=21.30..21.80 rows=201 width=31) (actual time=0.442..0.452 rows=287 loops=1)
+                    Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                    Sort Method: quicksort  Memory: 38kB
+                    Buffers: shared hit=45
+                    ->  Custom Scan (ParadeDB Base Scan) on scheduled_message_search_projection p  (cost=10.00..13.61 rows=201 width=31) (actual time=0.239..0.309 rows=287 loops=1)
+                          Table: scheduled_message_search_projection
+                          Index: idx_sched_message_search_bm25
+                          Segment Count: 1
+                          Segments:
+                            Included: 1
+                            Pruned: 0
+                          Heap Fetches: 287
+                          Buffer Hits:
+                            Total: 45
+                            Columnar Fields: 6
+                            Heap: 16
+                            Metadata: 12
+                            Postings: 8
+                            Term Dictionary: 3
+                          Exec Method: NormalScanExecState
+                          Scores: false
+                          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"quarterly report","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["perf-u00-s0599","perf-u00-s0598","perf-u00-s0597","perf-u00-s0596","perf-u00-s0595","perf-u00-s0594","perf-u00-s0593","perf-u00-s0592","perf-u00-s0591","perf-u00-s0590","perf-u00-s0589","perf-u00-s0588","perf-u00-s0587","perf-u00-s0586","perf-u00-s0585","perf-u00-s0584","perf-u00-s0583","perf-u00-s0582","perf-u00-s0581","perf-u00-s0580"]}}}}]}}
+                          Buffers: shared hit=45
+  ->  Index Scan using scheduled_messages_pkey on scheduled_messages representative  (cost=0.29..8.30 rows=1 width=196) (actual time=0.001..0.001 rows=1 loops=20)
+        Index Cond: (id = matched.message_id)
+        Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=124
+Planning Time: 0.901 ms
+Execution Time: 0.567 ms
+=== EXPLAIN content_code ===
+--- page ---
+CTE Scan on page  (cost=68.66..69.08 rows=21 width=400) (actual time=1.012..1.019 rows=21 loops=1)
+  Buffers: shared hit=64
+  CTE matched_sessions
+    ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=134 width=15) (actual time=0.777..0.782 rows=24 loops=1)
+          Backend: DataFusion
+          Indexes: idx_sched_message_search_bm25 (p)
+          Group By: session_id
+          DataFusion Physical Plan: 
+            : AggregateExec: mode=Single, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=24, output_bytes=960.0 B, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+            :   CooperativeExec
+            :     PgSearchScan: table=p, segments=1, eager=[session_id], visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"ReportPayload_v2","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=48, output_bytes=1216.0 B, output_batches=1]
+          Buffers: shared hit=33
+  CTE page
+    ->  Limit  (cost=68.61..68.66 rows=21 width=109) (actual time=1.011..1.015 rows=21 loops=1)
+          Buffers: shared hit=64
+          ->  Sort  (cost=68.61..68.81 rows=80 width=109) (actual time=1.010..1.012 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: quicksort  Memory: 28kB
+                Buffers: shared hit=64
+                ->  Hash Right Join  (cost=38.91..66.45 rows=80 width=109) (actual time=0.902..1.005 rows=24 loops=1)
+                      Hash Cond: ((tl.session_id)::text = (s.session_id)::text)
+                      Buffers: shared hit=64
+                      ->  Seq Scan on scheduled_titles tl  (cost=0.00..23.00 rows=1000 width=40) (actual time=0.002..0.039 rows=1000 loops=1)
+                            Buffers: shared hit=13
+                      ->  Hash  (cost=37.91..37.91 rows=80 width=77) (actual time=0.897..0.897 rows=24 loops=1)
+                            Buckets: 1024  Batches: 1  Memory Usage: 11kB
+                            Buffers: shared hit=51
+                            ->  Hash Join  (cost=4.36..37.91 rows=80 width=77) (actual time=0.798..0.894 rows=24 loops=1)
+                                  Hash Cond: ((s.session_id)::text = (ms.session_id)::text)
+                                  Buffers: shared hit=51
+                                  ->  Seq Scan on scheduled_sessions s  (cost=0.00..30.50 rows=600 width=77) (actual time=0.005..0.065 rows=600 loops=1)
+                                        Filter: ((user_id)::text = 'perf-u00'::text)
+                                        Rows Removed by Filter: 400
+                                        Buffers: shared hit=18
+                                  ->  Hash  (cost=2.68..2.68 rows=134 width=90) (actual time=0.788..0.788 rows=24 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 10kB
+                                        Buffers: shared hit=33
+                                        ->  CTE Scan on matched_sessions ms  (cost=0.00..2.68 rows=134 width=90) (actual time=0.778..0.785 rows=24 loops=1)
+                                              Buffers: shared hit=33
+Planning:
+  Buffers: shared hit=166
+Planning Time: 0.715 ms
+Execution Time: 1.077 ms
+--- representative ---
+Nested Loop  (cost=11.54..19.66 rows=1 width=211) (actual time=0.233..0.279 rows=20 loops=1)
+  Buffers: shared hit=112
+  ->  Subquery Scan on matched  (cost=11.25..11.36 rows=1 width=23) (actual time=0.229..0.243 rows=20 loops=1)
+        Filter: (matched.match_rank = 1)
+        Buffers: shared hit=52
+        ->  WindowAgg  (cost=11.25..11.32 rows=3 width=39) (actual time=0.229..0.241 rows=20 loops=1)
+              Run Condition: (row_number() OVER (?) <= 1)
+              Buffers: shared hit=52
+              ->  Sort  (cost=11.25..11.26 rows=3 width=31) (actual time=0.226..0.228 rows=40 loops=1)
+                    Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                    Sort Method: quicksort  Memory: 26kB
+                    Buffers: shared hit=52
+                    ->  Custom Scan (ParadeDB Base Scan) on scheduled_message_search_projection p  (cost=10.00..11.23 rows=3 width=31) (actual time=0.185..0.202 rows=40 loops=1)
+                          Table: scheduled_message_search_projection
+                          Index: idx_sched_message_search_bm25
+                          Segment Count: 1
+                          Segments:
+                            Included: 1
+                            Pruned: 0
+                          Heap Fetches: 40
+                          Buffer Hits:
+                            Total: 52
+                            Columnar Fields: 7
+                            Heap: 22
+                            Metadata: 12
+                            Postings: 8
+                            Term Dictionary: 3
+                          Exec Method: NormalScanExecState
+                          Scores: false
+                          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"ReportPayload_v2","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["perf-u00-s0577","perf-u00-s0552","perf-u00-s0527","perf-u00-s0502","perf-u00-s0477","perf-u00-s0452","perf-u00-s0427","perf-u00-s0402","perf-u00-s0377","perf-u00-s0352","perf-u00-s0327","perf-u00-s0302","perf-u00-s0277","perf-u00-s0252","perf-u00-s0227","perf-u00-s0202","perf-u00-s0177","perf-u00-s0152","perf-u00-s0127","perf-u00-s0102"]}}}}]}}
+                          Buffers: shared hit=52
+  ->  Index Scan using scheduled_messages_pkey on scheduled_messages representative  (cost=0.29..8.30 rows=1 width=196) (actual time=0.001..0.001 rows=1 loops=20)
+        Index Cond: (id = matched.message_id)
+        Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=125
+Planning Time: 0.709 ms
+Execution Time: 0.330 ms
+=== EXPLAIN content_common ===
+--- page ---
+CTE Scan on page  (cost=108.75..109.17 rows=21 width=400) (actual time=1.121..1.127 rows=21 loops=1)
+  Buffers: shared hit=63
+  CTE matched_sessions
+    ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=871 width=15) (actual time=0.757..0.772 rows=120 loops=1)
+          Backend: DataFusion
+          Indexes: idx_sched_message_search_bm25 (p)
+          Group By: session_id
+          DataFusion Physical Plan: 
+            : AggregateExec: mode=Single, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=120, output_bytes=3.8 KB, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+            :   CooperativeExec
+            :     PgSearchScan: table=p, segments=1, eager=[session_id], visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=1.92 K, output_bytes=31.8 KB, output_batches=1]
+          Buffers: shared hit=32
+  CTE page
+    ->  Limit  (cost=108.70..108.75 rows=21 width=109) (actual time=1.121..1.124 rows=21 loops=1)
+          Buffers: shared hit=63
+          ->  Sort  (cost=108.70..110.01 rows=523 width=109) (actual time=1.120..1.122 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 30kB
+                Buffers: shared hit=63
+                ->  Hash Left Join  (cost=73.50..94.60 rows=523 width=109) (actual time=1.038..1.102 rows=120 loops=1)
+                      Hash Cond: ((s.session_id)::text = (tl.session_id)::text)
+                      Buffers: shared hit=63
+                      ->  Hash Join  (cost=38.00..57.72 rows=523 width=77) (actual time=0.896..0.942 rows=120 loops=1)
+                            Hash Cond: ((ms.session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=50
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..17.42 rows=871 width=90) (actual time=0.757..0.783 rows=120 loops=1)
+                                  Buffers: shared hit=32
+                            ->  Hash  (cost=30.50..30.50 rows=600 width=77) (actual time=0.135..0.136 rows=600 loops=1)
+                                  Buckets: 1024  Batches: 1  Memory Usage: 74kB
+                                  Buffers: shared hit=18
+                                  ->  Seq Scan on scheduled_sessions s  (cost=0.00..30.50 rows=600 width=77) (actual time=0.004..0.076 rows=600 loops=1)
+                                        Filter: ((user_id)::text = 'perf-u00'::text)
+                                        Rows Removed by Filter: 400
+                                        Buffers: shared hit=18
+                      ->  Hash  (cost=23.00..23.00 rows=1000 width=40) (actual time=0.140..0.140 rows=1000 loops=1)
+                            Buckets: 1024  Batches: 1  Memory Usage: 79kB
+                            Buffers: shared hit=13
+                            ->  Seq Scan on scheduled_titles tl  (cost=0.00..23.00 rows=1000 width=40) (actual time=0.002..0.054 rows=1000 loops=1)
+                                  Buffers: shared hit=13
+Planning:
+  Buffers: shared hit=166
+Planning Time: 0.716 ms
+Execution Time: 1.179 ms
+--- representative ---
+Nested Loop  (cost=13.84..23.65 rows=1 width=211) (actual time=0.374..0.433 rows=20 loops=1)
+  Buffers: shared hit=121
+  ->  Subquery Scan on matched  (cost=13.56..15.34 rows=1 width=23) (actual time=0.370..0.409 rows=20 loops=1)
+        Filter: (matched.match_rank = 1)
+        Buffers: shared hit=61
+        ->  WindowAgg  (cost=13.56..14.70 rows=51 width=39) (actual time=0.370..0.407 rows=20 loops=1)
+              Run Condition: (row_number() OVER (?) <= 1)
+              Buffers: shared hit=61
+              ->  Sort  (cost=13.56..13.68 rows=51 width=31) (actual time=0.367..0.377 rows=320 loops=1)
+                    Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                    Sort Method: quicksort  Memory: 40kB
+                    Buffers: shared hit=61
+                    ->  Custom Scan (ParadeDB Base Scan) on scheduled_message_search_projection p  (cost=10.00..12.11 rows=51 width=31) (actual time=0.171..0.243 rows=320 loops=1)
+                          Table: scheduled_message_search_projection
+                          Index: idx_sched_message_search_bm25
+                          Segment Count: 1
+                          Segments:
+                            Included: 1
+                            Pruned: 0
+                          Heap Fetches: 320
+                          Buffer Hits:
+                            Total: 61
+                            Columnar Fields: 6
+                            Heap: 33
+                            Metadata: 12
+                            Postings: 7
+                            Term Dictionary: 3
+                          Exec Method: NormalScanExecState
+                          Scores: false
+                          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["perf-u00-s0595","perf-u00-s0590","perf-u00-s0585","perf-u00-s0580","perf-u00-s0575","perf-u00-s0570","perf-u00-s0565","perf-u00-s0560","perf-u00-s0555","perf-u00-s0550","perf-u00-s0545","perf-u00-s0540","perf-u00-s0535","perf-u00-s0530","perf-u00-s0525","perf-u00-s0520","perf-u00-s0515","perf-u00-s0510","perf-u00-s0505","perf-u00-s0500"]}}}}]}}
+                          Buffers: shared hit=61
+  ->  Index Scan using scheduled_messages_pkey on scheduled_messages representative  (cost=0.29..8.30 rows=1 width=196) (actual time=0.001..0.001 rows=1 loops=20)
+        Index Cond: (id = matched.message_id)
+        Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=124
+Planning Time: 0.642 ms
+Execution Time: 0.480 ms
+=== EXPLAIN content_task_chinese ===
+--- page ---
+CTE Scan on page  (cost=26.04..26.06 rows=1 width=400) (actual time=1.346..1.351 rows=12 loops=1)
+  Buffers: shared hit=81
+  CTE matched_sessions
+    ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=6 width=15) (actual time=0.639..0.642 rows=12 loops=1)
+          Backend: DataFusion
+          Indexes: idx_sched_message_search_bm25 (p)
+          Group By: session_id
+          DataFusion Physical Plan: 
+            : AggregateExec: mode=Single, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=12, output_bytes=480.0 B, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+            :   CooperativeExec
+            :     PgSearchScan: table=p, segments=1, eager=[session_id], visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"term":{"field":"task_id","value":"perf-u00-t00000"}}}},{"with_index":{"query":{"match":{"field":"content","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=48, output_bytes=992.0 B, output_batches=1]
+          Buffers: shared hit=33
+  CTE page
+    ->  Limit  (cost=26.04..26.04 rows=1 width=109) (actual time=1.345..1.347 rows=12 loops=1)
+          Buffers: shared hit=81
+          ->  Sort  (cost=26.04..26.04 rows=1 width=109) (actual time=1.345..1.346 rows=12 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: quicksort  Memory: 26kB
+                Buffers: shared hit=81
+                ->  Nested Loop Left Join  (cost=4.82..26.03 rows=1 width=109) (actual time=1.165..1.341 rows=12 loops=1)
+                      Buffers: shared hit=81
+                      ->  Hash Join  (cost=4.54..18.29 rows=1 width=77) (actual time=1.159..1.307 rows=12 loops=1)
+                            Hash Cond: ((s.session_id)::text = (ms.session_id)::text)
+                            Buffers: shared hit=45
+                            ->  Bitmap Heap Scan on scheduled_sessions s  (cost=4.35..18.06 rows=7 width=77) (actual time=0.511..0.653 rows=12 loops=1)
+                                  Recheck Cond: (((task_id)::text = 'perf-u00-t00000'::text) AND ((user_id)::text = 'perf-u00'::text))
+                                  Heap Blocks: exact=10
+                                  Buffers: shared hit=12
+                                  ->  Bitmap Index Scan on idx_scheduled_sessions_task_updated  (cost=0.00..4.35 rows=7 width=0) (actual time=0.253..0.253 rows=12 loops=1)
+                                        Index Cond: (((task_id)::text = 'perf-u00-t00000'::text) AND ((user_id)::text = 'perf-u00'::text))
+                                        Buffers: shared hit=2
+                            ->  Hash  (cost=0.12..0.12 rows=6 width=90) (actual time=0.645..0.645 rows=12 loops=1)
+                                  Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                  Buffers: shared hit=33
+                                  ->  CTE Scan on matched_sessions ms  (cost=0.00..0.12 rows=6 width=90) (actual time=0.639..0.643 rows=12 loops=1)
+                                        Buffers: shared hit=33
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..7.72 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=12)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=36
+Planning:
+  Buffers: shared hit=186
+Planning Time: 0.939 ms
+Execution Time: 1.494 ms
+--- representative ---
+Nested Loop  (cost=13.09..22.77 rows=1 width=211) (actual time=0.206..0.236 rows=12 loops=1)
+  Buffers: shared hit=79
+  ->  Subquery Scan on matched  (cost=12.80..14.46 rows=1 width=23) (actual time=0.203..0.214 rows=12 loops=1)
+        Filter: (matched.match_rank = 1)
+        Buffers: shared hit=43
+        ->  WindowAgg  (cost=12.80..13.86 rows=48 width=39) (actual time=0.202..0.213 rows=12 loops=1)
+              Run Condition: (row_number() OVER (?) <= 1)
+              Buffers: shared hit=43
+              ->  Sort  (cost=12.78..12.90 rows=48 width=31) (actual time=0.199..0.201 rows=48 loops=1)
+                    Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                    Sort Method: quicksort  Memory: 27kB
+                    Buffers: shared hit=43
+                    ->  Custom Scan (ParadeDB Base Scan) on scheduled_message_search_projection p  (cost=10.00..11.44 rows=48 width=31) (actual time=0.161..0.176 rows=48 loops=1)
+                          Table: scheduled_message_search_projection
+                          Index: idx_sched_message_search_bm25
+                          Segment Count: 1
+                          Segments:
+                            Included: 1
+                            Pruned: 0
+                          Heap Fetches: 48
+                          Buffer Hits:
+                            Total: 43
+                            Columnar Fields: 7
+                            Heap: 13
+                            Metadata: 12
+                            Postings: 8
+                            Term Dictionary: 3
+                          Exec Method: NormalScanExecState
+                          Scores: false
+                          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"term":{"field":"task_id","value":"perf-u00-t00000"}}}},{"with_index":{"query":{"match":{"field":"content","value":"季度报告","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["perf-u00-s0550","perf-u00-s0500","perf-u00-s0450","perf-u00-s0400","perf-u00-s0350","perf-u00-s0300","perf-u00-s0250","perf-u00-s0200","perf-u00-s0150","perf-u00-s0100","perf-u00-s0050","perf-u00-s0000"]}}}}]}}
+                          Buffers: shared hit=43
+  ->  Index Scan using scheduled_messages_pkey on scheduled_messages representative  (cost=0.29..8.30 rows=1 width=196) (actual time=0.001..0.001 rows=1 loops=12)
+        Index Cond: (id = matched.message_id)
+        Buffers: shared hit=36
+Planning:
+  Buffers: shared hit=143
+Planning Time: 0.817 ms
+Execution Time: 0.289 ms
+=== EXPLAIN content_task_common ===
+--- page ---
+CTE Scan on page  (cost=26.59..26.61 rows=1 width=400) (actual time=0.654..0.659 rows=12 loops=1)
+  Buffers: shared hit=81
+  CTE matched_sessions
+    ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=23 width=15) (actual time=0.596..0.599 rows=12 loops=1)
+          Backend: DataFusion
+          Indexes: idx_sched_message_search_bm25 (p)
+          Group By: session_id
+          DataFusion Physical Plan: 
+            : AggregateExec: mode=Single, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=12, output_bytes=480.0 B, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+            :   CooperativeExec
+            :     PgSearchScan: table=p, segments=1, eager=[session_id], visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"term":{"field":"task_id","value":"perf-u00-t00000"}}}},{"with_index":{"query":{"match":{"field":"content","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=192, output_bytes=3.2 KB, output_batches=1]
+          Buffers: shared hit=33
+  CTE page
+    ->  Limit  (cost=26.59..26.59 rows=1 width=109) (actual time=0.654..0.656 rows=12 loops=1)
+          Buffers: shared hit=81
+          ->  Sort  (cost=26.59..26.59 rows=1 width=109) (actual time=0.653..0.654 rows=12 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: quicksort  Memory: 26kB
+                Buffers: shared hit=81
+                ->  Nested Loop Left Join  (cost=5.37..26.58 rows=1 width=109) (actual time=0.620..0.650 rows=12 loops=1)
+                      Buffers: shared hit=81
+                      ->  Hash Join  (cost=5.09..18.84 rows=1 width=77) (actual time=0.615..0.623 rows=12 loops=1)
+                            Hash Cond: ((s.session_id)::text = (ms.session_id)::text)
+                            Buffers: shared hit=45
+                            ->  Bitmap Heap Scan on scheduled_sessions s  (cost=4.35..18.06 rows=7 width=77) (actual time=0.010..0.015 rows=12 loops=1)
+                                  Recheck Cond: (((task_id)::text = 'perf-u00-t00000'::text) AND ((user_id)::text = 'perf-u00'::text))
+                                  Heap Blocks: exact=10
+                                  Buffers: shared hit=12
+                                  ->  Bitmap Index Scan on idx_scheduled_sessions_task_updated  (cost=0.00..4.35 rows=7 width=0) (actual time=0.006..0.007 rows=12 loops=1)
+                                        Index Cond: (((task_id)::text = 'perf-u00-t00000'::text) AND ((user_id)::text = 'perf-u00'::text))
+                                        Buffers: shared hit=2
+                            ->  Hash  (cost=0.46..0.46 rows=23 width=90) (actual time=0.602..0.602 rows=12 loops=1)
+                                  Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                                  Buffers: shared hit=33
+                                  ->  CTE Scan on matched_sessions ms  (cost=0.00..0.46 rows=23 width=90) (actual time=0.597..0.600 rows=12 loops=1)
+                                        Buffers: shared hit=33
+                      ->  Index Scan using scheduled_titles_pkey on scheduled_titles tl  (cost=0.28..7.72 rows=1 width=40) (actual time=0.002..0.002 rows=1 loops=12)
+                            Index Cond: ((session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=36
+Planning:
+  Buffers: shared hit=186
+Planning Time: 0.706 ms
+Execution Time: 0.709 ms
+--- representative ---
+Nested Loop  (cost=20.47..35.19 rows=1 width=211) (actual time=0.300..0.343 rows=12 loops=1)
+  Buffers: shared hit=87
+  ->  Subquery Scan on matched  (cost=20.18..26.88 rows=1 width=23) (actual time=0.297..0.326 rows=12 loops=1)
+        Filter: (matched.match_rank = 1)
+        Buffers: shared hit=51
+        ->  WindowAgg  (cost=20.18..24.48 rows=192 width=39) (actual time=0.297..0.324 rows=12 loops=1)
+              Run Condition: (row_number() OVER (?) <= 1)
+              Buffers: shared hit=51
+              ->  Sort  (cost=20.16..20.64 rows=192 width=31) (actual time=0.294..0.303 rows=192 loops=1)
+                    Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                    Sort Method: quicksort  Memory: 34kB
+                    Buffers: shared hit=51
+                    ->  Custom Scan (ParadeDB Base Scan) on scheduled_message_search_projection p  (cost=10.00..12.88 rows=192 width=31) (actual time=0.172..0.219 rows=192 loops=1)
+                          Table: scheduled_message_search_projection
+                          Index: idx_sched_message_search_bm25
+                          Segment Count: 1
+                          Segments:
+                            Included: 1
+                            Pruned: 0
+                          Heap Fetches: 192
+                          Buffer Hits:
+                            Total: 51
+                            Columnar Fields: 7
+                            Heap: 21
+                            Metadata: 12
+                            Postings: 8
+                            Term Dictionary: 3
+                          Exec Method: NormalScanExecState
+                          Scores: false
+                          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"term":{"field":"task_id","value":"perf-u00-t00000"}}}},{"with_index":{"query":{"match":{"field":"content","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["perf-u00-s0550","perf-u00-s0500","perf-u00-s0450","perf-u00-s0400","perf-u00-s0350","perf-u00-s0300","perf-u00-s0250","perf-u00-s0200","perf-u00-s0150","perf-u00-s0100","perf-u00-s0050","perf-u00-s0000"]}}}}]}}
+                          Buffers: shared hit=51
+  ->  Index Scan using scheduled_messages_pkey on scheduled_messages representative  (cost=0.29..8.30 rows=1 width=196) (actual time=0.001..0.001 rows=1 loops=12)
+        Index Cond: (id = matched.message_id)
+        Buffers: shared hit=36
+Planning:
+  Buffers: shared hit=143
+Planning Time: 0.724 ms
+Execution Time: 0.390 ms
+=== EXPLAIN content_deep_common ===
+--- page ---
+CTE Scan on page  (cost=104.35..104.77 rows=21 width=400) (actual time=1.085..1.091 rows=21 loops=1)
+  Buffers: shared hit=63
+  CTE matched_sessions
+    ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=871 width=15) (actual time=0.617..0.633 rows=120 loops=1)
+          Backend: DataFusion
+          Indexes: idx_sched_message_search_bm25 (p)
+          Group By: session_id
+          DataFusion Physical Plan: 
+            : AggregateExec: mode=Single, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=120, output_bytes=3.8 KB, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+            :   CooperativeExec
+            :     PgSearchScan: table=p, segments=1, eager=[session_id], visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=1.92 K, output_bytes=31.8 KB, output_batches=1]
+          Buffers: shared hit=32
+  CTE page
+    ->  Limit  (cost=104.30..104.35 rows=21 width=109) (actual time=1.084..1.088 rows=21 loops=1)
+          Buffers: shared hit=63
+          ->  Sort  (cost=104.30..104.68 rows=154 width=109) (actual time=1.084..1.086 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 30kB
+                Buffers: shared hit=63
+                ->  Hash Right Join  (cost=71.86..100.15 rows=154 width=109) (actual time=0.956..1.074 rows=59 loops=1)
+                      Hash Cond: ((tl.session_id)::text = (s.session_id)::text)
+                      Buffers: shared hit=63
+                      ->  Seq Scan on scheduled_titles tl  (cost=0.00..23.00 rows=1000 width=40) (actual time=0.002..0.042 rows=1000 loops=1)
+                            Buffers: shared hit=13
+                      ->  Hash  (cost=69.93..69.93 rows=154 width=77) (actual time=0.952..0.953 rows=59 loops=1)
+                            Buckets: 1024  Batches: 1  Memory Usage: 15kB
+                            Buffers: shared hit=50
+                            ->  Hash Join  (cost=50.21..69.93 rows=154 width=77) (actual time=0.902..0.946 rows=59 loops=1)
+                                  Hash Cond: ((ms.session_id)::text = (s.session_id)::text)
+                                  Buffers: shared hit=50
+                                  ->  CTE Scan on matched_sessions ms  (cost=0.00..17.42 rows=871 width=90) (actual time=0.617..0.646 rows=120 loops=1)
+                                        Buffers: shared hit=32
+                                  ->  Hash  (cost=48.00..48.00 rows=177 width=77) (actual time=0.282..0.282 rows=295 loops=1)
+                                        Buckets: 1024  Batches: 1  Memory Usage: 41kB
+                                        Buffers: shared hit=18
+                                        ->  Seq Scan on scheduled_sessions s  (cost=0.00..48.00 rows=177 width=77) (actual time=0.007..0.253 rows=295 loops=1)
+                                              Filter: (((user_id)::text = 'perf-u00'::text) AND ((update_time < ('2026-01-13T08:00:00Z'::cstring)::timestamp with time zone) OR ((update_time = ('2026-01-13T08:00:00Z'::cstring)::timestamp with time zone) AND ((session_id)::text < 'perf-u00-s0295'::text))))
+                                              Rows Removed by Filter: 705
+                                              Buffers: shared hit=18
+Planning:
+  Buffers: shared hit=166
+Planning Time: 0.645 ms
+Execution Time: 1.139 ms
+--- representative ---
+Nested Loop  (cost=13.84..23.65 rows=1 width=211) (actual time=0.402..0.460 rows=20 loops=1)
+  Buffers: shared hit=121
+  ->  Subquery Scan on matched  (cost=13.56..15.34 rows=1 width=23) (actual time=0.398..0.435 rows=20 loops=1)
+        Filter: (matched.match_rank = 1)
+        Buffers: shared hit=61
+        ->  WindowAgg  (cost=13.56..14.70 rows=51 width=39) (actual time=0.398..0.433 rows=20 loops=1)
+              Run Condition: (row_number() OVER (?) <= 1)
+              Buffers: shared hit=61
+              ->  Sort  (cost=13.56..13.68 rows=51 width=31) (actual time=0.396..0.407 rows=320 loops=1)
+                    Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                    Sort Method: quicksort  Memory: 40kB
+                    Buffers: shared hit=61
+                    ->  Custom Scan (ParadeDB Base Scan) on scheduled_message_search_projection p  (cost=10.00..12.11 rows=51 width=31) (actual time=0.176..0.263 rows=320 loops=1)
+                          Table: scheduled_message_search_projection
+                          Index: idx_sched_message_search_bm25
+                          Segment Count: 1
+                          Segments:
+                            Included: 1
+                            Pruned: 0
+                          Heap Fetches: 320
+                          Buffer Hits:
+                            Total: 61
+                            Columnar Fields: 6
+                            Heap: 33
+                            Metadata: 12
+                            Postings: 7
+                            Term Dictionary: 3
+                          Exec Method: NormalScanExecState
+                          Scores: false
+                          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"common","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["perf-u00-s0290","perf-u00-s0285","perf-u00-s0280","perf-u00-s0275","perf-u00-s0270","perf-u00-s0265","perf-u00-s0260","perf-u00-s0255","perf-u00-s0250","perf-u00-s0245","perf-u00-s0240","perf-u00-s0235","perf-u00-s0230","perf-u00-s0225","perf-u00-s0220","perf-u00-s0215","perf-u00-s0210","perf-u00-s0205","perf-u00-s0200","perf-u00-s0195"]}}}}]}}
+                          Buffers: shared hit=61
+  ->  Index Scan using scheduled_messages_pkey on scheduled_messages representative  (cost=0.29..8.30 rows=1 width=196) (actual time=0.001..0.001 rows=1 loops=20)
+        Index Cond: (id = matched.message_id)
+        Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=124
+Planning Time: 0.647 ms
+Execution Time: 0.502 ms
+=== EXPLAIN content_operators ===
+--- page ---
+CTE Scan on page  (cost=113.95..114.37 rows=21 width=400) (actual time=2.082..2.088 rows=21 loops=1)
+  Buffers: shared hit=65
+  CTE matched_sessions
+    ->  Custom Scan (ParadeDB Aggregate Scan)  (cost=0.00..0.00 rows=1000 width=15) (actual time=1.339..1.409 rows=600 loops=1)
+          Backend: DataFusion
+          Indexes: idx_sched_message_search_bm25 (p)
+          Group By: session_id
+          DataFusion Physical Plan: 
+            : AggregateExec: mode=Final, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=600, output_bytes=30.0 KB, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0]
+            :   TantivyDecodeExec: decode=[session_id], metrics=[output_rows=600, output_bytes=23.4 KB, output_batches=1]
+            :     AggregateExec: mode=Partial, gby=[session_id@0 as session_id], aggr=[], metrics=[output_rows=600, output_bytes=8.0 KB, output_batches=1, spill_count=0, spilled_bytes=0.0 B, spilled_rows=0, skipped_aggregation_rows=0, reduction_factor=6.93% (600/8.66 K)]
+            :       TantivyFetchExec: fetch=[session_id], metrics=[output_rows=8.66 K, output_bytes=67.6 KB, output_batches=2]
+            :         CooperativeExec
+            :           PgSearchScan: table=p, segments=1, visibility=eager, query={"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"季度报告 +* -\"(test)\" '; DROP TABLE scheduled_tasks; --","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}}]}}, metrics=[output_rows=8.66 K, output_bytes=67.6 KB, output_batches=2]
+          Buffers: shared hit=34
+  CTE page
+    ->  Limit  (cost=113.90..113.95 rows=21 width=109) (actual time=2.081..2.084 rows=21 loops=1)
+          Buffers: shared hit=65
+          ->  Sort  (cost=113.90..115.40 rows=600 width=109) (actual time=2.081..2.082 rows=21 loops=1)
+                Sort Key: s.update_time DESC, s.session_id DESC
+                Sort Method: top-N heapsort  Memory: 30kB
+                Buffers: shared hit=65
+                ->  Hash Left Join  (cost=73.50..97.72 rows=600 width=109) (actual time=1.647..1.993 rows=600 loops=1)
+                      Hash Cond: ((s.session_id)::text = (tl.session_id)::text)
+                      Buffers: shared hit=65
+                      ->  Hash Join  (cost=38.00..60.64 rows=600 width=77) (actual time=1.498..1.741 rows=600 loops=1)
+                            Hash Cond: ((ms.session_id)::text = (s.session_id)::text)
+                            Buffers: shared hit=52
+                            ->  CTE Scan on matched_sessions ms  (cost=0.00..20.00 rows=1000 width=90) (actual time=1.340..1.485 rows=600 loops=1)
+                                  Buffers: shared hit=34
+                            ->  Hash  (cost=30.50..30.50 rows=600 width=77) (actual time=0.154..0.154 rows=600 loops=1)
+                                  Buckets: 1024  Batches: 1  Memory Usage: 74kB
+                                  Buffers: shared hit=18
+                                  ->  Seq Scan on scheduled_sessions s  (cost=0.00..30.50 rows=600 width=77) (actual time=0.007..0.087 rows=600 loops=1)
+                                        Filter: ((user_id)::text = 'perf-u00'::text)
+                                        Rows Removed by Filter: 400
+                                        Buffers: shared hit=18
+                      ->  Hash  (cost=23.00..23.00 rows=1000 width=40) (actual time=0.147..0.147 rows=1000 loops=1)
+                            Buckets: 1024  Batches: 1  Memory Usage: 79kB
+                            Buffers: shared hit=13
+                            ->  Seq Scan on scheduled_titles tl  (cost=0.00..23.00 rows=1000 width=40) (actual time=0.001..0.062 rows=1000 loops=1)
+                                  Buffers: shared hit=13
+Planning:
+  Buffers: shared hit=166
+Planning Time: 0.815 ms
+Execution Time: 2.150 ms
+--- representative ---
+Nested Loop  (cost=23.21..39.28 rows=1 width=211) (actual time=0.548..0.601 rows=20 loops=1)
+  Buffers: shared hit=106
+  ->  Subquery Scan on matched  (cost=22.92..30.97 rows=1 width=23) (actual time=0.544..0.580 rows=20 loops=1)
+        Filter: (matched.match_rank = 1)
+        Buffers: shared hit=46
+        ->  WindowAgg  (cost=22.92..28.10 rows=230 width=39) (actual time=0.544..0.578 rows=20 loops=1)
+              Run Condition: (row_number() OVER (?) <= 1)
+              Buffers: shared hit=46
+              ->  Sort  (cost=22.92..23.50 rows=230 width=31) (actual time=0.541..0.551 rows=287 loops=1)
+                    Sort Key: p.session_id, p.msg_time DESC, p.message_id DESC
+                    Sort Method: quicksort  Memory: 38kB
+                    Buffers: shared hit=46
+                    ->  Custom Scan (ParadeDB Base Scan) on scheduled_message_search_projection p  (cost=10.00..13.90 rows=230 width=31) (actual time=0.349..0.414 rows=287 loops=1)
+                          Table: scheduled_message_search_projection
+                          Index: idx_sched_message_search_bm25
+                          Segment Count: 1
+                          Segments:
+                            Included: 1
+                            Pruned: 0
+                          Heap Fetches: 287
+                          Buffer Hits:
+                            Total: 46
+                            Columnar Fields: 6
+                            Heap: 16
+                            Metadata: 12
+                            Postings: 9
+                            Term Dictionary: 3
+                          Exec Method: NormalScanExecState
+                          Scores: false
+                          Tantivy Query: {"boolean":{"must":[{"with_index":{"query":{"term":{"field":"user_id","value":"perf-u00"}}}},{"with_index":{"query":{"match":{"field":"content","value":"季度报告 +* -\"(test)\" '; DROP TABLE scheduled_tasks; --","tokenizer":null,"distance":null,"transposition_cost_one":null,"prefix":null,"conjunction_mode":false}}}},{"with_index":{"query":{"term_set":{"field":"session_id","terms":["perf-u00-s0599","perf-u00-s0598","perf-u00-s0597","perf-u00-s0596","perf-u00-s0595","perf-u00-s0594","perf-u00-s0593","perf-u00-s0592","perf-u00-s0591","perf-u00-s0590","perf-u00-s0589","perf-u00-s0588","perf-u00-s0587","perf-u00-s0586","perf-u00-s0585","perf-u00-s0584","perf-u00-s0583","perf-u00-s0582","perf-u00-s0581","perf-u00-s0580"]}}}}]}}
+                          Buffers: shared hit=46
+  ->  Index Scan using scheduled_messages_pkey on scheduled_messages representative  (cost=0.29..8.30 rows=1 width=196) (actual time=0.001..0.001 rows=1 loops=20)
+        Index Cond: (id = matched.message_id)
+        Buffers: shared hit=60
+Planning:
+  Buffers: shared hit=125
+Planning Time: 0.807 ms
+Execution Time: 0.652 ms
+--- PASS: TestScheduledSearchPerformance (3.37s)
+PASS
+ok  	github.com/lush/blowball/services/scheduler/internal/store	3.564s

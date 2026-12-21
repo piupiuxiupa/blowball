@@ -26,6 +26,16 @@ type fakeStore struct {
 	runFilter  model.HistoryListFilter
 	listCount  int64
 	runCount   int64
+
+	searchCalls       int
+	searchUserID      string
+	searchParams      model.ScheduledTaskSearchParams
+	searchRows        []model.ScheduledTask
+	searchNext        string
+	searchErr         error
+	searchContext     context.Context
+	searchHasDeadline bool
+	searchDeadline    time.Time
 }
 
 func newFakeStore() *fakeStore {
@@ -105,6 +115,20 @@ func (f *fakeStore) GetOccurrence(_ context.Context, occurrenceID string) (*mode
 
 func (f *fakeStore) ResourceReferences(context.Context, string, uint64) (bool, error) {
 	return false, nil
+}
+
+func (f *fakeStore) SearchTasks(ctx context.Context, userID string, params model.ScheduledTaskSearchParams) ([]model.ScheduledTask, string, error) {
+	f.searchCalls++
+	f.searchUserID = userID
+	f.searchParams = params
+	f.searchContext = ctx
+	f.searchDeadline, f.searchHasDeadline = ctx.Deadline()
+	if f.searchErr != nil {
+		return nil, "", f.searchErr
+	}
+	out := make([]model.ScheduledTask, len(f.searchRows))
+	copy(out, f.searchRows)
+	return out, f.searchNext, nil
 }
 
 type fakeValidator struct {

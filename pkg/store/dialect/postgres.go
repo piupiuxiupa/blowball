@@ -249,6 +249,107 @@ ORDER BY matched.session_id`
 	return SessionSearchQueries{Page: page, Representative: representative}
 }
 
+func (postgresDialect) ScheduledTaskSearch(columns string, t ScheduledTaskSearchTables) string {
+	return `WITH matched_tasks AS MATERIALIZED (
+    SELECT p.task_id AS task_id
+    FROM ` + t.Projection + ` p
+    WHERE p.user_id === ?
+      AND (p.name ||| ? OR p.prompt ||| ?)
+)
+SELECT ` + columns + `
+FROM matched_tasks mt
+INNER JOIN ` + t.Tasks + ` t ON t.task_id = mt.task_id
+WHERE t.deleted_at IS NULL
+  AND (? = '' OR t.update_time < NULLIF(?, '')::timestamptz
+          OR (t.update_time = NULLIF(?, '')::timestamptz AND t.task_id < ?))
+ORDER BY t.update_time DESC, t.task_id DESC
+LIMIT ?`
+}
+
+func (postgresDialect) ScheduledSessionSearch(t ScheduledSessionSearchTables, taskScoped bool) ScheduledSessionSearchQueries {
+	projectionTask := ""
+	sessionTask := ""
+	if taskScoped {
+		projectionTask = "\n      AND p.task_id === ?"
+		sessionTask = "\n      AND s.task_id = ?"
+	}
+
+	titlePage := `WITH matched_sessions AS MATERIALIZED (
+    SELECT DISTINCT p.session_id AS session_id
+    FROM ` + t.TitleProjection + ` p
+    WHERE p.user_id === ?` + projectionTask + `
+      AND p.title ||| ?
+),
+page AS MATERIALIZED (
+    SELECT s.session_id, s.task_id, s.occurrence_id, s.run_id, s.update_time,
+           COALESCE(tl.title, '') AS title
+    FROM matched_sessions ms
+    INNER JOIN ` + t.Sessions + ` s ON s.session_id = ms.session_id AND s.user_id = ?` + sessionTask + `
+    LEFT JOIN ` + t.Titles + ` tl ON tl.session_id = s.session_id
+    WHERE (? = '' OR s.update_time < NULLIF(?, '')::timestamptz
+           OR (s.update_time = NULLIF(?, '')::timestamptz AND s.session_id < ?))
+    ORDER BY s.update_time DESC, s.session_id DESC
+    LIMIT ?
+)
+SELECT page.session_id AS session_id, page.task_id AS task_id,
+       page.occurrence_id AS occurrence_id, page.run_id AS run_id,
+       page.update_time AS update_time, page.title AS title
+FROM page
+ORDER BY page.update_time DESC, page.session_id DESC`
+
+	contentPage := `WITH matched_sessions AS MATERIALIZED (
+    SELECT DISTINCT p.session_id AS session_id
+    FROM ` + t.MessageProjection + ` p
+    WHERE p.user_id === ?` + projectionTask + `
+      AND p.content ||| ?
+),
+page AS MATERIALIZED (
+    SELECT s.session_id, s.task_id, s.occurrence_id, s.run_id, s.update_time,
+           COALESCE(tl.title, '') AS title
+    FROM matched_sessions ms
+    INNER JOIN ` + t.Sessions + ` s ON s.session_id = ms.session_id AND s.user_id = ?` + sessionTask + `
+    LEFT JOIN ` + t.Titles + ` tl ON tl.session_id = s.session_id
+    WHERE (? = '' OR s.update_time < NULLIF(?, '')::timestamptz
+           OR (s.update_time = NULLIF(?, '')::timestamptz AND s.session_id < ?))
+    ORDER BY s.update_time DESC, s.session_id DESC
+    LIMIT ?
+)
+SELECT page.session_id AS session_id, page.task_id AS task_id,
+       page.occurrence_id AS occurrence_id, page.run_id AS run_id,
+       page.update_time AS update_time, page.title AS title
+FROM page
+ORDER BY page.update_time DESC, page.session_id DESC`
+
+	representative := `SELECT matched.session_id AS session_id,
+       representative.id AS message_id, representative.trace_id AS trace_id,
+       representative.msg_index AS msg_index, representative.msg_time AS msg_time,
+       representative.role AS role, representative.content AS content
+FROM (
+    SELECT p.session_id AS session_id, p.message_id AS message_id,
+           ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.msg_time DESC, p.message_id DESC) AS match_rank
+    FROM ` + t.MessageProjection + ` p
+    WHERE p.user_id === ?` + projectionTask + `
+      AND p.content ||| ?
+      AND p.session_id === ?::text[]
+) matched
+INNER JOIN ` + t.Messages + ` representative ON representative.id = matched.message_id
+WHERE matched.match_rank = 1
+  AND (
+      (representative.role = 'user' AND representative.agent = 'user' AND representative.event_type = 'message')
+      OR
+      (representative.role = 'assistant' AND representative.agent = 'Confucius' AND representative.event_type IN ('message', 'token'))
+  )
+  AND COALESCE(representative.run_id, '') = ''
+  AND COALESCE(representative.agent_instance_id, '') = ''
+ORDER BY matched.session_id`
+
+	return ScheduledSessionSearchQueries{
+		TitlePage:             titlePage,
+		ContentPage:           contentPage,
+		ContentRepresentative: representative,
+	}
+}
+
 // TextArrayLiteral formats values as a PostgreSQL text[] array literal
 // (always double-quoted elements; backslash and double quote escaped).
 func TextArrayLiteral(values []string) string {

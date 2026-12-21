@@ -1,0 +1,6 @@
+Go: go version go1.27.0 darwin/arm64
+MySQL: 8.0.46 (mysql:8.0 container; dedicated disposable blowball_perf database)
+PostgreSQL: 17.12 (Debian 17.12-1.pgdg13+1)
+pg_search extension: 0.26.5
+PostgreSQL image: blowball-postgres:pg17-pg-search-0.26.5 (shared_preload_libraries=pg_search)
+MySQL image: mysql:8.0

@@ -77,6 +77,15 @@ runs on a fresh volume.
    databases must apply it manually; evaluate online DDL duration and replication
    delay before opening the new query traffic.
 
+   Scheduled content search adds `migrations/042_scheduled_content_search.sql`
+   (MySQL ngram FULLTEXT indexes on `scheduled_tasks`, `scheduled_titles`,
+   `scheduled_messages`; PostgreSQL search projections, triggers, backfill and
+   BM25 indexes under `migrations/postgres/042_scheduled_content_search.sql`).
+   Apply it after the migrations above and before deploying binaries that serve
+   the search routes. See
+   [scheduled-content-search.md](scheduled-content-search.md) for apply order,
+   verification queries, performance gate and rollback.
+
    Databases already upgraded through 030 must apply **031 once**, rather than
    editing or rerunning 028 (its `CREATE TABLE IF NOT EXISTS` cannot upgrade an
    existing table). Pause scheduled execution and let active executions settle
@@ -404,6 +413,33 @@ History API (api role; scheduled content stays read-only, with no send-message o
 | DELETE | `/api/v1/scheduled-sessions/{session_id}` | 409 until execution stop is proven; never deletes the task/occurrence/`.cron` |
 | POST | `/api/v1/scheduled-sessions/{session_id}/convert` | api role; copy a stopped source to an ordinary interactive session |
 | POST | `/api/v1/scheduled-sessions/{session_id}/runs/{run_id}/cancel` | agent role; explicit cancel, not a stop proof |
+| GET | `/api/v1/scheduled-sessions/search?q=&scope=title\|content&task_id=&limit=&cursor=` | api role; classified live title/content search; `task_id` optional |
+
+### Scheduled content search
+
+Two authenticated static search routes complement the list endpoints:
+
+* `GET /api/v1/scheduled-tasks/search?q=&limit=&cursor=` searches the current
+  user's live task `name`/`prompt` via the Scheduler `SearchTasks` RPC and
+  returns complete current `ScheduledTask` objects. Soft-deleted tasks and
+  `.cron` resources are excluded; there is no local API fallback (Scheduler
+  offline → `503 SEARCH_UNAVAILABLE`).
+* `GET /api/v1/scheduled-sessions/search?q=&scope=title|content&task_id=&limit=&cursor=`
+  searches live scheduled titles or searchable scheduled message bodies only.
+  `scope` is required (no `all`); `task_id` is optional and empty searches all
+  owned tasks. Title hits have `match.type=title` and no message fields; content
+  hits return the latest matching representative message per deduplicated
+  session. Tool/sub-agent/reasoning/lifecycle rows, ordinary tables and deleted
+  archives never match. Soft-deleting a parent task does not hide live history.
+
+Both endpoints trim `q` to 2–100 runes, default `limit=20` (max 100), use
+`limit+1` paging with opaque query-bound cursors, return no exact `count`, use a
+fixed 5-second storage deadline and never read Redis. Errors use
+`INVALID_SEARCH_QUERY`, `INVALID_SEARCH_LIMIT`, `INVALID_SEARCH_CURSOR`,
+`INVALID_SEARCH_SCOPE`, or `SEARCH_UNAVAILABLE`. See
+[scheduled-content-search.md](scheduled-content-search.md) for the full
+contract, migration apply order (MySQL 8.0 and PostgreSQL 17), backfill/trigger
+checks, Scheduler-before-API rollout, rollback and client examples.
 
 ### History list filters and counts
 

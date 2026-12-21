@@ -1,0 +1,57 @@
+Scheduled content search — verification record (2026-12-18)
+
+1) Real MySQL 8.0 suite (fresh database blowball_test on disposable mysql:8.0 container):
+   MYSQL_TEST_DSN='root:@tcp(127.0.0.1:13306)/blowball_test?parseTime=true&loc=UTC&charset=utf8mb4&multiStatements=true' \
+     go test -count=1 ./pkg/store/mysql ./services/scheduler/internal/store ./services/scheduler ./pkg/boot ./services/apiserver
+   Result: PASS (all five packages ok; see real-db-mysql.txt)
+
+2) Real PostgreSQL 17 suite (pg_search 0.26.5 pinned image, disposable databases):
+   PG_TEST_DSN='postgres://postgres:test@127.0.0.1:15432/postgres?sslmode=disable' \
+     go test -count=1 ./pkg/store/mysql ./services/scheduler/internal/store ./services/scheduler ./pkg/boot ./services/apiserver
+   Result: PASS (all five packages ok; see real-db-postgres.txt)
+
+3) Targeted lifecycle/behavior tests (both backends, including migration/backfill/trigger,
+   owner/task/source isolation, deleted-parent history, deleted-session exclusion):
+   Result: PASS (see lifecycle-tests.txt)
+
+4) make test (go test -race ./... + patched nacos dependency regression):
+   Result: PASS (exit 0)
+
+5) make lint (go vet ./... + patched nacos packages):
+   Result: PASS (exit 0)
+
+6) openspec validate --all --strict --no-interactive:
+   Result: PASS (91 passed, 0 failed)
+
+7) OpenAPI contract check (YAML parse, $ref resolution, new paths/schemas, discriminator):
+   Result: PASS (see openapi-validation.txt; info.version=1.10.0, paths=42, schemas=98,
+   refs=308, missing_refs=0)
+
+8) git diff --check:
+   Result: PASS (exit 0, no whitespace errors)
+
+9) Performance gate (see README.md in this directory):
+   MySQL 8.0: max warm p95 15.870 ms (limit 50), max warm p99 18.614 ms (limit 200),
+              max cold first 119.103 ms (limit 1000) — PASS
+   PostgreSQL 17: max warm p95 6.247 ms (limit 50), max warm p99 14.751 ms (limit 200),
+                  max cold first 467.816 ms (limit 1000) — PASS
+
+
+10) Review remediation (2026-12-21):
+    - PostgreSQL 042 backfill now locks selected rows (FOR SHARE) so concurrent
+      message/title/task updates/deletes cannot be followed by a stale projection
+      reinsert; representative-message join also re-checks authoritative
+      searchable eligibility.
+      Tests: TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites
+      (message update, task soft delete, title delete),
+      TestPostgresScheduledSearch_StaleProjectionCannotLeakExcludedRepresentative.
+    - Scheduler SearchTasks pages are bounded to a ~3 MiB task-size estimate and
+      return a cursor rebound to the last task when shortened, staying below
+      gRPC's default 4 MiB receive limit.
+      Tests: TestTaskSearch_TrimsOversizedPageAndRebindsCursor,
+      TestTaskSearch_SingleMaxPromptFitsResponseBudget,
+      TestServerSearchTasksBoundedResponseFitsDefaultGRPCLimit.
+    - Re-ran real MySQL/PostgreSQL suites, make test, make lint,
+      openspec validate --all --strict --no-interactive, OpenAPI validation and
+      git diff --check — all PASS (strictly fresh runs; see real-db-*.txt and
+      lifecycle-tests.txt).
