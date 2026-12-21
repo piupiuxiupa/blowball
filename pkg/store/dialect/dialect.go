@@ -38,6 +38,12 @@ func ParseBackend(value string) (Backend, error) {
 	}
 }
 
+// TxExecer is the transaction execution surface used by dialect hooks that
+// must run inside the caller's transaction.
+type TxExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
 // ErrLockTimeout is returned when a named lock could not be acquired within its
 // timeout.
 var ErrLockTimeout = errors.New("dialect: named lock timeout")
@@ -67,6 +73,11 @@ type Dialect interface {
 	// does not preserve the derived table's order. MySQL keeps "" (STRAIGHT_JOIN
 	// already fixes the order and legacy SQL must stay byte-identical).
 	OuterOrderBy(orderBy string) string
+	// SuppressUpdateTime disables the backend's automatic update_time behavior
+	// for the remainder of the current transaction. PostgreSQL sets the
+	// transaction-local GUC consulted by its shared trigger; MySQL is a no-op
+	// because the UPDATE that needs preservation assigns update_time explicitly.
+	SuppressUpdateTime(ctx context.Context, tx TxExecer) error
 
 	// AcquireNamedLock takes an exclusive connection-scoped lock, returning
 	// ErrLockTimeout on timeout. ReleaseNamedLock unlocks it.

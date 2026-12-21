@@ -103,3 +103,18 @@ func TestPostgresNamedLocks(t *testing.T) {
 	other := &fakePGConn{results: []error{nil, errors.New("boom"), nil}}
 	assert.ErrorContains(t, d.AcquireNamedLock(context.Background(), other, "lock-c", time.Second), "boom")
 }
+
+type fakeSuppressTx struct {
+	queries []string
+}
+
+func (f *fakeSuppressTx) ExecContext(_ context.Context, query string, _ ...any) (sql.Result, error) {
+	f.queries = append(f.queries, query)
+	return nil, nil
+}
+
+func TestPostgresSuppressUpdateTime(t *testing.T) {
+	tx := &fakeSuppressTx{}
+	require.NoError(t, Postgres().SuppressUpdateTime(context.Background(), tx))
+	assert.Equal(t, []string{"SELECT set_config('blowball.suppress_update_time', 'on', true)"}, tx.queries)
+}

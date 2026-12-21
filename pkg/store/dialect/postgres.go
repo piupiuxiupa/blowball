@@ -123,6 +123,11 @@ func (postgresDialect) StraightJoin() string { return "JOIN" }
 
 func (postgresDialect) OuterOrderBy(orderBy string) string { return " ORDER BY " + orderBy }
 
+func (postgresDialect) SuppressUpdateTime(ctx context.Context, tx TxExecer) error {
+	_, err := tx.ExecContext(ctx, "SELECT set_config('blowball.suppress_update_time', 'on', true)")
+	return err
+}
+
 func namedLockKey(name string) int64 {
 	sum := sha256.Sum256([]byte(name))
 	return int64(binary.BigEndian.Uint64(sum[:8]))

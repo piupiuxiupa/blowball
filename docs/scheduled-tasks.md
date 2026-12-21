@@ -631,11 +631,18 @@ Rollback returns to **scheduling disabled**, not to the embedded scheduler:
    Keep migration 032, its live unique mapping, archive values, and current
    Redis/filesystem state. There is deliberately no destructive down migration.
 6. To roll back result-viewed tracking, stop client calls to the acknowledgement
-   endpoint first and then restore the prior API/Agent binaries. Keep the
+   endpoint and stop calling the task-session delete endpoint (`DELETE
+   /api/v1/scheduled-sessions/{session_id}`) during the rollback window, then
+   restore the prior API/Agent binaries. Older binaries still delete task
+   sessions, but their archive `INSERT … SELECT` does not copy the new
+   `result_viewed` column, so a session deleted by an older binary during the
+   window archives `NULL` instead of its original `false`/`true` value. Keep the
    compatible nullable `result_viewed` columns and their existing values; older
-   binaries ignore them. If tracking is enabled again later, only occurrences
-   successfully finalized by the new Runtime afterward receive a new unviewed
-   mark — earlier receipts are never backfilled.
+   binaries ignore them. If deletion must remain available under the older
+   binaries, treat those archived rows as losing their original viewed state. If
+   tracking is enabled again later, only occurrences successfully finalized by
+   the new Runtime afterward receive a new unviewed mark — earlier receipts are
+   never backfilled.
 
 ## Service identity and database write boundaries
 

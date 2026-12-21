@@ -97,3 +97,13 @@ func TestMySQLDialectNamedLocks(t *testing.T) {
 	granted := &fakeLockConn{result: sql.NullInt64{Int64: 0, Valid: true}}
 	assert.ErrorIs(t, d.AcquireNamedLock(context.Background(), granted, "lock-c", time.Second), ErrLockTimeout)
 }
+
+type failingTxExecer struct{}
+
+func (failingTxExecer) ExecContext(context.Context, string, ...any) (sql.Result, error) {
+	return nil, errors.New("mysql SuppressUpdateTime must not execute SQL")
+}
+
+func TestMySQLSuppressUpdateTimeIsNoOp(t *testing.T) {
+	require.NoError(t, MySQL().SuppressUpdateTime(context.Background(), failingTxExecer{}))
+}

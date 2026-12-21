@@ -504,18 +504,13 @@ FROM scheduled_sessions WHERE session_id = ? FOR UPDATE`, identity.SessionID)
 
 	if sessionFound && session.UserID == identity.UserID && session.TaskID == identity.TaskID &&
 		session.OccurrenceID == identity.OccurrenceID && session.RunID == identity.RunID {
-		update := `UPDATE scheduled_sessions SET result_viewed = FALSE, update_time = update_time
-WHERE session_id = ? AND result_viewed IS NULL`
-		if s.db.d.Backend() == dialect.PostgresBackend {
-			// Suppress the session update_time trigger only after the receipt
-			// write so the receipt's own update_time still advances.
-			if err := suppressScheduledSessionUpdateTime(ctx, tx); err != nil {
-				return false, fmt.Errorf("mysql.FinishScheduledReceipt: suppress update_time: %w", err)
-			}
-			update = `UPDATE scheduled_sessions SET result_viewed = FALSE
-WHERE session_id = ? AND result_viewed IS NULL`
+		// Suppress the session update_time trigger only after the receipt
+		// write so the receipt's own update_time still advances.
+		if err := s.db.d.SuppressUpdateTime(ctx, tx); err != nil {
+			return false, fmt.Errorf("mysql.FinishScheduledReceipt: suppress update_time: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, update, identity.SessionID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE scheduled_sessions SET result_viewed = FALSE, update_time = update_time
+WHERE session_id = ? AND result_viewed IS NULL`, identity.SessionID); err != nil {
 			return false, fmt.Errorf("mysql.FinishScheduledReceipt: mark unviewed: %w", err)
 		}
 	}

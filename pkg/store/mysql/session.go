@@ -338,20 +338,11 @@ WHERE session_id = ? AND user_id = ? FOR UPDATE`, sessionID, userID)
 		return false, ErrScheduledResultViewNotApplicable
 	}
 	if !viewed.Bool {
-		update := `UPDATE ` + s.tables.Sessions + ` SET result_viewed = TRUE, update_time = update_time
-WHERE session_id = ? AND user_id = ? AND result_viewed = FALSE`
-		if s.db.d.Backend() == dialect.PostgresBackend {
-			// The SQL pins update_time explicitly (update_time = update_time);
-			// MySQL treats that as an explicit assignment and skips ON UPDATE.
-			// PostgreSQL's trigger cannot see the SET list, so suppress the shared
-			// trigger for this transaction-local write.
-			update = `UPDATE ` + s.tables.Sessions + ` SET result_viewed = TRUE
-WHERE session_id = ? AND user_id = ? AND result_viewed = FALSE`
-			if err := suppressScheduledSessionUpdateTime(ctx, tx); err != nil {
-				return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: suppress update_time: %w", err)
-			}
+		if err := s.db.d.SuppressUpdateTime(ctx, tx); err != nil {
+			return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: suppress update_time: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx, update, sessionID, userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE `+s.tables.Sessions+` SET result_viewed = TRUE, update_time = update_time
+WHERE session_id = ? AND user_id = ? AND result_viewed = FALSE`, sessionID, userID); err != nil {
 			return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: acknowledge: %w", err)
 		}
 	}
@@ -359,14 +350,6 @@ WHERE session_id = ? AND user_id = ? AND result_viewed = FALSE`
 		return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: commit: %w", err)
 	}
 	return true, nil
-}
-
-// suppressScheduledSessionUpdateTime disables the shared PostgreSQL
-// update_time trigger for the current transaction. MySQL writes instead pin
-// update_time with an explicit self-assignment.
-func suppressScheduledSessionUpdateTime(ctx context.Context, tx *Tx) error {
-	_, err := tx.ExecContext(ctx, "SELECT set_config('blowball.suppress_update_time', 'on', true)")
-	return err
 }
 
 // UpdateSessionTime touches the source's session row so it bubbles to the top
@@ -484,6 +467,18 @@ func (s *SessionStore) deleteScheduledSession(ctx context.Context, sessionID str
 		return fmt.Errorf("mysql.DeleteScheduledSession: begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Lock the live source row before archiving so a concurrent acknowledgement
+	// (or successful finish mark) either commits before the copy or observes the
+	// deleted row, never between archive copy and purge.
+	var lockedID string
+	err = tx.GetContext(ctx, &lockedID, `SELECT session_id FROM `+s.tables.Sessions+` WHERE session_id = ? FOR UPDATE`, sessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("mysql.DeleteScheduledSession: lock source: %w", err)
+	}
 
 	archive := []struct {
 		query string

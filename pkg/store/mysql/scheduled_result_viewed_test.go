@@ -230,3 +230,64 @@ func TestScheduledSessionResultViewedMigration_ExistingRowsStayNull(t *testing.T
 	require.Len(t, rows, 1)
 	assert.Nil(t, rows[0].ResultViewed)
 }
+
+func installArchiveDelayTrigger(t *testing.T, store *Store) func() {
+	t.Helper()
+	ctx := context.Background()
+	if testBackendIsPostgres() {
+		_, err := store.db.ExecContext(ctx, `CREATE OR REPLACE FUNCTION test_delay_scheduled_session_archive() RETURNS trigger AS $$
+BEGIN
+    PERFORM pg_sleep(0.75);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql`)
+		require.NoError(t, err)
+		_, err = store.db.ExecContext(ctx, `CREATE TRIGGER trg_test_delay_scheduled_session_archive
+BEFORE INSERT ON scheduled_sessions_deleted FOR EACH ROW EXECUTE FUNCTION test_delay_scheduled_session_archive()`)
+		require.NoError(t, err)
+		drop := func() {
+			_, _ = store.db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS trg_test_delay_scheduled_session_archive ON scheduled_sessions_deleted")
+			_, _ = store.db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS test_delay_scheduled_session_archive()")
+		}
+		t.Cleanup(drop)
+		return drop
+	}
+	_, err := store.db.ExecContext(ctx, `CREATE TRIGGER trg_test_delay_scheduled_session_archive
+BEFORE INSERT ON scheduled_sessions_deleted FOR EACH ROW
+SET @rv_test_delay = SLEEP(0.75)`)
+	require.NoError(t, err)
+	drop := func() {
+		_, _ = store.db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS trg_test_delay_scheduled_session_archive")
+	}
+	t.Cleanup(drop)
+	return drop
+}
+
+func TestScheduledSessionDeleteLocksSourceAgainstConcurrentAcknowledge(t *testing.T) {
+	store, scheduled, cleanup := setupScheduledStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	base := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-race", "occ-race", "run-race", "user-1", boolValue(false), base)
+	installArchiveDelayTrigger(t, store)
+
+	deleteErr := make(chan error, 1)
+	go func() {
+		deleteErr <- scheduled.DeleteSession(ctx, "ss-race")
+	}()
+	// Let the delete transaction lock the source row and enter the delayed
+	// archive insert before acknowledging.
+	time.Sleep(200 * time.Millisecond)
+
+	ack, ackErr := scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-race")
+	require.NoError(t, ackErr)
+	assert.False(t, ack, "acknowledgement must not succeed against a session being deleted")
+	require.NoError(t, <-deleteErr)
+
+	archived := archivedResultViewed(t, store, "ss-race")
+	require.NotNil(t, archived)
+	assert.False(t, *archived)
+	var live int
+	require.NoError(t, store.db.GetContext(ctx, &live, `SELECT COUNT(*) FROM scheduled_sessions WHERE session_id = ?`, "ss-race"))
+	assert.Zero(t, live)
+}

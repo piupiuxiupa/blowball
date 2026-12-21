@@ -30,6 +30,8 @@ func (mysqlDialect) StraightJoin() string { return "STRAIGHT_JOIN" }
 
 func (mysqlDialect) OuterOrderBy(string) string { return "" }
 
+func (mysqlDialect) SuppressUpdateTime(context.Context, TxExecer) error { return nil }
+
 func (mysqlDialect) AcquireNamedLock(ctx context.Context, conn LockConn, name string, wait time.Duration) error {
 	waitSeconds := int(wait / time.Second)
 	var acquired sql.NullInt64
