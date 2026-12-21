@@ -53,10 +53,11 @@ var conversionIntegrationSchema = []string{
 	"020_tool_calls.sql", "021_image_attachments.sql", "022_staged_attachments.sql",
 	"023_context_compaction_budget.sql", "024_context_compaction_anchor.sql",
 	"025_context_compaction_tool_activity.sql", "026_scheduled_agent_tasks.sql", "027_scheduled_service_fields.sql",
-	"028_scheduled_session_store.sql", "031_scheduled_subagent_run_timestamps.sql", "032_scheduled_session_conversion.sql",
+	"028_scheduled_session_store.sql", "029_scheduled_execution_control.sql",
+	"031_scheduled_subagent_run_timestamps.sql", "032_scheduled_session_conversion.sql",
 	"034_conversion_attachment_archive.sql", "035_time_filtered_list_pagination.sql",
 	"038_session_turn_selection.sql", "040_session_cite_sources.sql",
-	"042_scheduled_content_search.sql",
+	"042_scheduled_content_search.sql", "043_scheduled_session_result_viewed.sql",
 }
 
 var conversionIntegrationTables = []string{
@@ -67,6 +68,7 @@ var conversionIntegrationTables = []string{
 	"scheduled_titles", "scheduled_titles_deleted", "scheduled_tool_calls", "scheduled_turn_usage",
 	"scheduled_context_compactions", "scheduled_subagent_instances", "scheduled_subagent_runs",
 	"scheduled_attachments", "scheduled_attachments_deleted", "scheduled_task_runs", "scheduled_tasks",
+	"scheduled_execution_receipts", "scheduled_resource_drafts", "scheduled_resource_versions",
 }
 
 type conversionMySQLEnv struct {

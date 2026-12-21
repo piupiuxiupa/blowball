@@ -54,6 +54,9 @@ func (s *scheduledSessionSearchStoreStub) SearchScheduledSessions(ctx context.Co
 	return s.rows, s.next, nil
 }
 func (s *scheduledSessionSearchStoreStub) DeleteSession(context.Context, string) error { return nil }
+func (s *scheduledSessionSearchStoreStub) MarkScheduledSessionResultViewed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
 func (s *scheduledSessionSearchStoreStub) ListMessagesPaged(context.Context, string, string, int, string, string) ([]model.Message, string, error) {
 	return nil, "", nil
 }

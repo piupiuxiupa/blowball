@@ -86,6 +86,17 @@ runs on a fresh volume.
    [scheduled-content-search.md](scheduled-content-search.md) for apply order,
    verification queries, performance gate and rollback.
 
+   Task-session final-result viewed tracking adds
+   `migrations/043_scheduled_session_result_viewed.sql` (nullable `result_viewed`
+   on `scheduled_sessions` and `scheduled_sessions_deleted`; PostgreSQL equivalent
+   under `migrations/postgres/043_scheduled_session_result_viewed.sql`). Existing
+   rows stay `NULL`; do not backfill them. Apply it before deploying API/Agent
+   binaries that read or write the column (older binaries tolerate the additive
+   column), then deploy the new API/Agent binaries before clients start calling
+   the acknowledgement endpoint. Older Runtime binaries keep writing succeeded
+   receipts without marking a session, so plan an enablement boundary if needed:
+   let executions finishing under the old Runtime settle first.
+
    Databases already upgraded through 030 must apply **031 once**, rather than
    editing or rerunning 028 (its `CREATE TABLE IF NOT EXISTS` cannot upgrade an
    existing table). Pause scheduled execution and let active executions settle
@@ -410,10 +421,51 @@ History API (api role; scheduled content stays read-only, with no send-message o
 | GET | `/api/v1/scheduled-sessions?task_id=&limit=&offset=` | default 20, max 100 |
 | GET | `/api/v1/scheduled-sessions/{session_id}` | includes the immutable snapshot + actual model when the Scheduler is reachable |
 | GET | `/api/v1/scheduled-sessions/{session_id}/messages` | same cursor/order/`subagent_content` contract |
+| PUT | `/api/v1/scheduled-sessions/{session_id}/viewed` | owner-only; explicit acknowledgement after displaying the final result (`204`; `409 RESULT_VIEW_NOT_APPLICABLE` when `result_viewed` is `null`) |
 | DELETE | `/api/v1/scheduled-sessions/{session_id}` | 409 until execution stop is proven; never deletes the task/occurrence/`.cron` |
 | POST | `/api/v1/scheduled-sessions/{session_id}/convert` | api role; copy a stopped source to an ordinary interactive session |
 | POST | `/api/v1/scheduled-sessions/{session_id}/runs/{run_id}/cancel` | agent role; explicit cancel, not a stop proof |
 | GET | `/api/v1/scheduled-sessions/search?q=&scope=title\|content&task_id=&limit=&cursor=` | api role; classified live title/content search; `task_id` optional |
+
+### Final result viewed state
+
+Every scheduled-session list entry and detail response always includes
+`result_viewed`:
+
+* `null` — tracking does not apply: pre-feature history, a session still
+  running/preparing, or a run that failed, was cancelled, timed out, skipped,
+  had an unknown result, or whose final batch was not durably persisted.
+* `false` — the Runtime committed a succeeded receipt with a durable final
+  batch, and the owner has not viewed the result.
+* `true` — the owner acknowledged viewing the final result.
+
+Only the Runtime's successful terminal receipt writes `false`, in the same
+database transaction as the receipt (`NULL → FALSE`); a failed mark rolls the
+receipt back with it. Late, duplicate, or stale-generation terminal callbacks
+never reset `true`, and one occurrence's mark never affects another session.
+Deletion copies the value verbatim into `scheduled_sessions_deleted`.
+
+Reads never acknowledge: list, detail, message history, search, preloading and
+background refresh leave the state unchanged. The client flow is:
+
+1. List/detail shows an unviewed badge when `result_viewed` is `false`.
+2. When the user opens the session, load and display the final result. If the
+   page was opened before the task finished, reload the final content before
+   acknowledging; do not acknowledge from stale running-page events.
+3. After displaying the final result, call
+   `PUT /api/v1/scheduled-sessions/{session_id}/viewed` with no request body.
+   `204` covers both `false → true` and a repeated call on `true`; treat the
+   local state as `true`.
+4. `409 RESULT_VIEW_NOT_APPLICABLE` means `result_viewed` is `null` (no durable
+   successful result yet); do not retry it as a confirmation — an early call
+   does not consume a later successful result.
+5. `404 NOT_FOUND` means missing, deleted, ordinary, or another user's session;
+   unauthenticated calls return `401`.
+
+Neither the `NULL → false` write nor the acknowledgement changes the session's
+`update_time`, so list ordering, time-range filters, count and pagination stay
+stable (PostgreSQL suppresses the shared update-time trigger only for that
+transaction; MySQL pins `update_time` explicitly).
 
 ### Scheduled content search
 
@@ -578,6 +630,12 @@ Rollback returns to **scheduling disabled**, not to the embedded scheduler:
    ordinary sessions and remain usable; their scheduled sources are untouched.
    Keep migration 032, its live unique mapping, archive values, and current
    Redis/filesystem state. There is deliberately no destructive down migration.
+6. To roll back result-viewed tracking, stop client calls to the acknowledgement
+   endpoint first and then restore the prior API/Agent binaries. Keep the
+   compatible nullable `result_viewed` columns and their existing values; older
+   binaries ignore them. If tracking is enabled again later, only occurrences
+   successfully finalized by the new Runtime afterward receive a new unviewed
+   mark — earlier receipts are never backfilled.
 
 ## Service identity and database write boundaries
 

@@ -113,6 +113,7 @@ type RouteDeps struct {
 	ScheduledSessionList     gin.HandlerFunc
 	ScheduledSessionSearch   gin.HandlerFunc
 	ScheduledSessionGet      gin.HandlerFunc
+	ScheduledSessionViewed   gin.HandlerFunc
 	ScheduledSessionMessages gin.HandlerFunc
 	ScheduledSessionDelete   gin.HandlerFunc
 	ScheduledSessionConvert  gin.HandlerFunc
@@ -292,6 +293,7 @@ func RegisterAPIRoutes(r *gin.Engine, deps RouteDeps) {
 	// Static search must fork before :session_id so "search" is never an ID.
 	authed.GET("/scheduled-sessions/search", deps.ScheduledSessionSearch)
 	authed.GET("/scheduled-sessions/:session_id", deps.ScheduledSessionGet)
+	authed.PUT("/scheduled-sessions/:session_id/viewed", deps.ScheduledSessionViewed)
 	authed.GET("/scheduled-sessions/:session_id/messages", deps.ScheduledSessionMessages)
 	authed.DELETE("/scheduled-sessions/:session_id", deps.ScheduledSessionDelete)
 	authed.POST("/scheduled-sessions/:session_id/convert", deps.ScheduledSessionConvert)

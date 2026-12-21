@@ -1,0 +1,232 @@
+package mysql
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/lush/blowball/pkg/model"
+)
+
+func boolValue(v bool) *bool { return &v }
+
+func sessionResultViewed(t *testing.T, store *Store, sessionID string) *bool {
+	t.Helper()
+	var v sql.NullBool
+	require.NoError(t, store.db.GetContext(context.Background(), &v,
+		`SELECT result_viewed FROM scheduled_sessions WHERE session_id = ?`, sessionID))
+	if !v.Valid {
+		return nil
+	}
+	return boolValue(v.Bool)
+}
+
+func archivedResultViewed(t *testing.T, store *Store, sessionID string) *bool {
+	t.Helper()
+	var v sql.NullBool
+	require.NoError(t, store.db.GetContext(context.Background(), &v,
+		`SELECT result_viewed FROM scheduled_sessions_deleted WHERE session_id = ?`, sessionID))
+	if !v.Valid {
+		return nil
+	}
+	return boolValue(v.Bool)
+}
+
+func scheduledSessionUpdateTime(t *testing.T, store *Store, sessionID string) time.Time {
+	t.Helper()
+	var got time.Time
+	require.NoError(t, store.db.GetContext(context.Background(), &got,
+		`SELECT update_time FROM scheduled_sessions WHERE session_id = ?`, sessionID))
+	return got.UTC()
+}
+
+func seedScheduledSessionWithResultViewed(t *testing.T, store *Store, scheduled *SessionStore, sessionID, occurrenceID, runID, userID string, viewed *bool, updated time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	sess := scheduledTestSession(sessionID, occurrenceID, runID)
+	sess.UserID = userID
+	_, err := scheduled.CreateScheduledSession(ctx, sess)
+	require.NoError(t, err)
+	if viewed == nil {
+		_, err = store.db.ExecContext(ctx, `UPDATE scheduled_sessions SET update_time = ? WHERE session_id = ?`,
+			updated.UTC(), sessionID)
+	} else {
+		_, err = store.db.ExecContext(ctx, `UPDATE scheduled_sessions SET result_viewed = ?, update_time = ? WHERE session_id = ?`,
+			*viewed, updated.UTC(), sessionID)
+	}
+	require.NoError(t, err)
+}
+
+func TestScheduledSessionResultViewedReadAndAcknowledge(t *testing.T) {
+	store, scheduled, cleanup := setupScheduledStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	base := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-null", "occ-null", "run-null", "user-1", nil, base)
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-false", "occ-false", "run-false", "user-1", boolValue(false), base.Add(time.Hour))
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-true", "occ-true", "run-true", "user-1", boolValue(true), base.Add(2*time.Hour))
+
+	wantStates := map[string]*bool{
+		"ss-null":  nil,
+		"ss-false": boolValue(false),
+		"ss-true":  boolValue(true),
+	}
+	for id, want := range wantStates {
+		got, err := scheduled.GetScheduledSessionByID(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		if want == nil {
+			assert.Nil(t, got.ResultViewed, id)
+		} else {
+			require.NotNil(t, got.ResultViewed, id)
+			assert.Equal(t, *want, *got.ResultViewed, id)
+		}
+	}
+
+	rows, count, err := scheduled.ListScheduledSessions(ctx, "user-1", "task-1", model.HistoryListFilter{Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), count)
+	require.Len(t, rows, 3)
+	assert.Equal(t, []string{"ss-true", "ss-false", "ss-null"}, []string{rows[0].SessionID, rows[1].SessionID, rows[2].SessionID})
+	require.NotNil(t, rows[0].ResultViewed)
+	assert.True(t, *rows[0].ResultViewed)
+	require.NotNil(t, rows[1].ResultViewed)
+	assert.False(t, *rows[1].ResultViewed)
+	assert.Nil(t, rows[2].ResultViewed)
+
+	// NULL is not applicable and never written.
+	ack, err := scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-null")
+	assert.False(t, ack)
+	assert.ErrorIs(t, err, ErrScheduledResultViewNotApplicable)
+	assert.Nil(t, sessionResultViewed(t, store, "ss-null"))
+	assert.True(t, scheduledSessionUpdateTime(t, store, "ss-null").Equal(base))
+
+	// FALSE -> TRUE preserves update_time.
+	ack, err = scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-false")
+	require.NoError(t, err)
+	require.True(t, ack)
+	assert.True(t, *sessionResultViewed(t, store, "ss-false"))
+	assert.True(t, scheduledSessionUpdateTime(t, store, "ss-false").Equal(base.Add(time.Hour)))
+
+	// TRUE is idempotent and preserves update_time.
+	for range 2 {
+		ack, err = scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-false")
+		require.NoError(t, err)
+		require.True(t, ack)
+	}
+	ack, err = scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-true")
+	require.NoError(t, err)
+	require.True(t, ack)
+	assert.True(t, scheduledSessionUpdateTime(t, store, "ss-true").Equal(base.Add(2*time.Hour)))
+
+	// Another owner, a missing ID, and an ordinary-table ID are all not found.
+	for _, tc := range []struct {
+		userID, sessionID string
+	}{
+		{"user-2", "ss-null"},
+		{"user-2", "ss-false"},
+		{"user-1", "missing-session"},
+	} {
+		ack, err = scheduled.MarkScheduledSessionResultViewed(ctx, tc.userID, tc.sessionID)
+		require.NoError(t, err, tc.sessionID)
+		assert.False(t, ack, tc.sessionID)
+	}
+	assert.Nil(t, sessionResultViewed(t, store, "ss-null"), "foreign owner must not mutate NULL")
+	_, err = store.db.ExecContext(ctx, `INSERT INTO sessions (session_id, user_id, trace_id) VALUES ('ordinary-1', 'user-1', 'trace-1')`)
+	require.NoError(t, err)
+	ack, err = scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ordinary-1")
+	require.NoError(t, err)
+	assert.False(t, ack, "ordinary sessions are never looked up")
+
+	// Acknowledgement leaves list ordering and time-range membership intact.
+	rows, count, err = scheduled.ListScheduledSessions(ctx, "user-1", "task-1", model.HistoryListFilter{Limit: 20})
+	require.NoError(t, err)
+	require.Equal(t, int64(3), count)
+	require.Len(t, rows, 3)
+	assert.Equal(t, []string{"ss-true", "ss-false", "ss-null"}, []string{rows[0].SessionID, rows[1].SessionID, rows[2].SessionID})
+
+	start, end := base.Add(30*time.Minute), base.Add(90*time.Minute)
+	rows, count, err = scheduled.ListScheduledSessions(ctx, "user-1", "task-1", model.HistoryListFilter{
+		TimeField: "update_time", StartTime: &start, EndTime: &end, Limit: 20,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "ss-false", rows[0].SessionID)
+}
+
+func TestScheduledSessionResultViewedArchiveAndIsolation(t *testing.T) {
+	store, scheduled, cleanup := setupScheduledStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	base := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-a", "occ-a", "run-a", "user-1", boolValue(false), base)
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-b", "occ-b", "run-b", "user-1", boolValue(false), base.Add(time.Minute))
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-null", "occ-null", "run-null", "user-1", nil, base.Add(2*time.Minute))
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-true", "occ-true", "run-true", "user-1", boolValue(true), base.Add(3*time.Minute))
+
+	// Acknowledging one session never touches another session in the same task.
+	ack, err := scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-a")
+	require.NoError(t, err)
+	require.True(t, ack)
+	assert.True(t, *sessionResultViewed(t, store, "ss-a"))
+	assert.False(t, *sessionResultViewed(t, store, "ss-b"))
+
+	require.NoError(t, scheduled.DeleteSession(ctx, "ss-b"))
+	require.NoError(t, scheduled.DeleteSession(ctx, "ss-null"))
+	require.NoError(t, scheduled.DeleteSession(ctx, "ss-true"))
+
+	require.NotNil(t, archivedResultViewed(t, store, "ss-b"))
+	assert.False(t, *archivedResultViewed(t, store, "ss-b"))
+	assert.Nil(t, archivedResultViewed(t, store, "ss-null"))
+	require.NotNil(t, archivedResultViewed(t, store, "ss-true"))
+	assert.True(t, *archivedResultViewed(t, store, "ss-true"))
+
+	require.NotNil(t, sessionResultViewed(t, store, "ss-a"))
+	assert.True(t, *sessionResultViewed(t, store, "ss-a"))
+}
+
+func TestScheduledSessionResultViewedMigration_ExistingRowsStayNull(t *testing.T) {
+	store, scheduled, cleanup := setupScheduledStore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	// Simulate the pre-043 schema and seed historical live/archive rows.
+	for _, table := range []string{"scheduled_sessions", "scheduled_sessions_deleted"} {
+		_, err := store.db.ExecContext(ctx, "ALTER TABLE "+table+" DROP COLUMN result_viewed")
+		require.NoError(t, err)
+	}
+	_, err := store.db.ExecContext(ctx, `INSERT INTO scheduled_sessions
+		(session_id, user_id, task_id, occurrence_id, run_id, trace_id)
+		VALUES ('ss-legacy-upgrade', 'user-1', 'task-1', 'occ-legacy-upgrade', 'run-legacy-upgrade', 'trace-1')`)
+	require.NoError(t, err)
+	_, err = store.db.ExecContext(ctx, `INSERT INTO scheduled_sessions_deleted
+		(session_id, user_id, task_id, occurrence_id, run_id, trace_id, deletion_id)
+		VALUES ('ss-legacy-archived', 'user-1', 'task-1', 'occ-legacy-archived', 'run-legacy-archived', 'trace-1', 'del-legacy')`)
+	require.NoError(t, err)
+
+	migration := "../../../migrations/043_scheduled_session_result_viewed.sql"
+	if testBackendIsPostgres() {
+		migration = "../../../migrations/postgres/043_scheduled_session_result_viewed.sql"
+	}
+	execSQLFile(t, store, migration)
+
+	assert.Nil(t, sessionResultViewed(t, store, "ss-legacy-upgrade"), "history must stay NULL after upgrade")
+	assert.Nil(t, archivedResultViewed(t, store, "ss-legacy-archived"), "archive history must stay NULL after upgrade")
+
+	got, err := scheduled.GetScheduledSessionByID(ctx, "ss-legacy-upgrade")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Nil(t, got.ResultViewed)
+	rows, count, err := scheduled.ListScheduledSessions(ctx, "user-1", "task-1", model.HistoryListFilter{Limit: 20})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+	require.Len(t, rows, 1)
+	assert.Nil(t, rows[0].ResultViewed)
+}

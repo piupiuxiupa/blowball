@@ -113,6 +113,7 @@ func Wire(rt *boot.Runtime, sessSvc *service.SessionService) handler.RouteDeps {
 		ScheduledSessionList:             scheduledSessionHandler.List,
 		ScheduledSessionSearch:           scheduledSessionHandler.Search,
 		ScheduledSessionGet:              scheduledSessionHandler.Get,
+		ScheduledSessionViewed:           scheduledSessionHandler.MarkViewed,
 		ScheduledSessionMessages:         scheduledSessionHandler.Messages,
 		ScheduledSessionDelete:           scheduledSessionHandler.Delete,
 		ScheduledSessionConvert:          scheduledSessionHandler.Convert,

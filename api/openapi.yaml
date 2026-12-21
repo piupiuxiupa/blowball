@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: blowball Multi-Agent Backend API
-  version: "1.10.0"
+  version: "1.11.0"
   description: |
     HTTP API surface for the blowball multi-agent backend.
 
@@ -64,6 +64,16 @@ info:
     (required `scope=title|content`, optional `task_id`), both with
     query-bound opaque cursors, bounded plain-text snippets, and no exact
     count.
+
+    1.11.0 — task-session final-result viewed state. Scheduled-session list
+    and detail always return `result_viewed`: `null` when tracking does not
+    apply (pre-feature history, running/failed/unknown runs), `false` for a
+    durable successful result that has not been viewed, and `true` after
+    owner acknowledgement. Only a Runtime succeeded receipt with a durable
+    final batch sets `false`; reads never acknowledge and neither state write
+    changes `update_time`. Owners acknowledge an explicitly displayed result
+    with `PUT /api/v1/scheduled-sessions/{session_id}/viewed` (`204`; `409
+    RESULT_VIEW_NOT_APPLICABLE` when `result_viewed` is `null`).
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -1943,7 +1953,7 @@ components:
         total_bytes: {type: integer, format: int64}
     ScheduledSession:
       type: object
-      required: [session_id, title, task_id, occurrence_id, run_id, session_source, create_time, update_time]
+      required: [session_id, title, task_id, occurrence_id, run_id, result_viewed, session_source, create_time, update_time]
       properties:
         session_id: {type: string}
         title: {type: string}
@@ -1951,6 +1961,15 @@ components:
         occurrence_id: {type: string}
         run_id: {type: string}
         context_compacted: {type: boolean}
+        result_viewed:
+          type: boolean
+          nullable: true
+          description: >-
+            Always present. null means result view tracking does not apply
+            (pre-feature history, running/failed/cancelled/timed-out/skipped or
+            unknown runs, or a final batch that was not durably persisted);
+            false means a durable successful final result has not been viewed;
+            true means the owner acknowledged viewing it.
         session_source: {type: string, enum: [scheduled]}
         create_time: {type: string, format: date-time}
         update_time: {type: string, format: date-time}
@@ -4245,7 +4264,10 @@ paths:
         Independent from the ordinary session list: task sessions never appear
         there and ordinary sessions never appear here. `time_field` controls
         both filtering and descending sorting; `session_id DESC` breaks ties.
-        Bounds form a half-open `[start_time, end_time)` interval.
+        Bounds form a half-open `[start_time, end_time)` interval. Every entry
+        always includes `result_viewed` (nullable tri-state); reads never
+        acknowledge a result or change `update_time`, ordering, count or
+        filtering.
       security:
         - BearerAuth: []
       parameters:
@@ -4388,7 +4410,9 @@ paths:
         Owner-only. Includes the immutable historical snapshot and the actual
         model when the Scheduler is reachable; a Scheduler outage degrades to
         the session row without the snapshot. The current editable task
-        configuration is read through the task GET endpoint.
+        configuration is read through the task GET endpoint. The response
+        always includes `result_viewed`; reading it never acknowledges the
+        result.
       security:
         - BearerAuth: []
       responses:
@@ -4421,6 +4445,36 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '409':
           description: EXECUTION_STOP_NOT_PROVEN — cancel and obtain a stop proof first.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+  /api/v1/scheduled-sessions/{session_id}/viewed:
+    parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema: {type: string}
+    put:
+      tags: [scheduled-sessions]
+      summary: Acknowledge that the owner has viewed a task session's final result
+      description: |
+        Owner-only, no request body. The client calls this only after
+        displaying the final result to the user. `false` atomically becomes
+        `true`; a repeated call on `true` is idempotent. `result_viewed=null`
+        is not applicable and is rejected with 409 without writing (an early
+        acknowledgement never consumes a later successful result). Read
+        requests never acknowledge. The write preserves the session's
+        `update_time`, list order, time filters, count and pagination.
+      security:
+        - BearerAuth: []
+      responses:
+        '204':
+          description: Acknowledged (including an idempotent repeat).
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Missing, deleted, ordinary, or another user's session (NOT_FOUND); no session is modified.
+          content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+        '409':
+          description: RESULT_VIEW_NOT_APPLICABLE — result_viewed is null (no durable successful result to acknowledge).
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
   /api/v1/scheduled-sessions/{session_id}/convert:
     parameters:

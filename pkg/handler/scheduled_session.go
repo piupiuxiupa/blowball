@@ -21,11 +21,13 @@ import (
 	"go.uber.org/zap"
 )
 
-// ScheduledSessionsService is the read-only scheduled-session surface.
+// ScheduledSessionsService is the scheduled-session history and result-viewed
+// acknowledgement surface.
 type ScheduledSessionsService interface {
 	List(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]service.ScheduledSessionSummary, int64, error)
 	Search(ctx context.Context, userID string, request model.ScheduledSessionSearchRequest) (model.ScheduledSessionSearchResponse, error)
 	GetDetail(ctx context.Context, userID, sessionID string) (*service.ScheduledSessionDetail, error)
+	MarkResultViewed(ctx context.Context, userID, sessionID string) error
 	Messages(ctx context.Context, userID, sessionID, cursorStr string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
 	ToolCalls(ctx context.Context, userID, sessionID string) ([]model.ToolCall, error)
 	Delete(ctx context.Context, userID, sessionID string) error
@@ -44,8 +46,9 @@ type ScheduledOccurrenceLookup interface {
 }
 
 // ScheduledSessionHandler serves the task-session history endpoints. Task
-// sessions are read-only: there is deliberately no send-message or manual
-// re-run route.
+// sessions are conversation-read-only: there is deliberately no send-message
+// or manual re-run route; only explicit result-viewed acknowledgement, delete
+// and conversion write state.
 type ScheduledSessionHandler struct {
 	sessions     ScheduledSessionsService
 	converter    ScheduledSessionConversionService
@@ -71,6 +74,7 @@ type scheduledSessionListEntry struct {
 	OccurrenceID     string    `json:"occurrence_id"`
 	RunID            string    `json:"run_id"`
 	ContextCompacted bool      `json:"context_compacted"`
+	ResultViewed     *bool     `json:"result_viewed"`
 	SessionSource    string    `json:"session_source"`
 	UpdateTime       time.Time `json:"update_time"`
 	CreateTime       time.Time `json:"create_time"`
@@ -83,6 +87,7 @@ type scheduledSessionDetail struct {
 	OccurrenceID     string          `json:"occurrence_id"`
 	RunID            string          `json:"run_id"`
 	ContextCompacted bool            `json:"context_compacted"`
+	ResultViewed     *bool           `json:"result_viewed"`
 	SessionSource    string          `json:"session_source"`
 	UpdateTime       time.Time       `json:"update_time"`
 	CreateTime       time.Time       `json:"create_time"`
@@ -112,6 +117,7 @@ func (h *ScheduledSessionHandler) List(c *gin.Context) {
 			SessionID: r.SessionID, Title: r.Title, TaskID: r.TaskID,
 			OccurrenceID: r.OccurrenceID, RunID: r.RunID,
 			ContextCompacted: r.ContextCompacted,
+			ResultViewed:     r.ResultViewed,
 			SessionSource:    string(r.Source),
 			UpdateTime:       r.UpdateTime, CreateTime: r.CreateTime,
 		})
@@ -199,6 +205,7 @@ func (h *ScheduledSessionHandler) Get(c *gin.Context) {
 		SessionID: detail.Session.SessionID, Title: detail.Title,
 		TaskID: detail.Session.TaskID, OccurrenceID: detail.Session.OccurrenceID,
 		RunID: detail.Session.RunID, ContextCompacted: detail.Session.ContextCompacted,
+		ResultViewed:  detail.Session.ResultViewed,
 		SessionSource: string(model.SessionSourceScheduled),
 		UpdateTime:    detail.Session.UpdateTime, CreateTime: detail.Session.CreateTime,
 	}
@@ -339,6 +346,22 @@ func writeScheduledSessionConversionError(c *gin.Context, ctx context.Context, e
 	}
 }
 
+// MarkViewed handles PUT /api/v1/scheduled-sessions/:session_id/viewed. The
+// client calls it after displaying a final result; reads never acknowledge.
+func (h *ScheduledSessionHandler) MarkViewed(c *gin.Context) {
+	userID := middleware.UserIDFromCtx(c)
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, errorBody("UNAUTHORIZED", "authentication required"))
+		return
+	}
+	ctx := trace.WithContext(c.Request.Context(), middleware.TraceIDFromCtx(c))
+	if err := h.sessions.MarkResultViewed(ctx, userID, c.Param("session_id")); err != nil {
+		writeScheduledSessionError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // Delete handles DELETE /api/v1/scheduled-sessions/:session_id.
 func (h *ScheduledSessionHandler) Delete(c *gin.Context) {
 	userID := middleware.UserIDFromCtx(c)
@@ -360,6 +383,8 @@ func writeScheduledSessionError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrScheduledSessionActive):
 		c.JSON(http.StatusConflict, errorBody("EXECUTION_STOP_NOT_PROVEN",
 			"execution may still be running; cancel and obtain a stop proof before deleting"))
+	case errors.Is(err, service.ErrScheduledSessionResultNotApplicable):
+		c.JSON(http.StatusConflict, errorBody("RESULT_VIEW_NOT_APPLICABLE", "scheduled session result view is not applicable"))
 	default:
 		c.JSON(http.StatusInternalServerError, errorBody("INTERNAL", "scheduled session operation failed"))
 	}

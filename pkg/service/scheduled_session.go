@@ -22,6 +22,10 @@ var ErrScheduledSessionNotFound = errors.New("scheduled session not found")
 // proof exists.
 var ErrScheduledSessionActive = errors.New("scheduled session execution may still be running")
 
+// ErrScheduledSessionResultNotApplicable reports that the task session exists
+// but result_viewed is NULL, so the final result cannot be acknowledged.
+var ErrScheduledSessionResultNotApplicable = errors.New("scheduled session result view not applicable")
+
 // ScheduledSessionStore is the narrow, source-bound persistence surface for
 // task conversations. It is satisfied only by a SessionStore bound to the
 // scheduled table group — never by the raw interactive store.
@@ -34,6 +38,7 @@ type ScheduledSessionStore interface {
 	ListScheduledSessions(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]mysql.SessionWithTitle, int64, error)
 	SearchScheduledSessions(ctx context.Context, userID string, params model.ScheduledSessionSearchParams) ([]model.ScheduledSessionSearchResult, string, error)
 	DeleteSession(ctx context.Context, sessionID string) error
+	MarkScheduledSessionResultViewed(ctx context.Context, userID, sessionID string) (bool, error)
 	ListMessagesPaged(ctx context.Context, sessionID, cursorStr string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
 	ListToolCalls(ctx context.Context, sessionID string) ([]model.ToolCall, error)
 	GetTitle(ctx context.Context, sessionID string) (*model.Title, error)
@@ -47,6 +52,7 @@ type ScheduledSessionSummary struct {
 	OccurrenceID     string              `json:"occurrence_id"`
 	RunID            string              `json:"run_id"`
 	ContextCompacted bool                `json:"context_compacted"`
+	ResultViewed     *bool               `json:"result_viewed"`
 	Source           model.SessionSource `json:"session_source"`
 	UpdateTime       time.Time           `json:"update_time"`
 	CreateTime       time.Time           `json:"create_time"`
@@ -147,6 +153,7 @@ func (s *ScheduledSessions) List(ctx context.Context, userID, taskID string, fil
 			OccurrenceID:     r.OccurrenceID,
 			RunID:            r.RunID,
 			ContextCompacted: r.ContextCompacted,
+			ResultViewed:     r.ResultViewed,
 			Source:           model.SessionSourceScheduled,
 			UpdateTime:       r.UpdateTime,
 			CreateTime:       r.CreateTime,
@@ -241,6 +248,24 @@ func (s *ScheduledSessions) ToolCalls(ctx context.Context, userID, sessionID str
 		return nil, ErrScheduledSessionNotFound
 	}
 	return s.store.ListToolCalls(ctx, sessionID)
+}
+
+// MarkResultViewed acknowledges a displayed final result for one owned live
+// task session. A missing/foreign/ordinary session maps to not found, NULL
+// result_viewed maps to ErrScheduledSessionResultNotApplicable, and false/true
+// both acknowledge successfully.
+func (s *ScheduledSessions) MarkResultViewed(ctx context.Context, userID, sessionID string) error {
+	acknowledged, err := s.store.MarkScheduledSessionResultViewed(ctx, userID, sessionID)
+	if errors.Is(err, mysql.ErrScheduledResultViewNotApplicable) {
+		return ErrScheduledSessionResultNotApplicable
+	}
+	if err != nil {
+		return fmt.Errorf("scheduled session mark viewed: %w", err)
+	}
+	if !acknowledged {
+		return ErrScheduledSessionNotFound
+	}
+	return nil
 }
 
 // Delete archives and purges one owner's stopped scheduled session. A session

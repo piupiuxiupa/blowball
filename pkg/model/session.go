@@ -80,6 +80,11 @@ type Session struct {
 	TaskID       string `db:"task_id"       json:"task_id,omitempty"`
 	OccurrenceID string `db:"occurrence_id" json:"occurrence_id,omitempty"`
 	RunID        string `db:"run_id"        json:"run_id,omitempty"`
+	// ResultViewed mirrors scheduled_sessions.result_viewed (migration 043):
+	// nil = result view tracking does not apply (pre-feature history,
+	// running/failed/unknown runs), false = durable successful result unseen,
+	// true = viewed. It is never set for ordinary sessions.
+	ResultViewed *bool `db:"result_viewed" json:"result_viewed"`
 
 	// Source is derived from the table group that produced the row. It is
 	// emitted on scheduled-session DTOs so historical occurrences can state

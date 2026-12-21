@@ -19,7 +19,7 @@ var expectedDBTags = map[string][]string{
 		"session_id", "user_id", "trace_id",
 		"update_time", "create_time", "context_compacted", "converted_from_scheduled_session_id",
 		"last_model", "last_reasoning_effort", "last_output_format", "last_cite_sources",
-		"task_id", "occurrence_id", "run_id", "-",
+		"task_id", "occurrence_id", "run_id", "result_viewed", "-",
 	},
 	"Title": {
 		"session_id", "title", "trace_id", "is_manual",
@@ -112,7 +112,7 @@ func TestStructs_JSONTagsRoundTrip(t *testing.T) {
 				UpdateTime: time.Date(2026, 6, 11, 0, 0, 0, 0, time.UTC),
 				CreateTime: time.Date(2026, 6, 11, 0, 0, 0, 0, time.UTC),
 			},
-			want: []string{"session_id", "user_id", "trace_id", "update_time", "create_time", "context_compacted"},
+			want: []string{"session_id", "user_id", "trace_id", "update_time", "create_time", "context_compacted", "result_viewed"},
 		},
 		{
 			name: "Title",

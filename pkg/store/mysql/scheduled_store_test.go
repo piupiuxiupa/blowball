@@ -21,6 +21,7 @@ var scheduledSchemaFiles = []string{
 	"../../../migrations/028_scheduled_session_store.sql",
 	"../../../migrations/029_scheduled_execution_control.sql",
 	"../../../migrations/031_scheduled_subagent_run_timestamps.sql",
+	"../../../migrations/043_scheduled_session_result_viewed.sql",
 }
 
 var scheduledTableNames = []string{

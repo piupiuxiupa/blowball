@@ -50,6 +50,7 @@ var conversionSchemaFiles = []string{
 	"../../../migrations/034_conversion_attachment_archive.sql",
 	"../../../migrations/038_session_turn_selection.sql",
 	citeSourcesMigration,
+	"../../../migrations/043_scheduled_session_result_viewed.sql",
 }
 
 var conversionTableNames = []string{

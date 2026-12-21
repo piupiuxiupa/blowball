@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	schedulerv1 "github.com/lush/blowball/api/gen/go/scheduler/v1"
@@ -32,6 +33,8 @@ type fakeScheduledSessions struct {
 	convertID  string
 	convertErr error
 	converted  []string
+	viewed     []string
+	viewedErr  error
 
 	searchCalls  int
 	searchUserID string
@@ -75,6 +78,10 @@ func (f *fakeScheduledSessions) Convert(_ context.Context, _, sessionID string) 
 	f.converted = append(f.converted, sessionID)
 	return f.convertID, f.convertErr
 }
+func (f *fakeScheduledSessions) MarkResultViewed(_ context.Context, _, sessionID string) error {
+	f.viewed = append(f.viewed, sessionID)
+	return f.viewedErr
+}
 
 type fakeOccurrenceLookup struct {
 	resp *schedulerv1.GetOccurrenceResponse
@@ -97,6 +104,7 @@ func scheduledSessionEnv(authenticated bool, svc *fakeScheduledSessions, occ Sch
 	r.GET("/api/v1/scheduled-sessions", h.List)
 	r.GET("/api/v1/scheduled-sessions/search", h.Search)
 	r.GET("/api/v1/scheduled-sessions/:session_id", h.Get)
+	r.PUT("/api/v1/scheduled-sessions/:session_id/viewed", h.MarkViewed)
 	r.GET("/api/v1/scheduled-sessions/:session_id/messages", h.Messages)
 	r.DELETE("/api/v1/scheduled-sessions/:session_id", h.Delete)
 	r.POST("/api/v1/scheduled-sessions/:session_id/convert", h.Convert)
@@ -350,4 +358,92 @@ func TestScheduledResourceHandlerErrors(t *testing.T) {
 	engine = resourceEnv(true, fakeResources{err: resource.ErrUnavailable})
 	w = scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-tasks/task-1/resources", "")
 	require.Equal(t, http.StatusServiceUnavailable, w.Code)
+}
+
+func TestScheduledSessionHandlerResultViewedTriState(t *testing.T) {
+	unviewed, viewed := false, true
+	svc := &fakeScheduledSessions{
+		listCount: 3,
+		summaries: []service.ScheduledSessionSummary{
+			{SessionID: "ss-null", Source: model.SessionSourceScheduled},
+			{SessionID: "ss-false", Source: model.SessionSourceScheduled, ResultViewed: &unviewed},
+			{SessionID: "ss-true", Source: model.SessionSourceScheduled, ResultViewed: &viewed},
+		},
+	}
+	engine := scheduledSessionEnv(true, svc, nil)
+
+	w := scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-sessions", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var list struct {
+		Sessions []map[string]any `json:"sessions"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Sessions, 3)
+	want := map[string]any{"ss-null": nil, "ss-false": false, "ss-true": true}
+	for _, entry := range list.Sessions {
+		id, _ := entry["session_id"].(string)
+		value, present := entry["result_viewed"]
+		require.True(t, present, "list entry %s must include result_viewed explicitly", id)
+		assert.Equal(t, want[id], value, id)
+	}
+	assert.Empty(t, svc.viewed, "list reads never acknowledge")
+
+	for _, tc := range []struct {
+		sessionID string
+		viewed    *bool
+		want      any
+	}{
+		{"ss-null", nil, nil},
+		{"ss-false", &unviewed, false},
+		{"ss-true", &viewed, true},
+	} {
+		svc.detail = &service.ScheduledSessionDetail{
+			Session: model.Session{SessionID: tc.sessionID, UserID: "user-1", ResultViewed: tc.viewed},
+			Title:   "nightly",
+		}
+		w = scheduledTaskRequest(engine, http.MethodGet, "/api/v1/scheduled-sessions/"+tc.sessionID, "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var detail map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
+		value, present := detail["result_viewed"]
+		require.True(t, present, "detail %s must include result_viewed explicitly", tc.sessionID)
+		assert.Equal(t, tc.want, value, tc.sessionID)
+	}
+	assert.Empty(t, svc.viewed, "detail reads never acknowledge")
+}
+
+func TestScheduledSessionHandlerMarkViewed(t *testing.T) {
+	svc := &fakeScheduledSessions{}
+	engine := scheduledSessionEnv(true, svc, nil)
+
+	w := scheduledTaskRequest(engine, http.MethodPut, "/api/v1/scheduled-sessions/ss-1/viewed", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	assert.Empty(t, w.Body.String())
+	require.Equal(t, []string{"ss-1"}, svc.viewed)
+
+	w = scheduledTaskRequest(engine, http.MethodPut, "/api/v1/scheduled-sessions/ss-1/viewed", "")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	require.Equal(t, []string{"ss-1", "ss-1"}, svc.viewed, "repeated acknowledgement is idempotent")
+
+	for _, tc := range []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{"not applicable", service.ErrScheduledSessionResultNotApplicable, http.StatusConflict, "RESULT_VIEW_NOT_APPLICABLE"},
+		{"not found", service.ErrScheduledSessionNotFound, http.StatusNotFound, "NOT_FOUND"},
+		{"internal", errors.New("boom"), http.StatusInternalServerError, "INTERNAL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc.viewedErr = tc.err
+			w := scheduledTaskRequest(engine, http.MethodPut, "/api/v1/scheduled-sessions/ss-1/viewed", "")
+			require.Equal(t, tc.status, w.Code, w.Body.String())
+			require.Contains(t, w.Body.String(), `"code":"`+tc.code+`"`)
+		})
+	}
+
+	unauth := scheduledSessionEnv(false, &fakeScheduledSessions{}, nil)
+	w = scheduledTaskRequest(unauth, http.MethodPut, "/api/v1/scheduled-sessions/ss-1/viewed", "")
+	require.Equal(t, http.StatusUnauthorized, w.Code)
 }

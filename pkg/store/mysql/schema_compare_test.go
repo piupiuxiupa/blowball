@@ -26,6 +26,7 @@ func schemaBoolColumn(table, col string) bool {
 		"model_catalog_entries.thinking", "model_catalog_entries.vision",
 		"scheduled_execution_receipts.stop_proof_present",
 		"scheduled_sessions.context_compacted", "scheduled_sessions_deleted.context_compacted",
+		"scheduled_sessions.result_viewed", "scheduled_sessions_deleted.result_viewed",
 		"scheduled_subagent_runs.resume_eligible", "scheduled_tasks.enabled",
 		"scheduled_titles.is_manual", "sessions.context_compacted",
 		"sessions.last_cite_sources", "sessions_deleted.last_cite_sources",

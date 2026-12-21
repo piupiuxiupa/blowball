@@ -82,6 +82,7 @@ func (f *fakeScheduledStore) ListScheduledSessions(_ context.Context, userID, ta
 		out = append(out, mysql.SessionWithTitle{
 			SessionID: sess.SessionID, UserID: sess.UserID, TaskID: sess.TaskID,
 			OccurrenceID: sess.OccurrenceID, RunID: sess.RunID, Title: f.titles[sess.SessionID].Title,
+			ResultViewed: cloneResultViewed(sess.ResultViewed),
 		})
 	}
 	return out, f.listCount, nil
@@ -105,6 +106,28 @@ func (f *fakeScheduledStore) DeleteSession(_ context.Context, sessionID string) 
 	f.deleted = append(f.deleted, sessionID)
 	delete(f.sessions, sessionID)
 	return nil
+}
+
+func (f *fakeScheduledStore) MarkScheduledSessionResultViewed(_ context.Context, userID, sessionID string) (bool, error) {
+	sess, ok := f.sessions[sessionID]
+	if !ok || sess.UserID != userID {
+		return false, nil
+	}
+	if sess.ResultViewed == nil {
+		return false, mysql.ErrScheduledResultViewNotApplicable
+	}
+	viewed := true
+	sess.ResultViewed = &viewed
+	f.sessions[sessionID] = sess
+	return true, nil
+}
+
+func cloneResultViewed(v *bool) *bool {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
 }
 
 func (f *fakeScheduledStore) ListMessagesPaged(_ context.Context, sessionID, _ string, _ int, _, _ string) ([]model.Message, string, error) {
@@ -201,4 +224,41 @@ func TestNewScheduledSessions_RejectsInteractiveStore(t *testing.T) {
 	store := newFakeScheduledStore()
 	store.source = model.SessionSourceInteractive
 	assert.Panics(t, func() { NewScheduledSessions(store, nil) })
+}
+
+func TestScheduledSessions_MarkResultViewedAndListTriState(t *testing.T) {
+	store, svc, _ := newScheduledFixture(t)
+	ctx := context.Background()
+	unviewed := false
+	viewed := true
+	store.sessions["ss-null"] = model.Session{SessionID: "ss-null", UserID: "owner", TaskID: "task-1"}
+	store.sessions["ss-false"] = model.Session{SessionID: "ss-false", UserID: "owner", TaskID: "task-1", ResultViewed: &unviewed}
+	store.sessions["ss-true"] = model.Session{SessionID: "ss-true", UserID: "owner", TaskID: "task-1", ResultViewed: &viewed}
+	store.sessions["ss-foreign"] = model.Session{SessionID: "ss-foreign", UserID: "other", TaskID: "task-1", ResultViewed: &unviewed}
+
+	rows, _, err := svc.List(ctx, "owner", "task-1", model.HistoryListFilter{Limit: 20})
+	require.NoError(t, err)
+	byID := map[string]*bool{}
+	for _, row := range rows {
+		byID[row.SessionID] = row.ResultViewed
+	}
+	assert.Nil(t, byID["ss-null"])
+	require.NotNil(t, byID["ss-false"])
+	assert.False(t, *byID["ss-false"])
+	require.NotNil(t, byID["ss-true"])
+	assert.True(t, *byID["ss-true"])
+
+	assert.ErrorIs(t, svc.MarkResultViewed(ctx, "owner", "ss-null"), ErrScheduledSessionResultNotApplicable)
+	assert.Nil(t, store.sessions["ss-null"].ResultViewed)
+
+	require.NoError(t, svc.MarkResultViewed(ctx, "owner", "ss-false"))
+	require.NoError(t, svc.MarkResultViewed(ctx, "owner", "ss-false"))
+	require.NotNil(t, store.sessions["ss-false"].ResultViewed)
+	assert.True(t, *store.sessions["ss-false"].ResultViewed)
+	require.NoError(t, svc.MarkResultViewed(ctx, "owner", "ss-true"))
+
+	assert.ErrorIs(t, svc.MarkResultViewed(ctx, "owner", "ss-foreign"), ErrScheduledSessionNotFound)
+	assert.ErrorIs(t, svc.MarkResultViewed(ctx, "owner", "missing"), ErrScheduledSessionNotFound)
+	require.NotNil(t, store.sessions["ss-foreign"].ResultViewed)
+	assert.False(t, *store.sessions["ss-foreign"].ResultViewed)
 }

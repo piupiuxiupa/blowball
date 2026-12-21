@@ -419,15 +419,23 @@ WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ? AND
 	return n == 1, err
 }
 
-// FinishScheduledReceipt writes the terminal fact with a positive stop proof.
-// It is called only AFTER the final message batch is durable, and only by the
-// current generation/worker.
-func (s *Store) FinishScheduledReceipt(ctx context.Context, occurrenceID string, generation uint64, workerGeneration, status, reason, lastError string, now time.Time) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE scheduled_execution_receipts
+// finishScheduledReceiptSQL is the generation/worker-fenced terminal CAS.
+const finishScheduledReceiptSQL = `UPDATE scheduled_execution_receipts
 SET status = ?, reason = ?, last_error = NULLIF(?, ''), finished_at = ?, lease_until = NULL,
     stop_proof_present = TRUE, stop_proof_generation = ?, stop_proof_kind = ?, stop_proof_at = ?
 WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ?
-  AND status IN ('preparing','start_intent','running','uncertain') AND stop_proof_present = FALSE`,
+  AND status IN ('preparing','start_intent','running','uncertain') AND stop_proof_present = FALSE`
+
+// FinishScheduledReceipt writes the terminal fact with a positive stop proof.
+// It is called only AFTER the final message batch is durable, and only by the
+// current generation/worker. A succeeded fact and the matching live session's
+// result_viewed NULL -> FALSE mark commit in the same transaction; every other
+// outcome follows the original single-statement path without touching the mark.
+func (s *Store) FinishScheduledReceipt(ctx context.Context, occurrenceID string, generation uint64, workerGeneration, status, reason, lastError string, now time.Time) (bool, error) {
+	if status == model.ScheduledReceiptSucceeded {
+		return s.finishSucceededScheduledReceipt(ctx, occurrenceID, generation, workerGeneration, reason, lastError, now)
+	}
+	res, err := s.db.ExecContext(ctx, finishScheduledReceiptSQL,
 		status, reason, lastError, now.UTC(), generation, model.ScheduledStopProofTerminal, now.UTC(),
 		occurrenceID, generation, workerGeneration)
 	if err != nil {
@@ -435,6 +443,86 @@ WHERE occurrence_id = ? AND receipt_generation = ? AND worker_generation = ?
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// finishSucceededScheduledReceipt commits a succeeded terminal fact together
+// with the matching live session's NULL -> FALSE result_viewed mark. The
+// session row is locked before the receipt, matching AcceptScheduledExecution's
+// lock order. A missing/deleted content row keeps the execution fact without
+// recreating the session or touching the archive; a fenced or duplicate finish
+// rolls back without changing the mark.
+func (s *Store) finishSucceededScheduledReceipt(ctx context.Context, occurrenceID string, generation uint64, workerGeneration, reason, lastError string, now time.Time) (bool, error) {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("mysql.FinishScheduledReceipt: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var identity struct {
+		SessionID    string `db:"session_id"`
+		UserID       string `db:"user_id"`
+		TaskID       string `db:"task_id"`
+		OccurrenceID string `db:"occurrence_id"`
+		RunID        string `db:"run_id"`
+	}
+	err = tx.GetContext(ctx, &identity, `SELECT session_id, user_id, task_id, occurrence_id, run_id
+FROM scheduled_execution_receipts WHERE occurrence_id = ?`, occurrenceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("mysql.FinishScheduledReceipt: read receipt identity: %w", err)
+	}
+
+	var session struct {
+		SessionID    string `db:"session_id"`
+		UserID       string `db:"user_id"`
+		TaskID       string `db:"task_id"`
+		OccurrenceID string `db:"occurrence_id"`
+		RunID        string `db:"run_id"`
+	}
+	err = tx.GetContext(ctx, &session, `SELECT session_id, user_id, task_id, occurrence_id, run_id
+FROM scheduled_sessions WHERE session_id = ? FOR UPDATE`, identity.SessionID)
+	sessionFound := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("mysql.FinishScheduledReceipt: lock session: %w", err)
+	}
+
+	res, err := tx.ExecContext(ctx, finishScheduledReceiptSQL,
+		model.ScheduledReceiptSucceeded, reason, lastError, now.UTC(), generation,
+		model.ScheduledStopProofTerminal, now.UTC(), occurrenceID, generation, workerGeneration)
+	if err != nil {
+		return false, fmt.Errorf("mysql.FinishScheduledReceipt: terminal fact: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n != 1 {
+		return false, nil
+	}
+
+	if sessionFound && session.UserID == identity.UserID && session.TaskID == identity.TaskID &&
+		session.OccurrenceID == identity.OccurrenceID && session.RunID == identity.RunID {
+		update := `UPDATE scheduled_sessions SET result_viewed = FALSE, update_time = update_time
+WHERE session_id = ? AND result_viewed IS NULL`
+		if s.db.d.Backend() == dialect.PostgresBackend {
+			// Suppress the session update_time trigger only after the receipt
+			// write so the receipt's own update_time still advances.
+			if err := suppressScheduledSessionUpdateTime(ctx, tx); err != nil {
+				return false, fmt.Errorf("mysql.FinishScheduledReceipt: suppress update_time: %w", err)
+			}
+			update = `UPDATE scheduled_sessions SET result_viewed = FALSE
+WHERE session_id = ? AND result_viewed IS NULL`
+		}
+		if _, err := tx.ExecContext(ctx, update, identity.SessionID); err != nil {
+			return false, fmt.Errorf("mysql.FinishScheduledReceipt: mark unviewed: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("mysql.FinishScheduledReceipt: commit: %w", err)
+	}
+	return true, nil
 }
 
 // FinishScheduledReceiptBeforeStart writes a terminal fact for a rejection

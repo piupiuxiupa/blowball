@@ -73,6 +73,7 @@ func setupIntegration(t *testing.T) (*store.Store, *mysqlstore.Store) {
 		"../../migrations/027_scheduled_service_fields.sql",
 		"../../migrations/028_scheduled_session_store.sql",
 		"../../migrations/029_scheduled_execution_control.sql",
+		"../../migrations/043_scheduled_session_result_viewed.sql",
 	} {
 		applySQLFile(t, st, file)
 	}

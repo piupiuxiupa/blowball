@@ -59,6 +59,13 @@ func (f *fakeReceiptStore) AcceptScheduledExecution(_ context.Context, receipt m
 	return cloneReceipt(&c), false, nil
 }
 
+func (f *fakeReceiptStore) session(sessionID string) (model.Session, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s, ok := f.sessions[sessionID]
+	return s, ok
+}
+
 func (f *fakeReceiptStore) GetScheduledExecution(_ context.Context, occurrenceID string) (*model.ScheduledExecutionReceipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -223,6 +230,16 @@ func (f *fakeReceiptStore) FinishScheduledReceipt(_ context.Context, occurrenceI
 	rec.FinishedAt = &t
 	rec.StopProofAt = &t
 	rec.LeaseUntil = nil
+	if status == model.ScheduledReceiptSucceeded {
+		if sess, ok := f.sessions[rec.SessionID]; ok &&
+			sess.UserID == rec.UserID && sess.TaskID == rec.TaskID &&
+			sess.OccurrenceID == rec.OccurrenceID && sess.RunID == rec.RunID &&
+			sess.ResultViewed == nil {
+			unviewed := false
+			sess.ResultViewed = &unviewed
+			f.sessions[rec.SessionID] = sess
+		}
+	}
 	return true, nil
 }
 
@@ -625,6 +642,10 @@ func TestExecuteRunsScheduledTurnAndWritesTerminalFact(t *testing.T) {
 	assert.Equal(t, rec.ReceiptGeneration, occSource.authorized[0].ReceiptGeneration)
 	assert.NotContains(t, receiptDebugString(got), "exec-token",
 		"the in-memory execution credential must never reach the receipt")
+	sess, ok := store.session("sess-1")
+	require.True(t, ok)
+	require.NotNil(t, sess.ResultViewed)
+	assert.False(t, *sess.ResultViewed, "a durable succeeded result starts unviewed")
 }
 
 func receiptDebugString(rec *model.ScheduledExecutionReceipt) string {
@@ -761,6 +782,9 @@ func TestExecuteWatchdogCancelsAndPreservesTimeoutFact(t *testing.T) {
 	assert.Equal(t, model.ScheduledReceiptCancelled, got.Status)
 	assert.Equal(t, model.ScheduledReasonTaskTimeout, got.Reason)
 	assert.Equal(t, []string{"run-1"}, canceller.runs)
+	sess, ok := store.session("sess-1")
+	require.True(t, ok)
+	assert.Nil(t, sess.ResultViewed, "a timed-out run must not create a badge")
 }
 
 func TestExecuteDoesNotClaimSuccessWithoutDurableContent(t *testing.T) {
@@ -778,6 +802,72 @@ func TestExecuteDoesNotClaimSuccessWithoutDurableContent(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model.ScheduledReceiptError, got.Status)
 	assert.Equal(t, model.ScheduledReasonPersistFailed, got.Reason)
+	sess, ok := store.session("sess-1")
+	require.True(t, ok)
+	assert.Nil(t, sess.ResultViewed, "non-durable content must not create a badge")
+}
+
+func TestExecuteNonSuccessTerminalFactsDoNotMarkResultViewed(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status string
+	}{
+		{"cancelled", "cancelled"},
+		{"interrupted", "interrupted"},
+		{"error", "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, store, _, turns, _ := runtimeFixture(t)
+			ctx := context.Background()
+			rec := seedAccepted(t, rt)
+			turns.terminal = turn.TerminalResult{
+				RunID: "run-1", SessionID: "sess-1", UserID: "user-1",
+				Status: tc.status, MessagesDurable: true,
+			}
+
+			rt.execute(ctx, *rec)
+
+			got, err := store.GetScheduledExecution(ctx, rec.OccurrenceID)
+			require.NoError(t, err)
+			assert.NotEqual(t, model.ScheduledReceiptSucceeded, got.Status)
+			sess, ok := store.session("sess-1")
+			require.True(t, ok)
+			assert.Nil(t, sess.ResultViewed, "a non-succeeded terminal fact must not create a badge")
+		})
+	}
+}
+
+func TestExecuteLateTerminalCallbackDoesNotResetViewedResult(t *testing.T) {
+	rt, store, _, turns, _ := runtimeFixture(t)
+	ctx := context.Background()
+	rec := seedAccepted(t, rt)
+	rt.execute(ctx, *rec)
+
+	sess, ok := store.session("sess-1")
+	require.True(t, ok)
+	require.NotNil(t, sess.ResultViewed)
+	require.False(t, *sess.ResultViewed)
+
+	// Simulate the owner's acknowledgement and an unrelated session on the same task.
+	store.mu.Lock()
+	viewed := true
+	sess.ResultViewed = &viewed
+	store.sessions["sess-1"] = sess
+	unviewed := false
+	store.sessions["sess-other"] = model.Session{
+		SessionID: "sess-other", UserID: "user-1", TaskID: "task-1",
+		OccurrenceID: "occ-other", RunID: "run-other", ResultViewed: &unviewed,
+	}
+	store.mu.Unlock()
+
+	turns.lastRequest().OnTerminal(ctx, turns.terminal)
+
+	sess, _ = store.session("sess-1")
+	require.NotNil(t, sess.ResultViewed)
+	assert.True(t, *sess.ResultViewed, "late terminal processing must not reset acknowledgement")
+	other, _ := store.session("sess-other")
+	require.NotNil(t, other.ResultViewed)
+	assert.False(t, *other.ResultViewed, "other sessions keep their own state")
 }
 
 func TestReconcileMarksUncertainAndProvesStopped(t *testing.T) {

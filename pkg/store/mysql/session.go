@@ -18,6 +18,11 @@ import (
 // It is never retried as a transient failure.
 var ErrScheduledSessionConflict = errors.New("scheduled session identity conflict")
 
+// ErrScheduledResultViewNotApplicable reports that a live owned scheduled
+// session exists but its result_viewed state is NULL, so an acknowledgement
+// must not be recorded.
+var ErrScheduledResultViewNotApplicable = errors.New("scheduled session result view not applicable")
+
 // CreateSession persists an interactive session row. A session carrying
 // scheduled-task identity is rejected: task conversations must use the
 // scheduled table group, never an ordinary placeholder row.
@@ -103,7 +108,7 @@ func (s *SessionStore) GetScheduledSessionByID(ctx context.Context, sessionID st
 		return nil, fmt.Errorf("mysql.GetScheduledSessionByID: store is not bound to the scheduled source")
 	}
 	query := `SELECT session_id, user_id, task_id, occurrence_id, run_id, trace_id,
-       update_time, create_time, context_compacted
+       update_time, create_time, context_compacted, result_viewed
 FROM ` + s.tables.Sessions + `
 WHERE session_id = ?
 LIMIT 1`
@@ -155,6 +160,9 @@ type SessionWithTitle struct {
 	TaskID       string `db:"task_id"       json:"task_id,omitempty"`
 	OccurrenceID string `db:"occurrence_id" json:"occurrence_id,omitempty"`
 	RunID        string `db:"run_id"        json:"run_id,omitempty"`
+	// ResultViewed mirrors scheduled_sessions.result_viewed (migration 043);
+	// nil for interactive rows and untracked scheduled sessions.
+	ResultViewed *bool `db:"result_viewed" json:"result_viewed"`
 }
 
 // ListSessionsWithTitle returns one owner page and its pre-pagination count.
@@ -282,7 +290,8 @@ func (s *SessionStore) ListScheduledSessions(ctx context.Context, userID, taskID
 	query := `SELECT s.session_id AS session_id, s.user_id AS user_id, s.task_id AS task_id,
        s.occurrence_id AS occurrence_id, s.run_id AS run_id, s.trace_id AS trace_id,
        s.update_time AS update_time, s.create_time AS create_time,
-       s.context_compacted AS context_compacted, COALESCE(t.title, '') AS title
+       s.context_compacted AS context_compacted, s.result_viewed AS result_viewed,
+       COALESCE(t.title, '') AS title
 FROM ` + tableRef + `
 LEFT JOIN ` + s.tables.Titles + ` t ON t.session_id = s.session_id
 ` + where + `
@@ -295,6 +304,69 @@ LIMIT ? OFFSET ?`
 		return nil, 0, err
 	}
 	return rows, count, nil
+}
+
+// MarkScheduledSessionResultViewed atomically acknowledges one owned live task
+// session's final result. It locks only the scheduled_sessions row matching
+// sessionID and userID (never archives or ordinary tables) and returns:
+//   - (false, nil) when no such live row exists (missing, deleted, ordinary or
+//     another user's session);
+//   - (true, nil) when FALSE becomes TRUE, or TRUE is acknowledged again;
+//   - (false, ErrScheduledResultViewNotApplicable) when result_viewed is NULL.
+//
+// The acknowledgement and an idempotent repeat preserve update_time.
+func (s *SessionStore) MarkScheduledSessionResultViewed(ctx context.Context, userID, sessionID string) (bool, error) {
+	if !s.scheduled() {
+		return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: store is not bound to the scheduled source")
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var viewed sql.NullBool
+	err = tx.GetContext(ctx, &viewed, `SELECT result_viewed FROM `+s.tables.Sessions+`
+WHERE session_id = ? AND user_id = ? FOR UPDATE`, sessionID, userID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: lock: %w", err)
+	}
+	if !viewed.Valid {
+		return false, ErrScheduledResultViewNotApplicable
+	}
+	if !viewed.Bool {
+		update := `UPDATE ` + s.tables.Sessions + ` SET result_viewed = TRUE, update_time = update_time
+WHERE session_id = ? AND user_id = ? AND result_viewed = FALSE`
+		if s.db.d.Backend() == dialect.PostgresBackend {
+			// The SQL pins update_time explicitly (update_time = update_time);
+			// MySQL treats that as an explicit assignment and skips ON UPDATE.
+			// PostgreSQL's trigger cannot see the SET list, so suppress the shared
+			// trigger for this transaction-local write.
+			update = `UPDATE ` + s.tables.Sessions + ` SET result_viewed = TRUE
+WHERE session_id = ? AND user_id = ? AND result_viewed = FALSE`
+			if err := suppressScheduledSessionUpdateTime(ctx, tx); err != nil {
+				return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: suppress update_time: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, update, sessionID, userID); err != nil {
+			return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: acknowledge: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("mysql.MarkScheduledSessionResultViewed: commit: %w", err)
+	}
+	return true, nil
+}
+
+// suppressScheduledSessionUpdateTime disables the shared PostgreSQL
+// update_time trigger for the current transaction. MySQL writes instead pin
+// update_time with an explicit self-assignment.
+func suppressScheduledSessionUpdateTime(ctx context.Context, tx *Tx) error {
+	_, err := tx.ExecContext(ctx, "SELECT set_config('blowball.suppress_update_time', 'on', true)")
+	return err
 }
 
 // UpdateSessionTime touches the source's session row so it bubbles to the top
@@ -417,8 +489,8 @@ func (s *SessionStore) deleteScheduledSession(ctx context.Context, sessionID str
 		query string
 		args  []any
 	}{
-		{`INSERT INTO ` + s.tables.SessionsDeleted + ` (session_id, user_id, task_id, occurrence_id, run_id, trace_id, context_compacted, update_time, create_time, deletion_id, deleted_at)
-SELECT session_id, user_id, task_id, occurrence_id, run_id, trace_id, context_compacted, update_time, create_time, ?, ? FROM ` + s.tables.Sessions + ` WHERE session_id = ?`,
+		{`INSERT INTO ` + s.tables.SessionsDeleted + ` (session_id, user_id, task_id, occurrence_id, run_id, trace_id, context_compacted, result_viewed, update_time, create_time, deletion_id, deleted_at)
+SELECT session_id, user_id, task_id, occurrence_id, run_id, trace_id, context_compacted, result_viewed, update_time, create_time, ?, ? FROM ` + s.tables.Sessions + ` WHERE session_id = ?`,
 			[]any{deletionID, deletedAt, sessionID}},
 		{`INSERT INTO ` + s.tables.TitlesDeleted + ` (session_id, title, trace_id, update_time, create_time, deletion_id, deleted_at)
 SELECT session_id, title, trace_id, update_time, create_time, ?, ? FROM ` + s.tables.Titles + ` WHERE session_id = ?`,

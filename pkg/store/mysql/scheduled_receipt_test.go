@@ -318,3 +318,172 @@ func TestCapacityAndLiveScan(t *testing.T) {
 	// preparing is not "live" (start_intent/running only).
 	assert.Empty(t, live)
 }
+
+func runningAcceptFixture(t *testing.T) (*Store, model.ScheduledExecutionReceipt, string) {
+	t.Helper()
+	store, stored := acceptFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	const worker = "worker-success"
+	claimed, ok, err := store.ClaimScheduledReceipt(ctx, stored.OccurrenceID, worker, time.Minute, 0, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = store.MarkScheduledReceiptStartIntent(ctx, stored.OccurrenceID, claimed.ReceiptGeneration, worker, time.Minute, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = store.MarkScheduledReceiptRunning(ctx, stored.OccurrenceID, claimed.ReceiptGeneration, worker, model.ScheduledStartGrant{
+		OccurrenceID: stored.OccurrenceID, Generation: claimed.ReceiptGeneration,
+		RunID: stored.RunID, SessionID: stored.SessionID,
+		StartedAt: now, Deadline: now.Add(time.Hour),
+	})
+	require.NoError(t, err)
+	require.True(t, ok)
+	return store, *claimed, worker
+}
+
+func TestFinishScheduledReceiptSuccessMarksResultAndPreservesUpdateTime(t *testing.T) {
+	store, rec, worker := runningAcceptFixture(t)
+	ctx := context.Background()
+	scheduled := store.ForSource(model.SessionSourceScheduled)
+	fixed := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	_, err := store.db.ExecContext(ctx, `UPDATE scheduled_sessions SET update_time = ? WHERE session_id = ?`, fixed, rec.SessionID)
+	require.NoError(t, err)
+
+	other := scheduledTestSession("sess-other", "occ-other", "run-other")
+	_, err = scheduled.CreateScheduledSession(ctx, other)
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	ok, err := store.FinishScheduledReceipt(ctx, rec.OccurrenceID, rec.ReceiptGeneration, worker,
+		model.ScheduledReceiptSucceeded, "", "", now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	got, err := store.GetScheduledExecution(ctx, rec.OccurrenceID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ScheduledReceiptSucceeded, got.Status)
+	assert.Equal(t, model.ScheduledStopProofTerminal, got.StopProofKind)
+
+	viewed := sessionResultViewed(t, store, rec.SessionID)
+	require.NotNil(t, viewed)
+	assert.False(t, *viewed)
+	assert.True(t, scheduledSessionUpdateTime(t, store, rec.SessionID).Equal(fixed), "success mark must preserve update_time")
+	assert.Nil(t, sessionResultViewed(t, store, other.SessionID), "another occurrence's session is untouched")
+
+	// Duplicate, stale-generation and stale-worker terminal callbacks do not reset anything.
+	for _, tc := range []struct {
+		name             string
+		generation       uint64
+		workerGeneration string
+	}{
+		{"duplicate", rec.ReceiptGeneration, worker},
+		{"stale generation", rec.ReceiptGeneration + 1, worker},
+		{"stale worker", rec.ReceiptGeneration, "worker-stale"},
+	} {
+		ok, err = store.FinishScheduledReceipt(ctx, rec.OccurrenceID, tc.generation, tc.workerGeneration,
+			model.ScheduledReceiptSucceeded, "", "", now)
+		require.NoError(t, err, tc.name)
+		assert.False(t, ok, tc.name)
+		viewed = sessionResultViewed(t, store, rec.SessionID)
+		require.NotNil(t, viewed, tc.name)
+		assert.False(t, *viewed, tc.name)
+	}
+
+	ack, err := scheduled.MarkScheduledSessionResultViewed(ctx, rec.UserID, rec.SessionID)
+	require.NoError(t, err)
+	require.True(t, ack)
+	viewed = sessionResultViewed(t, store, rec.SessionID)
+	require.NotNil(t, viewed)
+	assert.True(t, *viewed)
+
+	// A late terminal callback after acknowledgement must keep TRUE.
+	ok, err = store.FinishScheduledReceipt(ctx, rec.OccurrenceID, rec.ReceiptGeneration, worker,
+		model.ScheduledReceiptSucceeded, "", "", now.Add(time.Minute))
+	require.NoError(t, err)
+	assert.False(t, ok)
+	viewed = sessionResultViewed(t, store, rec.SessionID)
+	require.NotNil(t, viewed)
+	assert.True(t, *viewed)
+	assert.True(t, scheduledSessionUpdateTime(t, store, rec.SessionID).Equal(fixed))
+}
+
+func TestFinishScheduledReceiptNonSuccessLeavesResultViewedNull(t *testing.T) {
+	for _, status := range []string{
+		model.ScheduledReceiptError,
+		model.ScheduledReceiptCancelled,
+		model.ScheduledReceiptInterrupted,
+	} {
+		t.Run(status, func(t *testing.T) {
+			store, rec, worker := runningAcceptFixture(t)
+			ctx := context.Background()
+			ok, err := store.FinishScheduledReceipt(ctx, rec.OccurrenceID, rec.ReceiptGeneration, worker,
+				status, "", "boom", time.Now().UTC())
+			require.NoError(t, err)
+			require.True(t, ok)
+			got, err := store.GetScheduledExecution(ctx, rec.OccurrenceID)
+			require.NoError(t, err)
+			assert.Equal(t, status, got.Status)
+			assert.Nil(t, sessionResultViewed(t, store, rec.SessionID))
+		})
+	}
+}
+
+func TestFinishScheduledReceiptSuccessRollsBackWithMarkFailure(t *testing.T) {
+	store, rec, worker := runningAcceptFixture(t)
+	ctx := context.Background()
+	scheduled := store.ForSource(model.SessionSourceScheduled)
+
+	// Removing the column makes the post-receipt session mark fail so the
+	// transaction must roll back the receipt as well.
+	for _, table := range []string{"scheduled_sessions", "scheduled_sessions_deleted"} {
+		_, err := store.db.ExecContext(ctx, "ALTER TABLE "+table+" DROP COLUMN result_viewed")
+		require.NoError(t, err)
+	}
+	ok, err := store.FinishScheduledReceipt(ctx, rec.OccurrenceID, rec.ReceiptGeneration, worker,
+		model.ScheduledReceiptSucceeded, "", "", time.Now().UTC())
+	require.Error(t, err)
+	assert.False(t, ok)
+	got, err := store.GetScheduledExecution(ctx, rec.OccurrenceID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ScheduledReceiptRunning, got.Status)
+	assert.False(t, got.StopProofPresent, "receipt update must roll back with the failed mark")
+
+	migration := "../../../migrations/043_scheduled_session_result_viewed.sql"
+	if testBackendIsPostgres() {
+		migration = "../../../migrations/postgres/043_scheduled_session_result_viewed.sql"
+	}
+	execSQLFile(t, store, migration)
+	ok, err = store.FinishScheduledReceipt(ctx, rec.OccurrenceID, rec.ReceiptGeneration, worker,
+		model.ScheduledReceiptSucceeded, "", "", time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, ok)
+	got, err = store.GetScheduledExecution(ctx, rec.OccurrenceID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ScheduledReceiptSucceeded, got.Status)
+	viewed := sessionResultViewed(t, store, rec.SessionID)
+	require.NotNil(t, viewed)
+	assert.False(t, *viewed)
+	ack, err := scheduled.MarkScheduledSessionResultViewed(ctx, rec.UserID, rec.SessionID)
+	require.NoError(t, err)
+	assert.True(t, ack)
+}
+
+func TestFinishScheduledReceiptSuccessWithoutLiveSessionKeepsFact(t *testing.T) {
+	store, rec, worker := runningAcceptFixture(t)
+	ctx := context.Background()
+	_, err := store.db.ExecContext(ctx, `DELETE FROM scheduled_sessions WHERE session_id = ?`, rec.SessionID)
+	require.NoError(t, err)
+
+	ok, err := store.FinishScheduledReceipt(ctx, rec.OccurrenceID, rec.ReceiptGeneration, worker,
+		model.ScheduledReceiptSucceeded, "", "", time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, ok)
+	got, err := store.GetScheduledExecution(ctx, rec.OccurrenceID)
+	require.NoError(t, err)
+	assert.Equal(t, model.ScheduledReceiptSucceeded, got.Status)
+
+	var live, archived int
+	require.NoError(t, store.db.GetContext(ctx, &live, `SELECT COUNT(*) FROM scheduled_sessions WHERE session_id = ?`, rec.SessionID))
+	require.NoError(t, store.db.GetContext(ctx, &archived, `SELECT COUNT(*) FROM scheduled_sessions_deleted WHERE session_id = ?`, rec.SessionID))
+	assert.Zero(t, live, "deleted content must not be recreated")
+	assert.Zero(t, archived, "deleted content archive must not be updated")
+}
