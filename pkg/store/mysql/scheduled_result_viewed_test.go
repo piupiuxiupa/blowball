@@ -3,9 +3,12 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
+	gomysql "github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -263,6 +266,53 @@ SET @rv_test_delay = SLEEP(0.75)`)
 	return drop
 }
 
+func isRowLockConflict(err error) bool {
+	var myErr *gomysql.MySQLError
+	if errors.As(err, &myErr) {
+		return myErr.Number == 3572 // ER_LOCK_NOWAIT
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "55P03" // lock_not_available
+	}
+	return false
+}
+
+// waitForScheduledSessionLock blocks until another transaction holds an
+// exclusive lock on the live session row (the delete transaction's first step)
+// or fails when it never does.
+func waitForScheduledSessionLock(t *testing.T, store *Store, sessionID string, timeout time.Duration) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := store.db.Connx(ctx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	deadline := time.Now().Add(timeout)
+	for {
+		tx, err := conn.BeginTxx(ctx, nil)
+		require.NoError(t, err)
+		var id string
+		lockErr := tx.GetContext(ctx, &id,
+			`SELECT session_id FROM scheduled_sessions WHERE session_id = ? FOR UPDATE NOWAIT`, sessionID)
+		_ = tx.Rollback()
+		switch {
+		case lockErr == nil:
+			// The delete transaction has not taken its source-row lock yet.
+		case isRowLockConflict(lockErr):
+			return
+		case errors.Is(lockErr, sql.ErrNoRows):
+			t.Fatalf("session %s was deleted before its source row lock was observed", sessionID)
+		default:
+			require.NoError(t, lockErr, "unexpected lock probe error")
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("delete did not lock scheduled session %s within %s", sessionID, timeout)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func TestScheduledSessionDeleteLocksSourceAgainstConcurrentAcknowledge(t *testing.T) {
 	store, scheduled, cleanup := setupScheduledStore(t)
 	defer cleanup()
@@ -275,9 +325,9 @@ func TestScheduledSessionDeleteLocksSourceAgainstConcurrentAcknowledge(t *testin
 	go func() {
 		deleteErr <- scheduled.DeleteSession(ctx, "ss-race")
 	}()
-	// Let the delete transaction lock the source row and enter the delayed
-	// archive insert before acknowledging.
-	time.Sleep(200 * time.Millisecond)
+	// Wait for the delete transaction to acquire the source-row lock and enter
+	// the delayed archive insert before acknowledging.
+	waitForScheduledSessionLock(t, store, "ss-race", 5*time.Second)
 
 	ack, ackErr := scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-race")
 	require.NoError(t, ackErr)
