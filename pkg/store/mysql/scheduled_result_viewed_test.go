@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -234,36 +235,72 @@ func TestScheduledSessionResultViewedMigration_ExistingRowsStayNull(t *testing.T
 	assert.Nil(t, rows[0].ResultViewed)
 }
 
-func installArchiveDelayTrigger(t *testing.T, store *Store) func() {
+func installArchiveBarrierTrigger(t *testing.T, store *Store) func() {
 	t.Helper()
 	ctx := context.Background()
 	if testBackendIsPostgres() {
-		_, err := store.db.ExecContext(ctx, `CREATE OR REPLACE FUNCTION test_delay_scheduled_session_archive() RETURNS trigger AS $$
+		_, err := store.db.ExecContext(ctx, `DROP TABLE IF EXISTS rv_archive_barrier`)
+		require.NoError(t, err)
+		_, err = store.db.ExecContext(ctx, `CREATE TABLE rv_archive_barrier (id integer NOT NULL PRIMARY KEY)`)
+		require.NoError(t, err)
+		_, err = store.db.ExecContext(ctx, `INSERT INTO rv_archive_barrier (id) VALUES (1)`)
+		require.NoError(t, err)
+		_, err = store.db.ExecContext(ctx, `CREATE OR REPLACE FUNCTION test_block_scheduled_session_archive() RETURNS trigger AS $$
 BEGIN
-    PERFORM pg_sleep(0.75);
+    PERFORM id FROM rv_archive_barrier WHERE id = 1 FOR UPDATE;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql`)
 		require.NoError(t, err)
-		_, err = store.db.ExecContext(ctx, `CREATE TRIGGER trg_test_delay_scheduled_session_archive
-BEFORE INSERT ON scheduled_sessions_deleted FOR EACH ROW EXECUTE FUNCTION test_delay_scheduled_session_archive()`)
+		_, err = store.db.ExecContext(ctx, `CREATE TRIGGER trg_test_block_scheduled_session_archive
+BEFORE INSERT ON scheduled_sessions_deleted FOR EACH ROW EXECUTE FUNCTION test_block_scheduled_session_archive()`)
 		require.NoError(t, err)
 		drop := func() {
-			_, _ = store.db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS trg_test_delay_scheduled_session_archive ON scheduled_sessions_deleted")
-			_, _ = store.db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS test_delay_scheduled_session_archive()")
+			_, _ = store.db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS trg_test_block_scheduled_session_archive ON scheduled_sessions_deleted")
+			_, _ = store.db.ExecContext(context.Background(), "DROP FUNCTION IF EXISTS test_block_scheduled_session_archive()")
+			_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS rv_archive_barrier")
 		}
 		t.Cleanup(drop)
 		return drop
 	}
-	_, err := store.db.ExecContext(ctx, `CREATE TRIGGER trg_test_delay_scheduled_session_archive
+	_, err := store.db.ExecContext(ctx, `DROP TABLE IF EXISTS rv_archive_barrier`)
+	require.NoError(t, err)
+	_, err = store.db.ExecContext(ctx, `CREATE TABLE rv_archive_barrier (id INT NOT NULL PRIMARY KEY) ENGINE=InnoDB`)
+	require.NoError(t, err)
+	_, err = store.db.ExecContext(ctx, `INSERT INTO rv_archive_barrier (id) VALUES (1)`)
+	require.NoError(t, err)
+	_, err = store.db.ExecContext(ctx, `CREATE TRIGGER trg_test_block_scheduled_session_archive
 BEFORE INSERT ON scheduled_sessions_deleted FOR EACH ROW
-SET @rv_test_delay = SLEEP(0.75)`)
+SELECT id INTO @rv_archive_barrier FROM rv_archive_barrier WHERE id = 1 FOR UPDATE`)
 	require.NoError(t, err)
 	drop := func() {
-		_, _ = store.db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS trg_test_delay_scheduled_session_archive")
+		_, _ = store.db.ExecContext(context.Background(), "DROP TRIGGER IF EXISTS trg_test_block_scheduled_session_archive")
+		_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS rv_archive_barrier")
 	}
 	t.Cleanup(drop)
 	return drop
+}
+
+// holdArchiveBarrier holds a row lock on rv_archive_barrier until the returned
+// release function is called, pausing the archive trigger indefinitely.
+func holdArchiveBarrier(t *testing.T, store *Store) func() {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := store.db.Connx(ctx)
+	require.NoError(t, err)
+	tx, err := conn.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	var id int
+	require.NoError(t, tx.GetContext(ctx, &id, `SELECT id FROM rv_archive_barrier WHERE id = 1 FOR UPDATE`))
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			_ = tx.Rollback()
+			_ = conn.Close()
+		})
+	}
+	t.Cleanup(release)
+	return release
 }
 
 func isRowLockConflict(err error) bool {
@@ -319,20 +356,40 @@ func TestScheduledSessionDeleteLocksSourceAgainstConcurrentAcknowledge(t *testin
 	ctx := context.Background()
 	base := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
 	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-race", "occ-race", "run-race", "user-1", boolValue(false), base)
-	installArchiveDelayTrigger(t, store)
+	dropTrigger := installArchiveBarrierTrigger(t, store)
+	defer dropTrigger()
+	releaseBarrier := holdArchiveBarrier(t, store)
 
-	deleteErr := make(chan error, 1)
+	var wg sync.WaitGroup
+	var deleteErr error
+	wg.Add(1)
 	go func() {
-		deleteErr <- scheduled.DeleteSession(ctx, "ss-race")
+		defer wg.Done()
+		deleteErr = scheduled.DeleteSession(ctx, "ss-race")
 	}()
-	// Wait for the delete transaction to acquire the source-row lock and enter
-	// the delayed archive insert before acknowledging.
-	waitForScheduledSessionLock(t, store, "ss-race", 5*time.Second)
+	defer func() {
+		releaseBarrier()
+		wg.Wait()
+	}()
 
-	ack, ackErr := scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-race")
+	// The archive trigger is blocked by the test-held barrier, so the delete
+	// transaction cannot commit while we confirm that it holds the source-row
+	// lock and then request acknowledgement.
+	waitForScheduledSessionLock(t, store, "ss-race", 10*time.Second)
+
+	var ack bool
+	var ackErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ack, ackErr = scheduled.MarkScheduledSessionResultViewed(ctx, "user-1", "ss-race")
+	}()
+	releaseBarrier()
+	wg.Wait()
+
+	require.NoError(t, deleteErr)
 	require.NoError(t, ackErr)
 	assert.False(t, ack, "acknowledgement must not succeed against a session being deleted")
-	require.NoError(t, <-deleteErr)
 
 	archived := archivedResultViewed(t, store, "ss-race")
 	require.NotNil(t, archived)
