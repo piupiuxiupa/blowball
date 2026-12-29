@@ -19,6 +19,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -70,6 +71,12 @@ def run_pg(sql):
 
 def normalize_ts(value):
     s = str(value).strip().replace(" ", "T").replace("Z", "+00:00")
+    # PostgreSQL trims fractional seconds, while Python <=3.10 only accepts
+    # three- or six-digit fractions in datetime.fromisoformat().
+    match = re.fullmatch(r"(.+T\d{2}:\d{2}:\d{2})\.(\d+)([+-]\d{2}:\d{2})?", s)
+    if match:
+        fraction = match.group(2)[:6].ljust(6, "0")
+        s = f"{match.group(1)}.{fraction}{match.group(3) or ''}"
     dt = datetime.datetime.fromisoformat(s)
     if dt.tzinfo is not None:
         dt = dt.astimezone(datetime.timezone.utc).replace(tzinfo=None)
