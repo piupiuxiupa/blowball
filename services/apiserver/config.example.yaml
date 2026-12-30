@@ -54,7 +54,7 @@ postgres:
 # selected this section may be omitted or kept for rollback.
 # MUST MATCH the agent service's config (same database).
 mysql:
-  dsn: ${MYSQL_DSN:user:password@tcp(127.0.0.1:3306)/blowball?charset=utf8mb4&parseTime=true&loc=Local}
+  dsn: ${MYSQL_DSN:user:password@tcp(127.0.0.1:3306)/blowball?charset=utf8mb4&parseTime=true&loc=Asia/Shanghai}
   host: 127.0.0.1
   port: 3306
   user: root

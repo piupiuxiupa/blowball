@@ -4,6 +4,10 @@ Recorded 2026-12-16 for `migrate-store-to-postgres` phase 0. The Dockerfiles pin
 every external download with a SHA-256 checksum; update this file with the
 Dockerfiles when any version changes.
 
+These images are evaluation records. Actual deployment uses the upstream
+ParadeDB image `paradedb/paradedb:0.28.2-pg17` (PostgreSQL 17.12 + `pg_search`
+0.28.2 + `pgvector` 0.8.7 + `citext` 1.6).
+
 ## Base
 
 | Component | Version | Notes |

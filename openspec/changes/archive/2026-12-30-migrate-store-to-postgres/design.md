@@ -115,7 +115,7 @@ MySQL 编号迁移放在 `migrations/mysql/`，schema 轨道放在 `migrations/p
 | 命名锁 | `GET_LOCK(name, 秒)` | advisory lock，没有超时参数 | 锁名在 Go 侧散列成 64 位键；超时用独占连接上的 `lock_timeout` 实现，取到后复位，不限制临界区；需用测试确认 |
 | 大小写 | 字符串等值比较不区分大小写 | 区分 | `users.username` 用 `citext`，否则已有用户换个大小写就登录不了；ID 列在 API 边界规范成小写；其余列按区分大小写处理 |
 | 字符串排序 | 按排序规则 | 按数据库区域规则 | 现有 `ORDER BY` 只有一处按名称排序（`sort_order, name`），对照测试确认差异是否可见 |
-| 时间 | 依赖 DSN 的 `loc` 和服务器会话时区 | `timestamptz` 按绝对时刻传输 | 预检脚本先确认三个服务读到的时间是否一致；迁移后用同一批行对比两边读出的时刻 |
+| 时间 | 依赖 DSN 的 `loc` 和服务器会话时区 | `timestamptz` 按绝对时刻传输 | 已确认线上三个服务的 DSN 统一使用上海时区；迁移后用同一批行对比两边读出的时刻 |
 
 每项在对照测试里都要有对应用例，不能只靠阅读代码。
 
@@ -170,7 +170,7 @@ mysql:
 - 新增一个 schema 对照测试：把 MySQL 轨道和 PG 轨道分别跑到最新，逐表比较列、可空性、默认值、索引、唯一约束和外键。
 - 并发不变量不能只靠单元测试：scheduler 的 claim、执行回执、附件配额锁、会话转换的唯一约束，都要在真实 PG 上实跑。
 
-仓库没有 CI，所以双库运行靠文档化的一次性容器命令，并在 `AGENTS.md` 写明迁移期内改动 store 必须两个库都跑。全仓库只引入 pgx 一个 PostgreSQL 驱动。
+仓库没有 CI，所以双库运行靠文档化的一次性容器命令，并在 `AGENTS.md` 写明迁移期内改动 store 必须两个库都跑。不提供自动启动一次性容器的 make 目标。全仓库只引入 pgx 一个 PostgreSQL 驱动。
 
 ### D9：驱动和连接参数
 
@@ -181,14 +181,14 @@ mysql:
 百万级数据全量导出导入预计是分钟级，停写窗口可以接受，所以不做双写、不做增量同步，少掉一整类一致性问题。步骤见 Migration Plan。
 
 - **schema** 由 PG 迁移轨道生成，不让导入工具自动建表。
-- **导入工具** 默认用 pgloader 的只导数据模式，备选是导出 CSV 再 `COPY`。在生产副本上演练后定，以类型转换可控和可重复为准。
+- **导入工具** 使用仓库脚本 `scripts/mysql-to-pg/`：`export.py` 从 MySQL 导出 COPY 文本，`import.py` 通过 `\copy` 导入 PostgreSQL（CSV 加 `COPY` 路线），不采用 pgloader。本次迁移已使用该脚本完成。
 - **BM25 索引** 在数据导入之后创建。
 - **校验** 分三层：逐表行数；逐表基于主键排序的校验和；序列值不小于各表最大 ID 且外键完整。之后用接口做抽样检查（会话列表、消息分页、检索）。
 - **回滚** 窗口内 MySQL 没有新写入，把配置切回去并重启即可，不需要反向同步。
 
-### D11：PostgreSQL 用仓库维护的镜像部署，不依赖主机发行版
+### D11：PostgreSQL 使用 ParadeDB 官方镜像部署，不依赖主机发行版
 
-目标服务器是 Linux。PostgreSQL 17 和它需要的扩展（选定的检索扩展、zhparser、citext）打成仓库里的一个镜像：`deploy/postgres/Dockerfile`，以官方 `postgres:17` 为基础加装扩展。这与 `deploy/` 下每个服务各有一个 Dockerfile 的现有布局一致，本地开发、测试和目标服务器用同一个镜像，扩展版本只在一处声明。主机是哪个 Linux 发行版因此不影响扩展的安装方式。
+目标服务器是 Linux。部署使用 ParadeDB 官方镜像 `paradedb/paradedb:0.28.2-pg17`：PostgreSQL 17.12、`pg_search` 0.28.2、`pgvector` 0.8.7、`citext` 1.6，镜像默认预加载 `shared_preload_libraries = 'pg_search'`。主机是哪个 Linux 发行版不影响扩展的安装方式，部署也不再使用仓库自建镜像；`deploy/postgres/` 下的两个 Dockerfile 与 `VERSIONS.md` 保留为阶段 0 扩展对照评估的镜像记录。
 
 不采用的替代方案是把 PostgreSQL 直接装在主机上。那样扩展要按发行版找预编译包或从源码构建，本地和线上的环境也容易不一致。
 
@@ -253,9 +253,4 @@ PG 的 schema SQL 只在 `migrations/postgres/`。迁移当次运行的脚本（
 
 ## Open Questions
 
-- 扩展最终选哪一个，检索用投影表还是给 `messages` 加 `user_id`：阶段 0 的输出，结论回写到本文件 D6。
-- 导入工具用 pgloader 还是 CSV 加 `COPY`：生产副本演练后定。
-- 是否在 PG 侧设置语句超时和锁超时。本变更为保持对等不设，建议作为后续变更。
-- 是否提供自动起一次性容器、跑双库测试的 make 目标。
-- scheduler 的 example DSN 用 `loc=UTC`，api 和 agent 用 `loc=Local`。可能是有意为之，预检脚本要确认线上三个服务读到的时间一致。
-- 如果最终不采用仓库维护的镜像，而是把 PostgreSQL 直接装在主机上，需要先确认目标服务器的 Linux 发行版。
+无未决问题。

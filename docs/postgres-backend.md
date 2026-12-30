@@ -2,15 +2,17 @@
 
 ## 镜像与扩展
 
-使用仓库维护的 PostgreSQL 17 镜像，版本与 SHA-256 校验值固定在
-`deploy/postgres/VERSIONS.md`：
+部署使用 ParadeDB 官方镜像 `paradedb/paradedb:0.28.2-pg17`：PostgreSQL 17.12 +
+`pg_search` 0.28.2 + `pgvector` 0.8.7 + `citext` 1.6，镜像默认预加载
+`shared_preload_libraries = 'pg_search'`。
 
-- 生产/阶段 0 选定的镜像：`deploy/postgres/Dockerfile.pg_search`
-  （`postgres:17` + `pg_search` 0.26.5 + `pgvector` 0.8.6 + `citext` 1.6）。
-- 对照镜像（未采用）：`deploy/postgres/Dockerfile`
-  （`pg_textsearch` 1.6.1 + `zhparser` 2.3 + SCWS 1.2.3 + `citext` 1.6）。
-- 镜像在 `postgresql.conf.sample` 中设置
-  `shared_preload_libraries = 'pg_search'`（pg_search 要求重启后生效）。
+仓库 `deploy/postgres/` 下的两个 Dockerfile 与 `VERSIONS.md` 是阶段 0 扩展对照
+评估的镜像记录（`0.26.5` 等版本为当时的评估版本），不是部署物料：
+
+- `deploy/postgres/Dockerfile.pg_search`（阶段 0 选定方案）：`postgres:17` +
+  `pg_search` 0.26.5 + `pgvector` 0.8.6 + `citext` 1.6。
+- `deploy/postgres/Dockerfile`（未采用对照）：`postgres:17` + `pg_textsearch`
+  1.6.1 + `zhparser` 2.3 + SCWS 1.2.3 + `citext` 1.6。
 - 扩展不自动创建：`migrations/postgres/040_baseline.sql` 创建 `citext`，
   `041_message_search_projection.sql` 创建 `vector`/`pg_search`、检索投影表和
   `idx_projection_bm25` BM25 索引（jieba 分词）。

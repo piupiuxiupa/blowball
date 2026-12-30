@@ -32,7 +32,7 @@ postgres:
 # MySQL connection; required when database.backend is mysql. When postgres is
 # selected this section may be omitted or kept for rollback.
 mysql:
-  dsn: "${SCHEDULER_MYSQL_DSN:blowball:change-me@tcp(127.0.0.1:3306)/blowball?parseTime=true&loc=UTC}"
+  dsn: "${SCHEDULER_MYSQL_DSN:blowball:change-me@tcp(127.0.0.1:3306)/blowball?parseTime=true&loc=Asia/Shanghai}"
 
 # The Scheduler's own mTLS listener. Only the main-service client identities
 # (blowball-api / blowball-agent / blowball-main) may call its methods.

@@ -43,15 +43,13 @@ For repositories with a root `.codegraph/` index, use `codegraph_explore` (or `c
 
 ## Build, Test, and Development Commands
 
-Requires Go 1.26.2+, MySQL 8.0, PostgreSQL 17 (the repository-pinned image in
-`deploy/postgres/`), and Redis 7. `protoc` is needed only for `make proto`.
+Requires Go 1.26.2+, MySQL 8.0, PostgreSQL 17 (`paradedb/paradedb:0.28.2-pg17`), and Redis 7. `protoc` is needed only for `make proto`.
 
 ```bash
 docker compose -f deploy/compose/mysql-redis.yaml up -d   # Local MySQL and Redis
-# One-time PostgreSQL container for migration-period work (pg_search image):
-docker build -f deploy/postgres/Dockerfile.pg_search -t blowball-postgres:pg17-pg-search-0.26.5 .
+# One-time PostgreSQL container for migration-period work (ParadeDB image):
 docker run -d --name blowball-pg -e POSTGRES_PASSWORD=test -p 5432:5432 \
-  blowball-postgres:pg17-pg-search-0.26.5
+  paradedb/paradedb:0.28.2-pg17
 cp services/apiserver/config.example.yaml services/apiserver/config.yaml
 cp services/agent/config.example.yaml services/agent/config.yaml
 cp services/scheduler/config.example.yaml services/scheduler/config.yaml

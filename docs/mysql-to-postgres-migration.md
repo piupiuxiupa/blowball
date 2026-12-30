@@ -6,9 +6,9 @@
 
 ## 前置条件
 
-- 使用 `deploy/postgres/Dockerfile.pg_search` 构建的镜像
-  （`blowball-postgres:pg17-pg-search-0.26.5`，版本见 `deploy/postgres/VERSIONS.md`），
-  并确保 `shared_preload_libraries = 'pg_search'`。
+- 使用 ParadeDB 官方镜像 `paradedb/paradedb:0.28.2-pg17`（PostgreSQL 17.12 +
+  `pg_search` 0.28.2 + `pgvector` 0.8.7 + `citext` 1.6，默认预加载
+  `pg_search`）。
 - 数据库已启用 `citext`、`vector`、`pg_search` 扩展，字符集 UTF-8，时区 UTC。
 - 工具：`mysql`、`psql`、`python3`、`pg_dump`/`pg_basebackup`（备份与恢复时）。
 - api、agent、scheduler 三份配置最终必须选择同一个 `database.backend`，并指向同一个
@@ -17,11 +17,9 @@
 ### 一次性本地 PostgreSQL 容器
 
 ```bash
-docker build -f deploy/postgres/Dockerfile.pg_search \
-  -t blowball-postgres:pg17-pg-search-0.26.5 .
 docker run -d --name blowball-pg \
   -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=blowball \
-  -p 5432:5432 blowball-postgres:pg17-pg-search-0.26.5
+  -p 5432:5432 paradedb/paradedb:0.28.2-pg17
 ```
 
 ## 1. 预检（MySQL）

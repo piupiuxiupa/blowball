@@ -42,10 +42,10 @@ services:
       retries: 20
 
   postgres:
-    # Migration-period PostgreSQL 17 backend (pg_search image; see
-    # deploy/postgres/VERSIONS.md). Services default to mysql until
+    # Migration-period PostgreSQL 17 backend (ParadeDB image; see
+    # docs/postgres-backend.md). Services default to mysql until
     # database.backend is switched to postgres in their configs.
-    image: ${POSTGRES_IMAGE:-blowball-postgres:pg17-pg-search-0.26.5}
+    image: ${POSTGRES_IMAGE:-paradedb/paradedb:0.28.2-pg17}
     environment:
       POSTGRES_USER: blowball
       POSTGRES_PASSWORD: blowballpassword
