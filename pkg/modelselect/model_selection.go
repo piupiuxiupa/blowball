@@ -1,6 +1,7 @@
 package modelselect
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -71,8 +72,10 @@ type Selection struct {
 	// entry.Vision, add-image-attachments): a request carrying attachment ids
 	// that resolves here is rejected with 400 MODEL_NOT_VISION when false.
 	Vision bool
-	// Effort is the effective effort level (request `reasoning_effort` or
-	// the deployment default), clamped to "none" on non-thinking entries.
+	// Effort is the effective effort level: for thinking entries the
+	// explicit request value, else the model-level default, else the
+	// deployment default, always within the entry's supported set; clamped to
+	// "none" on non-thinking entries.
 	Effort string
 	// MaxContextTokens is the resolved entry's context window (the turn's
 	// compaction threshold).
@@ -100,24 +103,18 @@ func (s Selection) Override() agent.ModelOverride {
 	}
 }
 
-// requestEfforts is the closed set of accepted reasoning_effort values
-// (request parameter and deployment default alike).
-var requestEfforts = map[string]bool{
-	"none": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true,
-}
-
-// Resolve applies model-effort-v2's two independent axes to one
-// chat request:
+// Resolve applies per-request model selection to one chat request:
 //
-//	model  = request.model            || default catalog entry
-//	effort = request.reasoning_effort || snapshot default effort
+//	model  = request.model || default catalog entry
+//	effort = request.reasoning_effort
+//	         || entry model-level default
+//	         || deployment default
 //
 //	model    unknown to the catalog                 → 400 INVALID_MODEL
 //	effort   outside none|low|medium|high|xhigh|max → 400 INVALID_EFFORT
-//	effort   != none, explicitly requested, on a
-//	         thinking:false entry                    → 400 INVALID_EFFORT
-//	effort   != none via the DEPLOYMENT default on a
-//	         thinking:false entry                    → clamped to none + WARN
+//	thinking entry effort outside its supported set → 400 INVALID_EFFORT
+//	non-thinking explicit effort != none            → 400 INVALID_EFFORT
+//	non-thinking deployment/model default != none   → clamped to none + WARN
 //	any output_schema agent + resolved effort != none → 400 INVALID_EFFORT
 //
 // The returned error code/message are empty on success.
@@ -136,28 +133,48 @@ func Resolve(msc Config, model, effort string) (Selection, string, string) {
 		return Selection{}, "INVALID_MODEL", "unknown model " + strconv.Quote(name) + ": not in model_catalog_entries startup snapshot"
 	}
 
-	// Effort axis: the requested level or the deployment default, then gate
-	// on the entry's thinking capability. An explicit non-none request on a
-	// non-thinking entry is a client error; the deployment default landing
-	// there is a config-level mismatch that cannot be caught at load (the
-	// default entry may think while others do not) — clamp it to none and
-	// WARN so the turn still runs.
+	// Effort axis: explicit request > model-level default > deployment
+	// default, constrained by the entry's thinking capability and supported
+	// set. An explicit unsupported value on a thinking entry is a client
+	// error (never silently downgraded). On a non-thinking entry an explicit
+	// non-none value is rejected; a default landing there is a config-level
+	// mismatch — clamp it to none and WARN so the turn still runs.
 	effective := effort
-	if effective == "" {
-		effective = msc.DefaultEffort
-	}
-	if !requestEfforts[effective] {
-		return Selection{}, "INVALID_EFFORT", "invalid reasoning_effort " + strconv.Quote(effective) + " (must be none, low, medium, high, xhigh or max)"
-	}
-	if effective != "none" && !entry.Thinking {
-		if effort != "" {
-			return Selection{}, "INVALID_EFFORT", "model " + strconv.Quote(entry.Name) + " does not support reasoning; only reasoning_effort none is allowed"
+	if entry.Thinking {
+		if effective == "" {
+			if entry.DefaultReasoningEffort != nil && *entry.DefaultReasoningEffort != "" {
+				effective = *entry.DefaultReasoningEffort
+			} else {
+				effective = msc.DefaultEffort
+			}
 		}
-		logger.L().Warn("deployment default reasoning_effort clamped to none on a non-thinking catalog entry",
-			zap.String("op", "handler.resolve_model_selection"),
-			zap.String("model", entry.Name),
-			zap.String("default_reasoning_effort", msc.DefaultEffort))
-		effective = "none"
+		if !modelcatalog.IsValidReasoningEffort(effective) {
+			return Selection{}, "INVALID_EFFORT", "invalid reasoning_effort " + strconv.Quote(effective) + " (must be none, low, medium, high, xhigh or max)"
+		}
+		if !slices.Contains(entry.ReasoningEfforts, effective) {
+			return Selection{}, "INVALID_EFFORT", "model " + strconv.Quote(entry.Name) + " does not support reasoning_effort " + strconv.Quote(effective)
+		}
+	} else {
+		if effective == "" {
+			effective = msc.DefaultEffort
+			if !modelcatalog.IsValidReasoningEffort(effective) {
+				return Selection{}, "INVALID_EFFORT", "invalid reasoning_effort " + strconv.Quote(effective) + " (must be none, low, medium, high, xhigh or max)"
+			}
+			if effective != "none" {
+				logger.L().Warn("default reasoning_effort clamped to none on a non-thinking catalog entry",
+					zap.String("op", "handler.resolve_model_selection"),
+					zap.String("model", entry.Name),
+					zap.String("default_reasoning_effort", msc.DefaultEffort))
+				effective = "none"
+			}
+		} else {
+			if !modelcatalog.IsValidReasoningEffort(effective) {
+				return Selection{}, "INVALID_EFFORT", "invalid reasoning_effort " + strconv.Quote(effective) + " (must be none, low, medium, high, xhigh or max)"
+			}
+			if effective != "none" {
+				return Selection{}, "INVALID_EFFORT", "model " + strconv.Quote(entry.Name) + " does not support reasoning; only reasoning_effort none is allowed"
+			}
+		}
 	}
 
 	// Structured-output conflict: an output_schema agent cannot run a

@@ -26,19 +26,23 @@ API (api/all) ──gRPC(mTLS)──> Scheduler <──gRPC(mTLS)── Agent ru
 ## Deploy or upgrade
 
 Existing databases must apply migrations manually; the Docker initdb mount only
-runs on a fresh volume.
+runs on a fresh volume. A brand-new empty database can instead run the one-shot
+bootstrap snapshot for its backend (`migrations/bootstrap/mysql.sql` or
+`migrations/bootstrap/postgres.sql`, see
+[postgres-backend.md](postgres-backend.md)); the numbered commands below are the
+incremental upgrade path for existing databases.
 
 1. **Apply the migrations first** (026–029, 031, 032, 034 and 035):
 
    ```bash
-   for f in migrations/026_scheduled_agent_tasks.sql \
-            migrations/027_scheduled_service_fields.sql \
-            migrations/028_scheduled_session_store.sql \
-            migrations/029_scheduled_execution_control.sql \
-            migrations/031_scheduled_subagent_run_timestamps.sql \
-            migrations/032_scheduled_session_conversion.sql \
-            migrations/034_conversion_attachment_archive.sql \
-            migrations/035_time_filtered_list_pagination.sql; do
+   for f in migrations/mysql/026_scheduled_agent_tasks.sql \
+            migrations/mysql/027_scheduled_service_fields.sql \
+            migrations/mysql/028_scheduled_session_store.sql \
+            migrations/mysql/029_scheduled_execution_control.sql \
+            migrations/mysql/031_scheduled_subagent_run_timestamps.sql \
+            migrations/mysql/032_scheduled_session_conversion.sql \
+            migrations/mysql/034_conversion_attachment_archive.sql \
+            migrations/mysql/035_time_filtered_list_pagination.sql; do
      mysql -h 127.0.0.1 -u blowball -p blowball < "$f"
    done
    # PostgreSQL：040 基线包含 026–040 的最终形态，按轨道应用全部 PG 迁移
@@ -77,7 +81,7 @@ runs on a fresh volume.
    databases must apply it manually; evaluate online DDL duration and replication
    delay before opening the new query traffic.
 
-   Scheduled content search adds `migrations/042_scheduled_content_search.sql`
+   Scheduled content search adds `migrations/mysql/042_scheduled_content_search.sql`
    (MySQL ngram FULLTEXT indexes on `scheduled_tasks`, `scheduled_titles`,
    `scheduled_messages`; PostgreSQL search projections, triggers, backfill and
    BM25 indexes under `migrations/postgres/042_scheduled_content_search.sql`).
@@ -87,7 +91,7 @@ runs on a fresh volume.
    verification queries, performance gate and rollback.
 
    Task-session final-result viewed tracking adds
-   `migrations/043_scheduled_session_result_viewed.sql` (nullable `result_viewed`
+   `migrations/mysql/043_scheduled_session_result_viewed.sql` (nullable `result_viewed`
    on `scheduled_sessions` and `scheduled_sessions_deleted`; PostgreSQL equivalent
    under `migrations/postgres/043_scheduled_session_result_viewed.sql`). Existing
    rows stay `NULL`; do not backfill them. Apply it before deploying API/Agent
@@ -103,7 +107,7 @@ runs on a fresh volume.
    before applying the ALTER and backfill:
 
    ```bash
-   mysql -h 127.0.0.1 -u blowball -p blowball < migrations/031_scheduled_subagent_run_timestamps.sql
+   mysql -h 127.0.0.1 -u blowball -p blowball < migrations/mysql/031_scheduled_subagent_run_timestamps.sql
    # PostgreSQL 轨道以 040 基线起步，已包含 031 的 create_time/update_time 列
    psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f migrations/postgres/040_baseline.sql
    ```
@@ -113,7 +117,7 @@ runs on a fresh volume.
    data-only quiesce:
 
    ```bash
-   mysql -h 127.0.0.1 -u blowball -p blowball < migrations/030_legacy_scheduled_quiesce.sql
+   mysql -h 127.0.0.1 -u blowball -p blowball < migrations/mysql/030_legacy_scheduled_quiesce.sql
    # PostgreSQL 是新库轨道，没有 embedded-scheduler 遗留数据需要 quiesce；新库直接应用 040/041
    psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f migrations/postgres/040_baseline.sql
    ```
@@ -148,7 +152,7 @@ runs on a fresh volume.
 For this specific upgrade, deploy in dependency order; do not mix the new API
 with an old Scheduler:
 
-1. Apply `migrations/035_time_filtered_list_pagination.sql` and verify the
+1. Apply `migrations/mysql/035_time_filtered_list_pagination.sql` and verify the
    expected indexes with the representative `EXPLAIN ANALYZE` query matrix.
 2. Deploy Scheduler first. Old API callers keep the same default list behavior;
    old clients ignore the new response `count` field.
@@ -418,19 +422,19 @@ History API (api role; scheduled content stays read-only, with no send-message o
 
 | Method | Path | Notes |
 |--------|------|-------|
-| GET | `/api/v1/scheduled-sessions?task_id=&limit=&offset=` | default 20, max 100 |
+| GET | `/api/v1/scheduled-sessions?task_id=&time_field=&start_time=&end_time=&result_viewed=&limit=&offset=` | default 20, max 100; `result_viewed=true\|false\|null` |
 | GET | `/api/v1/scheduled-sessions/{session_id}` | includes the immutable snapshot + actual model when the Scheduler is reachable |
 | GET | `/api/v1/scheduled-sessions/{session_id}/messages` | same cursor/order/`subagent_content` contract |
 | PUT | `/api/v1/scheduled-sessions/{session_id}/viewed` | owner-only; explicit acknowledgement after displaying the final result (`204`; `409 RESULT_VIEW_NOT_APPLICABLE` when `result_viewed` is `null`) |
 | DELETE | `/api/v1/scheduled-sessions/{session_id}` | 409 until execution stop is proven; never deletes the task/occurrence/`.cron` |
 | POST | `/api/v1/scheduled-sessions/{session_id}/convert` | api role; copy a stopped source to an ordinary interactive session |
 | POST | `/api/v1/scheduled-sessions/{session_id}/runs/{run_id}/cancel` | agent role; explicit cancel, not a stop proof |
-| GET | `/api/v1/scheduled-sessions/search?q=&scope=title\|content&task_id=&limit=&cursor=` | api role; classified live title/content search; `task_id` optional |
+| GET | `/api/v1/scheduled-sessions/search?q=&scope=title\|content&task_id=&time_field=&start_time=&end_time=&result_viewed=&limit=&cursor=` | api role; classified live title/content search; `task_id` optional; exact distinct-session `count` |
 
 ### Final result viewed state
 
-Every scheduled-session list entry and detail response always includes
-`result_viewed`:
+Every scheduled-session list entry, search result and detail response always
+includes `result_viewed`:
 
 * `null` — tracking does not apply: pre-feature history, a session still
   running/preparing, or a run that failed, was cancelled, timed out, skipped,
@@ -445,8 +449,11 @@ receipt back with it. Late, duplicate, or stale-generation terminal callbacks
 never reset `true`, and one occurrence's mark never affects another session.
 Deletion copies the value verbatim into `scheduled_sessions_deleted`.
 
-Reads never acknowledge: list, detail, message history, search, preloading and
-background refresh leave the state unchanged. The client flow is:
+The scheduled-session list and search accept an optional `result_viewed`
+filter with exact `true`, `false` or `null` (omit to include all three states);
+both page results and `count` respect it. Reads never acknowledge: list,
+detail, message history, search, preloading and background refresh leave the
+state unchanged. The client flow is:
 
 1. List/detail shows an unviewed badge when `result_viewed` is `false`.
 2. When the user opens the session, load and display the final result. If the
@@ -476,19 +483,29 @@ Two authenticated static search routes complement the list endpoints:
   returns complete current `ScheduledTask` objects. Soft-deleted tasks and
   `.cron` resources are excluded; there is no local API fallback (Scheduler
   offline → `503 SEARCH_UNAVAILABLE`).
-* `GET /api/v1/scheduled-sessions/search?q=&scope=title|content&task_id=&limit=&cursor=`
+* `GET /api/v1/scheduled-sessions/search?q=&scope=title|content&task_id=&time_field=&start_time=&end_time=&result_viewed=&limit=&cursor=`
   searches live scheduled titles or searchable scheduled message bodies only.
   `scope` is required (no `all`); `task_id` is optional and empty searches all
-  owned tasks. Title hits have `match.type=title` and no message fields; content
-  hits return the latest matching representative message per deduplicated
-  session. Tool/sub-agent/reasoning/lifecycle rows, ordinary tables and deleted
-  archives never match. Soft-deleting a parent task does not hide live history.
+  owned tasks. Optional `time_field=create_time|update_time` (default
+  `update_time`), half-open RFC3339 `start_time`/`end_time` bounds, and
+  `result_viewed=true|false|null` filter the session row while ordering stays
+  `update_time DESC, session_id DESC`. Each result includes `result_viewed`;
+  the response includes exact distinct matching-session `count` before cursor
+  pagination, identical on every cursor page. Title hits have `match.type=title`
+  and no message fields; content hits return the latest matching representative
+  message per deduplicated session. Tool/sub-agent/reasoning/lifecycle rows,
+  ordinary tables and deleted archives never match. Soft-deleting a parent task
+  does not hide live history.
 
 Both endpoints trim `q` to 2–100 runes, default `limit=20` (max 100), use
-`limit+1` paging with opaque query-bound cursors, return no exact `count`, use a
-fixed 5-second storage deadline and never read Redis. Errors use
-`INVALID_SEARCH_QUERY`, `INVALID_SEARCH_LIMIT`, `INVALID_SEARCH_CURSOR`,
-`INVALID_SEARCH_SCOPE`, or `SEARCH_UNAVAILABLE`. See
+`limit+1` paging with opaque query-bound cursors, use a fixed 5-second storage
+deadline and never read Redis. Task search has no exact `count`; session search
+returns the exact distinct-session `count` described above. Session cursors bind
+trimmed `q`, `scope`, trimmed `task_id`, `time_field`, both time bounds and
+`result_viewed`, so a changed filter set returns `INVALID_SEARCH_CURSOR` before
+storage access. Errors use `INVALID_SEARCH_QUERY`, `INVALID_SEARCH_LIMIT`,
+`INVALID_SEARCH_CURSOR`, `INVALID_SEARCH_SCOPE`, `INVALID_TIME_FIELD`,
+`INVALID_TIME_RANGE`, `INVALID_RESULT_VIEWED`, or `SEARCH_UNAVAILABLE`. See
 [scheduled-content-search.md](scheduled-content-search.md) for the full
 contract, migration apply order (MySQL 8.0 and PostgreSQL 17), backfill/trigger
 checks, Scheduler-before-API rollout, rollback and client examples.
@@ -500,6 +517,10 @@ checks, Scheduler-before-API rollout, rollback and client examples.
 `limit` (default 20, maximum 100) and `offset` (default 0). RFC3339 offsets are
 converted to UTC immediately. The range is half-open: start is included and end
 is excluded; either side may be omitted. `start_time >= end_time` is invalid.
+`/api/v1/scheduled-sessions` additionally accepts
+`result_viewed=true|false|null`; omitted includes all three states and the exact
+`count` uses the same filter. `/api/v1/scheduled-tasks/search` and
+`/api/v1/scheduled-tasks/{task_id}/runs` do not accept `result_viewed`.
 
 | Endpoint | `time_field` values | Default and tie-breaker |
 | --- | --- | --- |
@@ -525,7 +546,8 @@ Troubleshooting:
 
 * HTTP 400 `INVALID_TIME_FIELD` means the field is outside that resource's
   allow-list; `INVALID_TIME_RANGE` covers malformed RFC3339 values and invalid
-  interval order; pagination errors remain `INVALID_PAGINATION`.
+  interval order; `INVALID_RESULT_VIEWED` means the value is not exactly
+  `true`, `false` or `null`; pagination errors remain `INVALID_PAGINATION`.
 * If filters appear ignored or count stays zero after an upgrade, check that the
   Scheduler was deployed before the API. Do not respond by enabling a local API
   fallback; none exists.

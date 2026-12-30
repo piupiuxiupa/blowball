@@ -380,3 +380,40 @@ func TestSourceLedgerReviewEvidenceSnapshot(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, strings.Contains(err.Error(), "evidence"))
 }
+
+func TestNewCitationReviewerSelectsCompatibleDefaultEffort(t *testing.T) {
+	high := "high"
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "high-only", Display: "High Only", MaxContextTokens: 100000, MaxCompletionTokens: 8192,
+		Thinking: true, ReasoningEfforts: []string{"high"}, DefaultReasoningEffort: &high,
+	}}, modelcatalog.Settings{})
+
+	t.Run("unset effort falls back to model default when none is unsupported", func(t *testing.T) {
+		client := newFake(fakeResponse{content: `{"pass":true,"approved_link_ids":[],"issues":[]}`})
+		reviewer, err := NewCitationReviewer(client, snapshot, config.CitationReviewConfig{})
+		require.NoError(t, err)
+		_, err = reviewer.Review(t.Context(), CitationReviewRequest{Draft: "answer"})
+		require.NoError(t, err)
+		assert.True(t, client.lastRequest().Thinking)
+		assert.Equal(t, "high", client.lastRequest().ReasoningEffort)
+	})
+
+	t.Run("explicit supported effort is accepted", func(t *testing.T) {
+		reviewer, err := NewCitationReviewer(newFake(), snapshot, config.CitationReviewConfig{Model: "high-only", ReasoningEffort: "high"})
+		require.NoError(t, err)
+		require.NotNil(t, reviewer)
+	})
+
+	t.Run("explicit unsupported effort rejects with configuration guidance", func(t *testing.T) {
+		for _, effort := range []string{"none", "medium"} {
+			client := newFake()
+			_, err := NewCitationReviewer(client, snapshot, config.CitationReviewConfig{Model: "high-only", ReasoningEffort: effort})
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "high-only")
+			assert.Contains(t, err.Error(), "does not support reasoning_effort")
+			assert.Contains(t, err.Error(), "tools.cite_sources_review.model")
+			assert.Contains(t, err.Error(), "tools.cite_sources_review.reasoning_effort")
+			assert.Zero(t, client.requestCount())
+		}
+	})
+}

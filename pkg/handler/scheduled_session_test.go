@@ -168,6 +168,30 @@ func TestScheduledSessionHandlerListTimeRangeAndEmptyPage(t *testing.T) {
 	require.Equal(t, "2026-01-02T00:00:00Z", svc.listFilter.EndTime.Format(time.RFC3339))
 }
 
+func TestScheduledSessionHandlerListResultViewedFilter(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  model.ResultViewedFilter
+	}{
+		{query: "result_viewed=true", want: model.ResultViewedTrue},
+		{query: "result_viewed=false", want: model.ResultViewedFalse},
+		{query: "result_viewed=null", want: model.ResultViewedNull},
+		{query: "", want: model.ResultViewedAny},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			svc := &fakeScheduledSessions{listCount: 2}
+			engine := scheduledSessionEnv(true, svc, nil)
+			path := "/api/v1/scheduled-sessions"
+			if tc.query != "" {
+				path += "?" + tc.query
+			}
+			w := scheduledTaskRequest(engine, http.MethodGet, path, "")
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Equal(t, tc.want, svc.listFilter.ResultViewed)
+		})
+	}
+}
+
 func TestScheduledSessionHandlerDefaultPageCount(t *testing.T) {
 	svc := &fakeScheduledSessions{listCount: 25}
 	for range 20 {
@@ -198,6 +222,7 @@ func TestScheduledSessionHandlerRejectsInvalidListFiltersBeforeStore(t *testing.
 		{name: "run field", query: "time_field=scheduled_for", code: "INVALID_TIME_FIELD"},
 		{name: "invalid end", query: "end_time=bad", code: "INVALID_TIME_RANGE"},
 		{name: "equal bounds", query: "start_time=2026-01-01T00:00:00Z&end_time=2026-01-01T00:00:00Z", code: "INVALID_TIME_RANGE"},
+		{name: "invalid viewed", query: "result_viewed=maybe", code: "INVALID_RESULT_VIEWED"},
 		{name: "invalid limit", query: "limit=0", code: "INVALID_PAGINATION"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

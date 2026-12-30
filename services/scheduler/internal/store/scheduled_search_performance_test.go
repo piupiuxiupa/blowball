@@ -357,7 +357,7 @@ func runPerfWriteBenchmark(t *testing.T, st *Store, userID, prefix string) time.
 
 func applyPerfMigration(t *testing.T, st *Store, backend dialect.Backend, dsn string) time.Duration {
 	t.Helper()
-	path := "../../../../migrations/042_scheduled_content_search.sql"
+	path := "../../../../migrations/mysql/042_scheduled_content_search.sql"
 	if backend == dialect.PostgresBackend {
 		path = "../../../../migrations/postgres/042_scheduled_content_search.sql"
 	}
@@ -579,9 +579,10 @@ func deepSessionCursor(t *testing.T, meta perfDataset, query, scope string, matc
 	require.NotEmpty(t, matched)
 	ordered := sortSessionsForCursor(matched)
 	pick := ordered[len(ordered)/2]
+	filter := cursor.ScheduledSessionSearchFilter{}
 	_, err := cursor.EncodeScheduledSessionSearch(cursor.ScheduledSessionSearchCursor{
-		Version: cursor.ScheduledSessionSearchCursorVersion, QueryHash: cursor.ScheduledSessionSearchQueryHash(query, scope, ""),
-		Scope: scope, TaskID: "", UpdateTime: pick.UpdateTime, SessionID: pick.ID,
+		Version: cursor.ScheduledSessionSearchCursorVersion, QueryHash: cursor.ScheduledSessionSearchQueryHash(query, scope, "", filter),
+		Scope: scope, TaskID: "", TimeField: "update_time", UpdateTime: pick.UpdateTime, SessionID: pick.ID,
 	})
 	require.NoError(t, err)
 	return pick.UpdateTime, pick.ID
@@ -666,11 +667,11 @@ func buildPerfQueries(t *testing.T, st *Store, scheduled *mysqlstore.SessionStor
 		cases = append(cases, perfQueryCase{
 			Name: name,
 			Run: func() (int, error) {
-				rows, _, err := scheduled.SearchScheduledSessions(ctx, perfBigUser, params)
+				rows, _, _, err := scheduled.SearchScheduledSessions(ctx, perfBigUser, params)
 				return len(rows), err
 			},
 			Explain: func() ([]string, error) {
-				queries := st.d.ScheduledSessionSearch(tables, taskScoped)
+				queries := st.d.ScheduledSessionSearch(tables, dialect.ScheduledSessionSearchFilter{TaskScoped: taskScoped})
 				afterTimeStr := ""
 				if afterID != "" {
 					afterTimeStr = afterTime.UTC().Format(time.RFC3339Nano)
@@ -699,7 +700,7 @@ func buildPerfQueries(t *testing.T, st *Store, scheduled *mysqlstore.SessionStor
 					lines = append(lines, "--- page ---")
 					lines = append(lines, pagePlan...)
 					if scope == "content" {
-						rows, _, err := scheduled.SearchScheduledSessions(ctx, perfBigUser, model.ScheduledSessionSearchParams{
+						rows, _, _, err := scheduled.SearchScheduledSessions(ctx, perfBigUser, model.ScheduledSessionSearchParams{
 							Query: q, Scope: model.ScheduledSessionSearchScopeContent, TaskID: taskID, Limit: 20,
 							AfterUpdateTime: afterTime, AfterSessionID: afterID,
 						})

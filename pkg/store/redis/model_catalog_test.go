@@ -27,6 +27,7 @@ func TestPublishModelCatalogOverwritesWithoutTTL(t *testing.T) {
 		MaxCompletionTokens: 16384,
 		Thinking:            true,
 		Vision:              true,
+		ReasoningEfforts:    modelcatalog.AllReasoningEfforts(),
 		LengthContinue:      modelcatalog.LengthContinue{ExpandStep: 4096, MaxRetries: 2},
 		SortOrder:           7,
 	}}, modelcatalog.Settings{
@@ -49,6 +50,8 @@ func TestPublishModelCatalogOverwritesWithoutTTL(t *testing.T) {
 			"max_completion_tokens":16384,
 			"thinking":true,
 			"vision":true,
+			"reasoning_efforts":["none","low","medium","high","xhigh","max"],
+			"default_reasoning_effort":"low",
 			"length_continue":{"expand_step":4096,"max_retries":2},
 			"sort_order":7
 		}],

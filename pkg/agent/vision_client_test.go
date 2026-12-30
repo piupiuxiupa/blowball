@@ -36,6 +36,12 @@ func visionCatalog(t *testing.T, thinking bool) modelcatalog.Snapshot {
 	t.Helper()
 	return modelcatalogtest.New(t, []modelcatalog.Entry{{
 		Name: "glm-4v-flash", Display: "GLM 4V Flash", MaxContextTokens: 1000, MaxCompletionTokens: 100, Thinking: thinking,
+		ReasoningEfforts: func() []string {
+			if thinking {
+				return modelcatalog.AllReasoningEfforts()
+			}
+			return nil
+		}(),
 	}}, modelcatalog.Settings{})
 }
 
@@ -183,4 +189,43 @@ func TestOpenAIClient_VisionRequestRendersImageParts(t *testing.T) {
 	assert.Equal(t, "data:image/png;base64,"+base64.StdEncoding.EncodeToString(img), imageURL["url"])
 	assert.Contains(t, body, `"max_completion_tokens":512`)
 	assert.Contains(t, body, `"max_tokens":512`, "non-thinking vision entries keep both quota spellings")
+}
+
+func TestVisionClient_EffortMustBeSupportedByModel(t *testing.T) {
+	high := "high"
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "high-only", Display: "High Only", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		Thinking: true, ReasoningEfforts: []string{"high"}, DefaultReasoningEffort: &high,
+	}}, modelcatalog.Settings{})
+
+	t.Run("omitted effort defaults to unsupported none and fails before calling", func(t *testing.T) {
+		llm := &fakeVisionLLM{resp: LLMResponse{Content: "ok"}}
+		vc, err := NewVisionClient(llm, snapshot, "high-only", 64)
+		require.NoError(t, err)
+		_, err = vc.Describe(context.Background(), "q", "", []byte("x"), "image/png")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "does not support reasoning_effort")
+		assert.Contains(t, err.Error(), `"none"`)
+		assert.Empty(t, llm.gotReq.Model)
+	})
+
+	t.Run("explicit supported effort is sent", func(t *testing.T) {
+		llm := &fakeVisionLLM{resp: LLMResponse{Content: "ok"}}
+		vc, err := NewVisionClient(llm, snapshot, "high-only", 64)
+		require.NoError(t, err)
+		_, err = vc.Describe(context.Background(), "q", "high", []byte("x"), "image/png")
+		require.NoError(t, err)
+		assert.True(t, llm.gotReq.Thinking)
+		assert.Equal(t, "high", llm.gotReq.ReasoningEffort)
+	})
+
+	t.Run("explicit unsupported effort fails before calling", func(t *testing.T) {
+		llm := &fakeVisionLLM{resp: LLMResponse{Content: "ok"}}
+		vc, err := NewVisionClient(llm, snapshot, "high-only", 64)
+		require.NoError(t, err)
+		_, err = vc.Describe(context.Background(), "q", "medium", []byte("x"), "image/png")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `"medium"`)
+		assert.Empty(t, llm.gotReq.Model)
+	})
 }

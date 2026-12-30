@@ -53,6 +53,7 @@ func viewImageTestSnapshot(t testing.TB) modelcatalog.Snapshot {
 		MaxContextTokens:    8192,
 		MaxCompletionTokens: 2048,
 		Thinking:            true, // lets the agent pick a reasoning effort per call
+		ReasoningEfforts:    modelcatalog.AllReasoningEfforts(),
 	}), modelcatalog.Settings{TitleModel: "title-model"})
 }
 

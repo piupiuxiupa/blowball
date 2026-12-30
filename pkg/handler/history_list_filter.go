@@ -17,23 +17,36 @@ func parseHistoryListFilter(c *gin.Context, defaultTimeField string, allowedTime
 	if !ok {
 		return model.HistoryListFilter{}, false
 	}
+	timeField, start, end, ok := parseTimeFilter(c, defaultTimeField, allowedTimeFields...)
+	if !ok {
+		return model.HistoryListFilter{}, false
+	}
+	return model.HistoryListFilter{
+		TimeField: timeField,
+		StartTime: start,
+		EndTime:   end,
+		Limit:     limit,
+		Offset:    offset,
+	}, true
+}
 
+func parseTimeFilter(c *gin.Context, defaultTimeField string, allowedTimeFields ...string) (string, *time.Time, *time.Time, bool) {
 	timeField := strings.TrimSpace(c.Query("time_field"))
 	if timeField == "" {
 		timeField = defaultTimeField
 	}
 	if !slices.Contains(allowedTimeFields, timeField) {
 		c.JSON(http.StatusBadRequest, errorBody(rpcx.CodeInvalidTimeField, "unsupported time_field"))
-		return model.HistoryListFilter{}, false
+		return "", nil, nil, false
 	}
 
-	filter := model.HistoryListFilter{TimeField: timeField, Limit: limit, Offset: offset}
+	var startTime, endTime *time.Time
 	for _, bound := range []struct {
 		name   string
 		target **time.Time
 	}{
-		{name: "start_time", target: &filter.StartTime},
-		{name: "end_time", target: &filter.EndTime},
+		{name: "start_time", target: &startTime},
+		{name: "end_time", target: &endTime},
 	} {
 		raw := c.Query(bound.name)
 		if raw == "" {
@@ -42,13 +55,22 @@ func parseHistoryListFilter(c *gin.Context, defaultTimeField string, allowedTime
 		parsed, err := time.Parse(time.RFC3339, raw)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, errorBody(rpcx.CodeInvalidTimeRange, bound.name+" must be RFC3339"))
-			return model.HistoryListFilter{}, false
+			return "", nil, nil, false
 		}
 		*bound.target = new(parsed.UTC())
 	}
-	if filter.StartTime != nil && filter.EndTime != nil && !filter.StartTime.Before(*filter.EndTime) {
+	if startTime != nil && endTime != nil && !startTime.Before(*endTime) {
 		c.JSON(http.StatusBadRequest, errorBody(rpcx.CodeInvalidTimeRange, "start_time must be before end_time"))
-		return model.HistoryListFilter{}, false
+		return "", nil, nil, false
+	}
+	return timeField, startTime, endTime, true
+}
+
+func parseResultViewedFilter(c *gin.Context) (model.ResultViewedFilter, bool) {
+	filter, err := model.ParseResultViewedFilter(c.Query("result_viewed"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_RESULT_VIEWED", "result_viewed must be true, false or null"))
+		return "", false
 	}
 	return filter, true
 }

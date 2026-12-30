@@ -7,14 +7,17 @@ Two authenticated `api/all` routes expose scheduled content search:
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/v1/scheduled-tasks/search?q=&limit=&cursor=` | Full-text search over the current user's live task `name` and `prompt` |
-| GET | `/api/v1/scheduled-sessions/search?q=&scope=title\|content&task_id=&limit=&cursor=` | Classified search over live scheduled-session titles or message bodies |
+| GET | `/api/v1/scheduled-sessions/search?q=&scope=title\|content&task_id=&time_field=&start_time=&end_time=&result_viewed=&limit=&cursor=` | Classified search over live scheduled-session titles or message bodies with exact distinct-session count |
 
 Common rules:
 
 * `q` is trimmed and must contain 2–100 runes; `limit` is 1–100 (default 20)
   and values outside the range are rejected.
-* Responses are `{tasks, limit, next_cursor}` or `{sessions, limit, next_cursor}`.
-  There is no exact count and no second count query. `next_cursor` is always
+* Responses are `{tasks, limit, next_cursor}` for task search and
+  `{sessions, count, limit, next_cursor}` for session search. Task search has no
+  exact count. Session search computes an exact `count` of distinct matching
+  sessions after all filters and before cursor pagination via one fixed count
+  query; the count is identical on every cursor page. `next_cursor` is always
   present and is `""` on the last page.
 * Task results are ordered by `(update_time DESC, task_id DESC)` and returned as
   complete current `ScheduledTask` settings. A task page may contain fewer
@@ -22,7 +25,12 @@ Common rules:
   task payload) is reached so it stays below gRPC's default 4 MiB message
   limit; use `next_cursor` to fetch the remainder. Session results are ordered
   by `(update_time DESC, session_id DESC)` and carry `session_id`, `task_id`,
-  `occurrence_id`, `run_id`, `title`, `update_time` and a discriminated `match`.
+  `occurrence_id`, `run_id`, `title`, `update_time`, tri-state `result_viewed`
+  and a discriminated `match`. Optional `time_field=create_time|update_time`
+  (default `update_time`) selects the session date filter column while ordering
+  stays `(update_time DESC, session_id DESC)`; `start_time`/`end_time` are
+  half-open RFC3339 bounds usable independently; `result_viewed=true|false|null`
+  filters the viewed state exactly (omitted includes all states).
 * `scope` is required and accepts only the exact lowercase `title` or `content`.
   Missing, `all`, unknown or differently-cased values return
   `400 INVALID_SEARCH_SCOPE`.
@@ -50,9 +58,11 @@ Common rules:
   (`blowball-api` / `blowball-main`), never `blowball-agent` or
   `blowball-scheduler`. API has no local task-store fallback.
 * Cursors are opaque, versioned, and bound to the complete query fingerprint:
-  trimmed `q` for tasks; trimmed `q`, `scope` and trimmed `task_id` for sessions.
-  Reusing a cursor with a different query or scope returns
-  `400 INVALID_SEARCH_CURSOR` before any storage call.
+  trimmed `q` for tasks; trimmed `q`, `scope`, trimmed `task_id`, `time_field`,
+  `start_time`, `end_time` and `result_viewed` for sessions. Reusing a cursor
+  with a different query, scope or filter set returns
+  `400 INVALID_SEARCH_CURSOR` before any storage call. Pre-change cursors are
+  rejected and clients restart from the first page.
 
 ### Client examples
 
@@ -81,6 +91,15 @@ curl -sS -G "$BASE/api/v1/scheduled-sessions/search" \
   -H "Authorization: Bearer $TOKEN" \
   --data-urlencode 'q=季度报告' --data-urlencode 'scope=content' \
   --data-urlencode 'task_id=<task_id>'
+
+# Filtered content search: creation-time range + unviewed results
+curl -sS -G "$BASE/api/v1/scheduled-sessions/search" \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode 'q=季度报告' --data-urlencode 'scope=content' \
+  --data-urlencode 'time_field=create_time' \
+  --data-urlencode 'start_time=2026-01-01T00:00:00Z' \
+  --data-urlencode 'end_time=2026-01-02T00:00:00Z' \
+  --data-urlencode 'result_viewed=false'
 ```
 
 Example title hit:
@@ -95,9 +114,11 @@ Example title hit:
       "run_id": "run-1",
       "title": "Quarterly planning",
       "update_time": "2026-12-03T14:00:00Z",
+      "result_viewed": false,
       "match": {"type": "title", "snippet": "Quarterly planning"}
     }
   ],
+  "count": 1,
   "limit": 20,
   "next_cursor": ""
 }
@@ -115,6 +136,7 @@ Example content hit:
       "run_id": "run-2",
       "title": "Report",
       "update_time": "2026-12-03T13:00:00Z",
+      "result_viewed": null,
       "match": {
         "type": "content",
         "message_id": 42,
@@ -126,13 +148,15 @@ Example content hit:
       }
     }
   ],
+  "count": 1,
   "limit": 20,
   "next_cursor": ""
 }
 ```
 
 Error codes: `400 INVALID_SEARCH_QUERY`, `INVALID_SEARCH_LIMIT`,
-`INVALID_SEARCH_CURSOR`, `INVALID_SEARCH_SCOPE`; `401 UNAUTHORIZED`;
+`INVALID_SEARCH_CURSOR`, `INVALID_SEARCH_SCOPE`, `INVALID_TIME_FIELD`,
+`INVALID_TIME_RANGE`, `INVALID_RESULT_VIEWED`; `401 UNAUTHORIZED`;
 `503 SEARCH_UNAVAILABLE`; `500 INTERNAL`.
 
 ## Apply order
@@ -143,7 +167,7 @@ sequential and additive; no content rows are rewritten or moved.
 
 ### MySQL 8.0
 
-`migrations/042_scheduled_content_search.sql` adds ngram FULLTEXT indexes to
+`migrations/mysql/042_scheduled_content_search.sql` adds ngram FULLTEXT indexes to
 `scheduled_tasks(name, prompt)`, `scheduled_titles(title)` and
 `scheduled_messages(content)`:
 
@@ -157,7 +181,7 @@ backup/replica first; do not add `LOCK=NONE` without verifying it on the target
 version and workload.
 
 ```bash
-mysql -h <host> -u <user> -p <database> < migrations/042_scheduled_content_search.sql
+mysql -h <host> -u <user> -p <database> < migrations/mysql/042_scheduled_content_search.sql
 ```
 
 Verify indexes after applying:
@@ -179,8 +203,11 @@ GROUP BY table_name, index_name, index_type;
 
 `migrations/postgres/042_scheduled_content_search.sql` requires the `pg_search`
 extension and migration `041_message_search_projection.sql` (install them in
-order: `040_baseline.sql` on a fresh database, then `041`, then `042`). On an
-already-migrated database apply only the new `042` file.
+order: `040_baseline.sql` on a fresh database, then `041`, then `042`). A fresh
+empty database may use the single bootstrap snapshot
+`migrations/bootstrap/postgres.sql` (or `migrations/bootstrap/mysql.sql` for
+MySQL) instead of the ordered files; existing databases apply only the new
+numbered migration files.
 
 ```bash
 # Fresh database

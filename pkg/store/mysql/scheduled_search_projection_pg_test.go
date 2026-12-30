@@ -280,11 +280,12 @@ func TestPostgresScheduledSearchMigration_BackfillSerializesConcurrentWrites(t *
 		var projected int
 		require.NoError(t, store.db.GetContext(ctx, &projected, `SELECT COUNT(*) FROM scheduled_message_search_projection WHERE message_id = ?`, msgID))
 		assert.Zero(t, projected, "stale backfill snapshot must not reinsert excluded content")
-		rows, _, err := store.ForSource(model.SessionSourceScheduled).SearchScheduledSessions(ctx, "race-user", model.ScheduledSessionSearchParams{
+		rows, count, _, err := store.ForSource(model.SessionSourceScheduled).SearchScheduledSessions(ctx, "race-user", model.ScheduledSessionSearchParams{
 			Query: "竞态报告", Scope: model.ScheduledSessionSearchScopeContent, Limit: 20,
 		})
 		require.NoError(t, err)
 		assert.Empty(t, rows, "excluded content must not become searchable after backfill")
+		assert.Zero(t, count, "excluded stale projection content must not be counted")
 	})
 
 	t.Run("task soft deleted", func(t *testing.T) {
@@ -340,9 +341,48 @@ func TestPostgresScheduledSearch_StaleProjectionCannotLeakExcludedRepresentative
 		SELECT id, session_id, 'stale-user', 'stale-task', msg_time, content
 		FROM scheduled_messages WHERE id = ?`, msgID)
 
-	rows, _, err := store.ForSource(model.SessionSourceScheduled).SearchScheduledSessions(ctx, "stale-user", model.ScheduledSessionSearchParams{
+	rows, count, _, err := store.ForSource(model.SessionSourceScheduled).SearchScheduledSessions(ctx, "stale-user", model.ScheduledSessionSearchParams{
 		Query: "竞态报告", Scope: model.ScheduledSessionSearchScopeContent, Limit: 20,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, rows, "representative query must not return excluded content from a stale projection")
+	assert.Zero(t, count, "stale excluded projection content must not be counted")
+}
+
+func TestPostgresScheduledSearch_StaleProjectionDoesNotShadowOlderValidRepresentative(t *testing.T) {
+	store, _ := openPGScheduledSearchStore(t, "sched_search_stale_shadow")
+	ctx := context.Background()
+	pgExec(t, store, `INSERT INTO scheduled_sessions
+		(session_id, user_id, task_id, occurrence_id, run_id, trace_id)
+		VALUES ('shadow-s', 'shadow-user', 'shadow-task', 'occ-shadow', 'run-shadow', 'trace-shadow')`)
+	pgExec(t, store, `INSERT INTO scheduled_messages
+		(session_id, msg_time, agent, msg_index, role, event_type, content, trace_id)
+		VALUES ('shadow-s', '2026-01-01T00:00:01Z', 'user', 0, 'user', 'message', '季度报告 合法正文', 'trace-shadow')`)
+	var validID int64
+	require.NoError(t, store.db.GetContext(ctx, &validID, `SELECT id FROM scheduled_messages
+		WHERE session_id = 'shadow-s' AND role = 'user'`))
+	pgExec(t, store, `INSERT INTO scheduled_messages
+		(session_id, msg_time, agent, msg_index, role, event_type, content, trace_id)
+		VALUES ('shadow-s', '2026-01-01T00:00:02Z', 'Confucius', 1, 'assistant', 'reasoning', '季度报告 推理泄漏', 'trace-shadow')`)
+	var reasoningID int64
+	require.NoError(t, store.db.GetContext(ctx, &reasoningID, `SELECT id FROM scheduled_messages
+		WHERE session_id = 'shadow-s' AND event_type = 'reasoning'`))
+	// Stale projection for the newer excluded message; the valid row's
+	// projection was populated by the normal trigger. Ranking must ignore the
+	// stale reasoning row before choosing the representative message.
+	pgExec(t, store, `INSERT INTO scheduled_message_search_projection
+		(message_id, session_id, user_id, task_id, msg_time, content)
+		SELECT id, session_id, 'shadow-user', 'shadow-task', msg_time, content
+		FROM scheduled_messages WHERE id = ?`, reasoningID)
+
+	rows, count, _, err := store.ForSource(model.SessionSourceScheduled).SearchScheduledSessions(ctx, "shadow-user", model.ScheduledSessionSearchParams{
+		Query: "季度报告", Scope: model.ScheduledSessionSearchScopeContent, Limit: 20,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), count)
+	require.Len(t, rows, 1, "older valid representative must not be shadowed by newer excluded stale row")
+	assert.Equal(t, "shadow-s", rows[0].SessionID)
+	require.NotNil(t, rows[0].Match.MessageID)
+	assert.Equal(t, validID, *rows[0].Match.MessageID)
+	assert.Contains(t, rows[0].Match.Snippet, "合法正文")
 }

@@ -11,14 +11,16 @@ import (
 
 func TestModelCatalogMigrationFreshAndExistingSchema(t *testing.T) {
 	store := setupModelCatalogMigrationTest(t)
-	migration := "../../../migrations/033_model_catalog.sql"
+	migration := "../../../migrations/mysql/033_model_catalog.sql"
 
-	// Fresh installation: the migration must create both tables with usable
-	// defaults, rather than relying on a previous fixture's hand-built schema.
+	// Fresh installation: the migrations must create all catalog tables with
+	// usable defaults, rather than relying on a previous fixture's hand-built
+	// schema.
 	if !testBackendIsPostgres() {
 		execSQLFile(t, store, migration)
-		execSQLFile(t, store, "../../../migrations/037_model_catalog_entry_connections.sql")
-		execSQLFile(t, store, "../../../migrations/039_model_catalog_entry_protocol.sql")
+		execSQLFile(t, store, "../../../migrations/mysql/037_model_catalog_entry_connections.sql")
+		execSQLFile(t, store, "../../../migrations/mysql/039_model_catalog_entry_protocol.sql")
+		execSQLFile(t, store, "../../../migrations/mysql/044_model_catalog_entry_efforts.sql")
 	}
 	_, err := store.db.Exec(`INSERT INTO model_catalog_entries
 		(name, display, max_context_tokens, max_completion_tokens, thinking, sort_order)
@@ -107,14 +109,72 @@ func setupModelCatalogMigrationTest(t *testing.T) *Store {
 		t.Cleanup(func() { _ = store.Close() })
 		return store
 	}
-	for _, table := range []string{"model_catalog_settings", "model_catalog_entries"} {
+	for _, table := range []string{"model_catalog_entry_efforts", "model_catalog_settings", "model_catalog_entries"} {
 		_, _ = store.db.Exec(`DROP TABLE IF EXISTS ` + table)
 	}
 	t.Cleanup(func() {
-		for _, table := range []string{"model_catalog_settings", "model_catalog_entries"} {
+		for _, table := range []string{"model_catalog_entry_efforts", "model_catalog_settings", "model_catalog_entries"} {
 			_, _ = store.db.Exec(`DROP TABLE IF EXISTS ` + table)
 		}
 		_ = store.Close()
 	})
 	return store
+}
+
+func TestModelCatalogEffortsMigrationBackfillsThinkingModels(t *testing.T) {
+	store := setupModelCatalogMigrationTest(t)
+	ctx := t.Context()
+
+	if !testBackendIsPostgres() {
+		execSQLFile(t, store, "../../../migrations/mysql/033_model_catalog.sql")
+		execSQLFile(t, store, "../../../migrations/mysql/037_model_catalog_entry_connections.sql")
+		execSQLFile(t, store, "../../../migrations/mysql/039_model_catalog_entry_protocol.sql")
+	} else {
+		for _, statement := range []string{
+			`DROP TABLE IF EXISTS model_catalog_entry_efforts`,
+			`ALTER TABLE model_catalog_entries DROP COLUMN IF EXISTS default_reasoning_effort`,
+		} {
+			_, err := store.db.ExecContext(ctx, statement)
+			require.NoError(t, err)
+		}
+	}
+
+	_, err := store.db.ExecContext(ctx, `INSERT INTO model_catalog_entries
+		(name, display, max_context_tokens, max_completion_tokens, thinking, vision, sort_order)
+		VALUES
+		('thinking-model', 'Thinking Model', 1000, 100, TRUE, FALSE, 0),
+		('plain-model', 'Plain Model', 1000, 100, FALSE, FALSE, 10)`)
+	require.NoError(t, err)
+
+	migration := "../../../migrations/mysql/044_model_catalog_entry_efforts.sql"
+	if testBackendIsPostgres() {
+		migration = "../../../migrations/postgres/044_model_catalog_entry_efforts.sql"
+	}
+	execSQLFile(t, store, migration)
+
+	var efforts []string
+	require.NoError(t, store.db.SelectContext(ctx, &efforts,
+		`SELECT effort FROM model_catalog_entry_efforts WHERE model_name = ? ORDER BY effort`, "thinking-model"))
+	assert.Equal(t, []string{"high", "low", "max", "medium", "none", "xhigh"}, efforts)
+	var plainEfforts int
+	require.NoError(t, store.db.GetContext(ctx, &plainEfforts,
+		`SELECT COUNT(*) FROM model_catalog_entry_efforts WHERE model_name = ?`, "plain-model"))
+	assert.Zero(t, plainEfforts, "non-thinking entries receive no effort rows")
+
+	var defaults string
+	require.NoError(t, store.db.GetContext(ctx, &defaults,
+		`SELECT default_reasoning_effort FROM model_catalog_entries WHERE name = ?`, "thinking-model"))
+	assert.Empty(t, defaults)
+
+	_, err = store.db.ExecContext(ctx, `INSERT INTO model_catalog_entry_efforts (model_name, effort) VALUES ('thinking-model', 'none')`)
+	assert.Error(t, err, "duplicate model/effort pairs are rejected")
+	_, err = store.db.ExecContext(ctx, `INSERT INTO model_catalog_entry_efforts (model_name, effort) VALUES ('missing-model', 'none')`)
+	assert.Error(t, err, "unknown model names are rejected by the foreign key")
+
+	_, err = store.db.ExecContext(ctx, `DELETE FROM model_catalog_entries WHERE name = 'thinking-model'`)
+	require.NoError(t, err)
+	var remaining int
+	require.NoError(t, store.db.GetContext(ctx, &remaining,
+		`SELECT COUNT(*) FROM model_catalog_entry_efforts WHERE model_name = 'thinking-model'`))
+	assert.Zero(t, remaining, "deleting an entry cascades to its supported efforts")
 }

@@ -40,8 +40,8 @@ func setupStore(t *testing.T) (*Store, func()) {
 	for _, tbl := range []string{"scheduled_task_runs", "scheduled_tasks"} {
 		_, _ = st.db.ExecContext(ctx, "DROP TABLE IF EXISTS "+tbl)
 	}
-	execSQLFile(t, st, "../../../../migrations/026_scheduled_agent_tasks.sql")
-	execSQLFile(t, st, "../../../../migrations/027_scheduled_service_fields.sql")
+	execSQLFile(t, st, "../../../../migrations/mysql/026_scheduled_agent_tasks.sql")
+	execSQLFile(t, st, "../../../../migrations/mysql/027_scheduled_service_fields.sql")
 	// Match the Scheduler-owned portion of 035 without requiring unrelated tables.
 	_, err = st.db.ExecContext(ctx, `ALTER TABLE scheduled_tasks
 		DROP INDEX idx_scheduled_tasks_owner_history,

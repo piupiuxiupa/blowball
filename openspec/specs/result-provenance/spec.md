@@ -115,12 +115,17 @@
 
 审核模型的 `max_output_tokens` 默认 SHALL 为 8192，并按所选模型目录条目的 completion 上限封顶。`finish_reason=length` SHALL 视为未完整返回的结构无效，不得解析截断 JSON 或将其当作语义审核失败。
 
-审核模型的 `reasoning_effort` SHALL 支持 `none | low | medium | high | xhigh | max`，缺省为 `none`，仅控制独立审核 sidecar，不继承或改变 turn 的主回答思考等级。系统 SHALL 在构造 reviewer 时拒绝非法取值，以及 `thinking:false` 模型上的非 `none` 配置；`thinking:true` 模型 SHALL 在审核请求中发送配置值。非 `none` 与 JSON Schema 的组合是否可用由所选模型和供应商决定，本配置 SHALL NOT 放宽既有结构化输出约束。
+审核模型的 `reasoning_effort` SHALL 支持 `none | low | medium | high | xhigh | max`，缺省为 `none`，仅控制独立审核 sidecar，不继承或改变 turn 的主回答思考等级。若未显式配置且所选 `thinking:true` 模型不支持 `none`，reviewer SHALL 使用该模型的有效默认 effort；显式配置的值不属于模型支持集合时 SHALL 拒绝并指出需配置 `tools.cite_sources_review.model` 或 `reasoning_effort`。系统 SHALL 在构造 reviewer 时拒绝非法取值，以及 `thinking:false` 模型上的非 `none` 配置；`thinking:true` 模型 SHALL 在审核请求中发送解析后的值。非 `none` 与 JSON Schema 的组合是否可用由所选模型和供应商决定，本配置 SHALL NOT 放宽既有结构化输出约束。
 
 #### Scenario: 审核思考等级默认保持 none
 
-- **WHEN** `tools.cite_sources_review.reasoning_effort` 未配置，且审核模型目录项为 `thinking:true`
+- **WHEN** `tools.cite_sources_review.reasoning_effort` 未配置，且审核模型目录项为 `thinking:true` 且支持 `none`
 - **THEN** 审核请求发送 `reasoning_effort=none`，主回答 turn 的思考等级不受影响
+
+#### Scenario: 缺省审核等级不被模型支持时使用模型有效默认
+
+- **WHEN** `tools.cite_sources_review.reasoning_effort` 未配置，审核模型目录项为 `thinking:true` 且不支持 `none`
+- **THEN** reviewer 使用该模型的有效默认 effort，不因缺省配置阻断 Agent 启动
 
 #### Scenario: 独立配置审核思考等级
 

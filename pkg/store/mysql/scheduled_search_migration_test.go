@@ -16,7 +16,7 @@ func TestScheduledContentSearchMigration_ExistingRowsOperatorsAndRollback(t *tes
 	store, _, cleanup := setupScheduledStore(t)
 	defer cleanup()
 	ctx := context.Background()
-	execSQLFile(t, store, "../../../migrations/026_scheduled_agent_tasks.sql")
+	execSQLFile(t, store, "../../../migrations/mysql/026_scheduled_agent_tasks.sql")
 	defer func() {
 		_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS scheduled_task_runs")
 		_, _ = store.db.ExecContext(context.Background(), "DROP TABLE IF EXISTS scheduled_tasks")
@@ -42,7 +42,7 @@ func TestScheduledContentSearchMigration_ExistingRowsOperatorsAndRollback(t *tes
 		VALUES ('existing-session', ?, 'user', 0, 'user', 'message', '季度报告 正文', 'trace-search')`, base)
 	require.NoError(t, err)
 
-	execSQLFile(t, store, "../../../migrations/042_scheduled_content_search.sql")
+	execSQLFile(t, store, "../../../migrations/mysql/042_scheduled_content_search.sql")
 
 	for _, tc := range []struct {
 		table string

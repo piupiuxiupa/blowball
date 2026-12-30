@@ -1,34 +1,44 @@
 # 数据库模型目录运行手册
 
-MySQL 是模型目录、默认模型、默认 reasoning effort、标题模型、可选逐模型连接和逐模型协议覆盖的唯一权威来源。API 与 Agent 不再从本地 YAML 或 Nacos 读取这些值，也没有模型管理 CRUD 或热更新 HTTP API。
+MySQL 是模型目录、默认模型、默认 reasoning effort、逐模型支持的 effort 与模型级默认、标题模型、可选逐模型连接和逐模型协议覆盖的唯一权威来源。API 与 Agent 不再从本地 YAML 或 Nacos 读取这些值，也没有模型管理 CRUD 或热更新 HTTP API。
 
 ## 启动不变量
 
 每个 API/Agent 进程在业务装配和监听前依次执行：
 
-1. 在同一个 MySQL `REPEATABLE READ`、只读事务中读取 `model_catalog_settings` 与 `model_catalog_entries`，按 `sort_order, name` 排序。
-2. 完整校验目录、设置、逐模型连接成对完整性和协议枚举，应用缺省值与空白清理。
+1. 在同一个 MySQL `REPEATABLE READ`、只读事务中读取 `model_catalog_settings`、`model_catalog_entries` 与 `model_catalog_entry_efforts`，条目按 `sort_order, name` 排序。
+2. 完整校验目录、设置、逐模型连接成对完整性、协议枚举和逐模型 effort 配置（支持集合、模型级默认与有效默认），应用缺省值与空白清理。
 3. 结合当前角色的 YAML 校验 `openai.any_output_schema`、Agent 实际 `output_schema`、启用的 `tools.xizhi.view_image.model` 和显式 `tools.webfetch.digest.model`。
 4. 将同一份不含连接字段的公开元数据 JSON 用 `SET model_catalog:snapshot <json>` 覆盖写入 Redis，expiration 为 0。
 5. 只有 Redis 发布成功后，才把本地已验证快照赋给进程 Runtime。
 
 任一阶段失败都阻止该进程就绪。不会从旧 YAML、Nacos、旧 Redis 或隐式合成目录降级，也不会在发布后再读回 Redis。
 
-## 初始部署 / fresh install
+## 初始部署 / fresh install 与既有库升级
 
-依次应用 `migrations/033_model_catalog.sql`、`migrations/037_model_catalog_entry_connections.sql` 和 `migrations/039_model_catalog_entry_protocol.sql`。已有数据库按项目惯例手动执行；Docker initdb 只在全新 volume 上运行 migration。
+全新空库使用后端对应的 one-shot bootstrap 快照（完整 schema，已包含 033/037/039/044 及所有其他表/索引）：
 
 ```bash
-mysql -h 127.0.0.1 -u root -p blowball < migrations/033_model_catalog.sql
-mysql -h 127.0.0.1 -u root -p blowball < migrations/037_model_catalog_entry_connections.sql
-mysql -h 127.0.0.1 -u root -p blowball < migrations/039_model_catalog_entry_protocol.sql
-# PostgreSQL 新库：040 基线已包含 033/037/039 全部表结构（以及 041 检索结构）
-for f in migrations/postgres/*.sql; do psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f "$f"; done
+# MySQL 8.0 空库
+mysql -h 127.0.0.1 -u root -p blowball < migrations/bootstrap/mysql.sql
+# PostgreSQL 17 空库
+psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f migrations/bootstrap/postgres.sql
 ```
 
-037 和 039 都是加法变更：既有条目的 `base_url`/`api_key`/`protocol` 自动为 `''`，继续沿用原全局连接和 Chat Completions 行为。旧二进制使用显式列查询，因此回滚旧代码时可以保留这些新增列。
+既有数据库**不要**执行 bootstrap 文件，继续按编号增量迁移手动应用；Docker initdb 只在全新 volume 上运行顶层 migration。尚未包含模型目录的 MySQL 旧库依次应用 033、037、039、044；已包含模型目录的库只应用 044：
 
-然后编辑并执行 [`model-catalog.example.sql`](model-catalog.example.sql)，或用等价的部署 SQL。示例保留原 example 中的 `gpt-5`、`glm-4.7`、默认 `none`、标题 `gpt-4o-mini` 和 `gpt-5` 续写参数；它们不是生产环境自动探测结果。
+```bash
+mysql -h 127.0.0.1 -u root -p blowball < migrations/mysql/033_model_catalog.sql
+mysql -h 127.0.0.1 -u root -p blowball < migrations/mysql/037_model_catalog_entry_connections.sql
+mysql -h 127.0.0.1 -u root -p blowball < migrations/mysql/039_model_catalog_entry_protocol.sql
+mysql -h 127.0.0.1 -u root -p blowball < migrations/mysql/044_model_catalog_entry_efforts.sql
+# PostgreSQL 已有库按同编号应用新迁移（040 基线已包含 033/037/039）
+psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f migrations/postgres/044_model_catalog_entry_efforts.sql
+```
+
+037、039 和 044 都是加法变更：既有条目的 `base_url`/`api_key`/`protocol` 自动为 `''`，继续沿用原全局连接和 Chat Completions 行为。044 为既有 `thinking: true` 条目回填旧的完整支持集合（`none/low/medium/high/xhigh/max`），`thinking: false` 条目没有 effort 行和模型级默认。旧二进制使用显式列查询，因此回滚旧代码时可以保留这些新增列和表。
+
+然后编辑并执行 [`model-catalog.example.sql`](model-catalog.example.sql)，或用等价的部署 SQL。示例保留原 example 中的 `gpt-5`、`glm-4.7`、默认 `none`、标题 `gpt-4o-mini`、`gpt-5` 续写参数和完整的支持 effort 行；它们不是生产环境自动探测结果。
 
 ```bash
 mysql -h 127.0.0.1 -u root -p blowball < docs/model-catalog.example.sql
@@ -52,12 +62,25 @@ psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 -f docs/model-catal
 | `max_context_tokens` | 正整数 |
 | `max_completion_tokens` | 正整数；Chat thinking 条目使用 `max_completion_tokens`、非 thinking 条目使用 `max_tokens`；Responses 条目统一映射为 `max_output_tokens` |
 | `thinking` | 必填布尔值，决定 reasoning 能力和 wire 家族 |
+| `default_reasoning_effort` | 可选模型级默认 effort，空串表示继承部署默认；仅 `thinking: true` 条目可设置，且必须属于该模型支持集合 |
 | `vision` | 布尔值，SQL 默认 `false`；控制图片附件门禁 |
 | `length_continue_expand_step` | 非负整数 |
 | `length_continue_max_retries` | 非负整数 |
 | `sort_order` | 整数；按 `sort_order, name` 稳定排序 |
 
 两个续写字段全零表示禁用；任一非零即启用，零值兄弟字段在快照构造时分别补为 `8192` 和 `3`。负值拒绝启动。
+
+`model_catalog_entry_efforts`（044）：
+
+| 字段 | 规则 |
+| --- | --- |
+| `model_name` | 引用 `model_catalog_entries.name`，条目删除时级联删除 |
+| `effort` | `none`、`low`、`medium`、`high`、`xhigh`、`max` 之一；主键 `(model_name, effort)` 拒绝重复对 |
+
+- 每个 `thinking: true` 条目必须至少有一行支持集合，可以是上述封闭集合的非空子集；`thinking: false` 条目不得有 effort 行，也不得声明 `default_reasoning_effort`。
+- 支持集合按 `none, low, medium, high, xhigh, max` 规范顺序进入快照和 `/api/v1/models`。
+- thinking 模型的有效默认 effort 按“模型级默认 > 部署级默认”解析；未配置模型级默认时部署级默认必须属于该模型支持集合，否则 API/Agent 启动失败并指出该模型，不静默改用 `none`。非 thinking 模型没有有效默认值（公开为 `null`）。
+- 部署升级到 044 后，运维应先把实际支持集合收窄，并为不能使用部署默认的模型设置模型级默认，再协调重启 API/Agent。
 
 ### 模型协议选择
 
@@ -92,14 +115,15 @@ Agent 的共享 `ClientResolver` 按每次调用的实际 `LLMRequest.Model`（�
 
 设置行不存在等价于三个字段均为空。`default_model` 和缺省 `title_model` 都使用条目的 `name`；显式 `title_model` 也是网关模型 ID，可不在可选目录中。
 
-`/api/v1/models` 条目同时返回 `name` 和 `display`，顶层 `default` 返回默认条目的 `name`。前端以 `display` 为 label、以 `name` 为 value；直接提交 `display` 会得到 `INVALID_MODEL`，它绝不会进入供应商请求。`title_model`、续写参数、`sort_order`、`base_url`、`api_key`、`protocol` 等运维字段不出现在该响应中。
+`/api/v1/models` 条目同时返回 `name`、`display`、`reasoning_efforts`（按规范顺序的支持集合，非 thinking 条目为空数组）和有效 `default_reasoning_effort`（非 thinking 条目为 `null`），顶层 `default` 返回默认条目的 `name`，顶层 `default_reasoning_effort` 继续返回部署级默认。前端以 `display` 为 label、以 `name` 为 value、用条目内支持集合渲染 effort 选项；直接提交 `display` 会得到 `INVALID_MODEL`，它绝不会进入供应商请求。`title_model`、续写参数、`sort_order`、`base_url`、`api_key`、`protocol` 等运维字段不出现在该响应中。
 
 ### 启动后交叉校验
 
 - `openai.any_output_schema` 仍是 API/Agent 必须一致的 YAML 字段；Agent 仍在配置加载时核对其与实际非空 schema 的存在状态。
-- 当共享标志为 `true` 或 Agent 实际存在非空 `output_schema` 时，数据库默认 effort 必须为 `none`，否则启动失败。
-- 启用 `view_image` 时，其 `model` 必填且必须在启动目录中。
-- webfetch digest 启用且显式设置 `model` 时，该名称必须存在；留空使用默认目录条目。
+- 当共享标志为 `true` 或 Agent 实际存在非空 `output_schema` 时，任一 `thinking: true` 模型的有效默认 effort 必须为 `none`，否则启动失败（模型级默认覆盖部署默认后按有效值判断）。
+- 启用 `view_image` 时，其 `model` 必填且必须在启动目录中；每次识图调用前校验实际 effort（省略时为 `none`）属于该模型支持集合。
+- webfetch digest 启用且显式设置 `model` 时，该名称必须存在；留空使用默认目录条目。摘要固定使用非思考模式，启动时要求所选 thinking 模型支持 `none`。
+- citation review 未配置 `reasoning_effort` 且所选 thinking 模型不支持 `none` 时，使用该模型的有效默认 effort；显式配置不支持的值会在启动时失败，错误提示配置 `tools.cite_sources_review.model` 或 `tools.cite_sources_review.reasoning_effort`。
 
 旧 YAML/Nacos key `openai.models`、`openai.default_model`、`openai.default_reasoning_effort`、`openai.title_model` 均在 typed decode 前报迁移错误。不存在 YAML fallback。
 
@@ -117,6 +141,15 @@ WHERE name = 'gpt-5';
 UPDATE model_catalog_settings
 SET default_reasoning_effort = 'none'
 WHERE id = 1;
+
+-- 收窄单个模型的支持集合，并可设置模型级默认（必须属于支持集合）。
+-- 应用 044 后，先备份/确认运营方认可的支持集合再删除行。
+DELETE FROM model_catalog_entry_efforts
+WHERE model_name = 'gpt-5' AND effort = 'low';
+UPDATE model_catalog_entries
+SET default_reasoning_effort = 'high'
+WHERE name = 'gpt-5';
+-- 需要新增支持值时 INSERT INTO model_catalog_entry_efforts (model_name, effort) VALUES ('gpt-5', 'low');
 
 -- 可选：将单个模型切换到 Responses；先应用 039，再重启全部 API/Agent 副本。
 -- UPDATE model_catalog_entries SET protocol = 'responses' WHERE name = 'gpt-5';
@@ -154,7 +187,7 @@ redis-cli GET model_catalog:snapshot
 redis-cli TTL model_catalog:snapshot   # 必须为 -1
 ```
 
-JSON 含完整有序条目的公开元数据（含 `name`/`display`）、默认模型/effort、标题模型和续写参数；不得含条目 `base_url`/`api_key`/`protocol`、全局 API key、用户 token、MCP 凭据或 DSN。
+JSON 含完整有序条目的公开元数据（含 `name`/`display`/`reasoning_efforts`/有效 `default_reasoning_effort`）、部署默认模型/effort、标题模型和续写参数；不得含条目 `base_url`/`api_key`/`protocol`、全局 API key、用户 token、MCP 凭据或 DSN。
 
 运行请求不查询 MySQL 或 Redis。外部 UPDATE/INSERT/DELETE、覆盖或驱逐 Redis key、Nacos 发布都不会热更新已运行进程。只有下一次成功启动才重新读取 MySQL 并覆盖 Redis；不存在 watcher、轮询、Pub/Sub 或 cache-miss fallback。
 
@@ -163,6 +196,6 @@ JSON 含完整有序条目的公开元数据（含 `name`/`display`）、默认�
 1. 若本次启用了 Responses，先把受影响条目的 `protocol` 恢复为 `chat_completions`（或空串并确保旧默认链路为 Chat），再协调重启当前副本，确认不再依赖 Responses。
 2. 恢复原 API/Agent 旧二进制及与之匹配的旧 YAML/Nacos 模型字段（从受控备份恢复，不重新猜测生产值）。
 3. 按旧版本的启动顺序协调重启所有副本。
-4. 保留新表、037/039 新增列和 `model_catalog:snapshot`，不执行破坏性 down migration；旧二进制的显式列查询不受新增列影响。只有确认不再使用新字段后，才单独规划删列。
+4. 保留新表、037/039/044 新增列/关系（`model_catalog_entry_efforts`、`model_catalog_entries.default_reasoning_effort`）和 `model_catalog:snapshot`，不执行破坏性 down migration；旧二进制的显式列查询不受新增列影响。只有确认不再使用新字段后，才单独规划删列删表。
 
 若只需回滚一次模型 SQL 修改，也可恢复原目录行并重启当前二进制。回滚专属连接时把两列同时恢复为空串或先前的完整值，不得留下半配置。空目录不能作为回滚或故障降级手段。

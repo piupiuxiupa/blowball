@@ -447,7 +447,7 @@ func TestFinishScheduledReceiptSuccessRollsBackWithMarkFailure(t *testing.T) {
 	assert.Equal(t, model.ScheduledReceiptRunning, got.Status)
 	assert.False(t, got.StopProofPresent, "receipt update must roll back with the failed mark")
 
-	migration := "../../../migrations/043_scheduled_session_result_viewed.sql"
+	migration := "../../../migrations/mysql/043_scheduled_session_result_viewed.sql"
 	if testBackendIsPostgres() {
 		migration = "../../../migrations/postgres/043_scheduled_session_result_viewed.sql"
 	}

@@ -47,13 +47,21 @@ MySQL 不再接受业务写入（窗口内不接受任何新写入）。记录�
 
 ## 3. 在 PostgreSQL 上建 schema
 
+全新空 PostgreSQL 库用一份完整 bootstrap SQL 初始化（包含 040 基线、041/042
+检索结构、043/044 及所有表、触发器和 BM25 索引）：
+
 ```bash
 export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGPASSWORD=... PGDATABASE=blowball PGTZ=UTC
-# 按文件名顺序应用 PG 迁移轨道（040 基线 + 041 检索投影/BM25 索引）
-for f in migrations/postgres/*.sql; do psql -X -q -v ON_ERROR_STOP=1 -f "$f"; done
+psql -X -q -v ON_ERROR_STOP=1 -f migrations/bootstrap/postgres.sql
+# 等价校验路径：按文件名顺序应用增量轨道
+# for f in migrations/postgres/*.sql; do psql -X -q -v ON_ERROR_STOP=1 -f "$f"; done
 ```
 
-schema 只由 `migrations/postgres/` 生成，导入工具不建表也不改 schema。
+MySQL 全新空库同样用 `mysql ... < migrations/bootstrap/mysql.sql` 一次初始化；
+已有数据库不使用 bootstrap，继续按编号增量升级（MySQL 编号迁移位于
+`migrations/mysql/`，PostgreSQL 只应用 `migrations/postgres/` 中新增的同编号文件，
+不重跑 040 基线）。schema 由
+`migrations/postgres/`/bootstrap 快照定义，导入工具不建表也不改 schema。
 
 ## 4. 导出与导入数据
 

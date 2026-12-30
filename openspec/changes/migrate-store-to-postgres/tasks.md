@@ -62,7 +62,7 @@
 - [x] 7.4 写校验脚本：逐表行数、按主键排序的校验和、序列当前值不小于最大 ID、外键完整；任一项不一致以非零状态退出。
 - [x] 7.5 写 runbook `docs/mysql-to-postgres-migration.md`：预检、停写、导数据、校验、切换、验证、回滚，写明观察期长度和观察期内回滚的前提。
 - [x] 7.6 写 `docs/postgres-backend.md`：扩展安装与版本、配置字段、与 MySQL 的已知行为差异、备份恢复方式（选 pg_search 时写明单节点约束）。
-- [x] 7.7 部署物料：`deploy/postgres/Dockerfile` 与对应的 PostgreSQL compose 服务、健康检查；`docs/nacos-config.md` 增加新字段；现有文档里 9 处应用 MySQL 迁移的命令补充对应的 `psql` 命令；在 compose 里确认 MySQL 的初始化不会执行 `migrations/postgres/` 下的文件。
+- [x] 7.7 部署物料：`deploy/postgres/Dockerfile` 与对应的 PostgreSQL compose 服务、健康检查；`docs/nacos-config.md` 增加新字段；现有文档里 9 处应用 MySQL 迁移的命令补充对应的 `psql` 命令；在 compose 里确认 MySQL 的初始化只挂载 `migrations/mysql/`，不会执行 `migrations/postgres/` 或 `migrations/bootstrap/` 下的文件。
 - [x] 7.8 更新 `AGENTS.md`：环境要求、启动命令、一次性 PG 容器的启动步骤，以及迁移期内改动 store 必须在两个后端上运行真实库测试。
 - [ ] 7.9 在生产数据副本上完整演练一次，记录每一步的耗时并据此确定停写窗口长度；根据演练结果确定导入工具（pgloader 或 CSV 加 `COPY`）并回写 design D10。
 

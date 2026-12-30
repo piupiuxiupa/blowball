@@ -13,7 +13,7 @@ import (
 
 func TestValidateModelCatalogSnapshotOutputSchema(t *testing.T) {
 	high := modelcatalogtest.New(t, []modelcatalog.Entry{{
-		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, Thinking: true,
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts(),
 	}}, modelcatalog.Settings{DefaultReasoningEffort: "high"})
 	tests := []struct {
 		name    string
@@ -74,4 +74,38 @@ func TestValidateModelCatalogSnapshotSidecarReferences(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateModelCatalogSnapshotOutputSchemaUsesEffectiveModelDefaults(t *testing.T) {
+	high := "high"
+	none := "none"
+	modelHigh := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts(), DefaultReasoningEffort: &high,
+	}}, modelcatalog.Settings{DefaultReasoningEffort: "none"})
+	apiSchema := &config.Config{OpenAI: config.OpenAIConfig{AnyOutputSchema: true}}
+	err := validateModelCatalogSnapshot(apiSchema, config.RoleAPI, modelHigh)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "openai.any_output_schema")
+	assert.ErrorContains(t, err, "model_catalog_entries.default_reasoning_effort")
+	assert.ErrorContains(t, err, `"model"`)
+	assert.NoError(t, validateModelCatalogSnapshot(&config.Config{}, config.RoleAPI, modelHigh))
+
+	agentSchema := &config.Config{Agents: config.AgentsConfig{Confucius: config.AgentConfig{OutputSchema: `{}`}}}
+	err = validateModelCatalogSnapshot(agentSchema, config.RoleAgent, modelHigh)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "agents.confucius.output_schema")
+	assert.NoError(t, validateModelCatalogSnapshot(agentSchema, config.RoleAPI, modelHigh))
+
+	modelNone := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts(), DefaultReasoningEffort: &none,
+	}}, modelcatalog.Settings{DefaultReasoningEffort: "high"})
+	assert.NoError(t, validateModelCatalogSnapshot(apiSchema, config.RoleAPI, modelNone),
+		"effective defaults, not the deployment default alone, decide the conflict")
+
+	nonThinking := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "plain", Display: "Plain", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+	}}, modelcatalog.Settings{DefaultReasoningEffort: "high"})
+	assert.NoError(t, validateModelCatalogSnapshot(apiSchema, config.RoleAPI, nonThinking))
 }

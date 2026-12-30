@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: blowball Multi-Agent Backend API
-  version: "1.11.0"
+  version: "1.12.0"
   description: |
     HTTP API surface for the blowball multi-agent backend.
 
@@ -74,6 +74,14 @@ info:
     changes `update_time`. Owners acknowledge an explicitly displayed result
     with `PUT /api/v1/scheduled-sessions/{session_id}/viewed` (`204`; `409
     RESULT_VIEW_NOT_APPLICABLE` when `result_viewed` is `null`).
+
+    1.12.0 — model catalog entries expose per-model `reasoning_efforts` and an
+    effective model `default_reasoning_effort` (null for non-thinking models).
+    Scheduled-session list accepts `result_viewed=true|false|null`.
+    Scheduled-session search accepts `time_field=create_time|update_time`,
+    RFC3339 `start_time`/`end_time`, and `result_viewed=true|false|null`;
+    results include `result_viewed`, responses include exact distinct matching
+    `count` independent of cursor pages, and cursors bind every new filter.
 
     Workspace file endpoints are transparent to the physical storage backend:
     requests and responses are identical whether `storage.workspace.backend` is
@@ -1507,14 +1515,16 @@ components:
       required: [models, default, default_reasoning_effort]
       description: |
         The selectable model catalog (per-request-model-selection). `thinking`
-        tells clients whether `reasoning_effort` values other than `none` are
-        valid for the model (and which wire family the model uses).
-        `default_reasoning_effort` is the deployment-level default thinking
-        effort (`model_catalog_settings.default_reasoning_effort`, `"none"` when unset) — the
-        natural preselection for an effort picker. Each turn's resolved model
-        is recorded in run meta (`GET .../turns/{run_id}/events` payloads) and
-        the `turn_usage` table's `model` column (NULL on pre-migration rows)
-        for per-model cost aggregation.
+        identifies the wire family. Each entry publishes its supported
+        `reasoning_efforts` choices and effective model
+        `default_reasoning_effort` (model-level default, else the deployment
+        default; `null` for non-thinking models).
+        `default_reasoning_effort` at the top level remains the deployment-level
+        default thinking effort (`model_catalog_settings.default_reasoning_effort`,
+        `"none"` when unset) for compatibility. Each turn's resolved model is
+        recorded in run meta (`GET .../turns/{run_id}/events` payloads) and the
+        `turn_usage` table's `model` column (NULL on pre-migration rows) for
+        per-model cost aggregation.
       properties:
         models:
           type: array
@@ -1526,10 +1536,10 @@ components:
         default_reasoning_effort:
           type: string
           enum: [none, low, medium, high, xhigh, max]
-          description: The deployment default reasoning effort applied to requests that omit `reasoning_effort`.
+          description: The deployment default reasoning effort applied to requests that omit `reasoning_effort` and select a model without a model-level default.
     ModelEntry:
       type: object
-      required: [name, display, max_context_tokens, max_completion_tokens, thinking, vision]
+      required: [name, display, max_context_tokens, max_completion_tokens, thinking, vision, reasoning_efforts, default_reasoning_effort]
       properties:
         name:
           type: string
@@ -1563,6 +1573,25 @@ components:
             resolve to a `vision: false` entry are rejected with 400
             `MODEL_NOT_VISION`. Defaults to false in the database catalog
             (`model_catalog_entries.vision`).
+        reasoning_efforts:
+          type: array
+          items:
+            type: string
+            enum: [none, low, medium, high, xhigh, max]
+          description: >
+            Supported reasoning-effort values for a `thinking: true` model in
+            canonical order. Empty for a `thinking: false` model. Explicitly
+            requesting any other value returns 400 `INVALID_EFFORT`.
+          example: [none, low, medium, high]
+        default_reasoning_effort:
+          type: string
+          nullable: true
+          enum: [none, low, medium, high, xhigh, max, null]
+          description: >
+            The model's effective default effort: its model-level default when
+            configured, else the deployment default. Always `null` for a
+            `thinking: false` model. Used when a request omits
+            `reasoning_effort`.
     LLMTokenStatus:
       type: object
       required: [configured]
@@ -1992,7 +2021,7 @@ components:
         sessions:
           type: array
           items: {$ref: '#/components/schemas/ScheduledSession'}
-        count: {type: integer, format: int64, description: Exact owner/task/time-filtered total before pagination., example: 25}
+        count: {type: integer, format: int64, description: Exact owner/task/time/result_viewed-filtered total before pagination., example: 25}
         limit: {type: integer, default: 20, example: 20}
         offset: {type: integer, default: 0, example: 0}
     ScheduledSessionSearchTitleMatch:
@@ -2031,7 +2060,7 @@ components:
           content: '#/components/schemas/ScheduledSessionSearchContentMatch'
     ScheduledSessionSearchEntry:
       type: object
-      required: [session_id, task_id, occurrence_id, run_id, title, update_time, match]
+      required: [session_id, task_id, occurrence_id, run_id, title, update_time, result_viewed, match]
       properties:
         session_id: {type: string}
         task_id: {type: string}
@@ -2039,19 +2068,30 @@ components:
         run_id: {type: string}
         title: {type: string, description: Current title of the live session (empty when untitled).}
         update_time: {type: string, format: date-time}
+        result_viewed:
+          type: boolean
+          nullable: true
+          description: >
+            Matching session's tri-state viewed state (null when result view
+            tracking does not apply, false unseen, true acknowledged).
         match: {$ref: '#/components/schemas/ScheduledSessionSearchMatch'}
     ScheduledSessionSearchResponse:
       type: object
-      description: Owner-scoped scheduled-session search page; deliberately has no exact count.
-      required: [sessions, limit, next_cursor]
+      description: Owner-scoped scheduled-session search page with an exact count of distinct matching sessions before cursor pagination.
+      required: [sessions, count, limit, next_cursor]
       properties:
         sessions:
           type: array
           items: {$ref: '#/components/schemas/ScheduledSessionSearchEntry'}
+        count:
+          type: integer
+          format: int64
+          description: Exact number of distinct matching sessions after all owner/task/date/result_viewed filters and before cursor pagination; identical on every cursor page.
+          example: 3
         limit: {type: integer, minimum: 1, maximum: 100, default: 20, example: 20}
         next_cursor:
           type: string
-          description: Opaque next-page token bound to trimmed q, scope and trimmed task_id; always present and empty on the last page.
+          description: Opaque next-page token bound to trimmed q, scope, trimmed task_id, time_field, start_time, end_time and result_viewed; always present and empty on the last page.
   responses:
     BadRequest:
       description: Malformed request body or missing field.
@@ -4264,10 +4304,11 @@ paths:
         Independent from the ordinary session list: task sessions never appear
         there and ordinary sessions never appear here. `time_field` controls
         both filtering and descending sorting; `session_id DESC` breaks ties.
-        Bounds form a half-open `[start_time, end_time)` interval. Every entry
-        always includes `result_viewed` (nullable tri-state); reads never
-        acknowledge a result or change `update_time`, ordering, count or
-        filtering.
+        Bounds form a half-open `[start_time, end_time)` interval. Optional
+        `result_viewed=true|false|null` filters the nullable tri-state exactly;
+        omitting it leaves all three states eligible. Every entry always includes
+        `result_viewed`; reads never acknowledge a result or change
+        `update_time`, ordering, count or filtering.
       security:
         - BearerAuth: []
       parameters:
@@ -4287,6 +4328,10 @@ paths:
           in: query
           schema: {type: string, format: date-time, example: "2026-01-02T08:00:00+08:00"}
           description: Exclusive RFC3339 upper bound, converted to UTC.
+        - name: result_viewed
+          in: query
+          schema: {type: string, enum: ["true", "false", "null"]}
+          description: Optional exact tri-state viewed filter; omit to include all three states.
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 100, default: 20}
@@ -4301,7 +4346,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ScheduledSessionListResponse'}
         '400':
-          description: INVALID_PAGINATION, INVALID_TIME_FIELD, or INVALID_TIME_RANGE.
+          description: INVALID_PAGINATION, INVALID_TIME_FIELD, INVALID_TIME_RANGE, or INVALID_RESULT_VIEWED.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -4321,8 +4366,14 @@ paths:
         `task_id` is an optional trimmed filter; empty searches all of the
         owner's task sessions, and another owner's task_id simply yields an
         empty result. Soft-deleting the parent task never hides live history.
-        The opaque cursor is bound to trimmed q, scope and trimmed task_id; no
-        exact count is computed and no Redis cache is read.
+        Optional `time_field=create_time|update_time` (default `update_time`),
+        half-open RFC3339 `start_time`/`end_time` bounds and
+        `result_viewed=true|false|null` filter the session row; ordering stays
+        `(update_time DESC, session_id DESC)`. Results include `result_viewed`.
+        `count` is the exact number of distinct matching sessions before cursor
+        pagination and is independent of the cursor page. The opaque cursor is
+        bound to trimmed q, scope, trimmed task_id, time_field, both bounds and
+        result_viewed; no Redis cache is read.
       security:
         - BearerAuth: []
       parameters:
@@ -4340,6 +4391,22 @@ paths:
           in: query
           schema: {type: string}
           description: Optional task filter (trimmed; empty means all owned tasks).
+        - name: time_field
+          in: query
+          schema: {type: string, enum: [create_time, update_time], default: update_time}
+          description: Time column used for date filtering; result ordering remains update_time DESC, session_id DESC.
+        - name: start_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-01-01T08:00:00+08:00"}
+          description: Inclusive RFC3339 lower bound, converted to UTC.
+        - name: end_time
+          in: query
+          schema: {type: string, format: date-time, example: "2026-01-02T08:00:00+08:00"}
+          description: Exclusive RFC3339 upper bound, converted to UTC.
+        - name: result_viewed
+          in: query
+          schema: {type: string, enum: ["true", "false", "null"]}
+          description: Optional exact tri-state viewed filter; omit to include all three states.
         - name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 100, default: 20}
@@ -4347,18 +4414,19 @@ paths:
         - name: cursor
           in: query
           schema: {type: string}
-          description: Omit for the first page; reuse only with the same q, scope and task_id.
+          description: Omit for the first page; reuse only with the same q, scope, task_id, time_field, start_time, end_time and result_viewed.
       responses:
         '200':
-          description: One owner-scoped scheduled-session page without an exact count.
+          description: One owner-scoped scheduled-session page with an exact distinct-session count.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ScheduledSessionSearchResponse'}
               examples:
                 titleHit:
                   value:
+                    count: 1
                     limit: 20
-                    next_cursor: eyJ2IjoxfQ
+                    next_cursor: eyJ2IjoyfQ
                     sessions:
                       - session_id: sched-sess-1
                         task_id: task-1
@@ -4366,11 +4434,13 @@ paths:
                         run_id: run-1
                         title: Quarterly planning
                         update_time: "2026-12-03T14:00:00Z"
+                        result_viewed: false
                         match:
                           type: title
                           snippet: Quarterly planning
                 contentHit:
                   value:
+                    count: 1
                     limit: 20
                     next_cursor: ""
                     sessions:
@@ -4380,6 +4450,7 @@ paths:
                         run_id: run-2
                         title: Report
                         update_time: "2026-12-03T13:00:00Z"
+                        result_viewed: null
                         match:
                           type: content
                           message_id: 42
@@ -4389,7 +4460,7 @@ paths:
                           role: assistant
                           snippet: "…near the 季度报告 match…"
         '400':
-          description: INVALID_SEARCH_QUERY, INVALID_SEARCH_LIMIT, INVALID_SEARCH_CURSOR, or INVALID_SEARCH_SCOPE.
+          description: INVALID_SEARCH_QUERY, INVALID_SEARCH_LIMIT, INVALID_SEARCH_CURSOR, INVALID_SEARCH_SCOPE, INVALID_TIME_FIELD, INVALID_TIME_RANGE, or INVALID_RESULT_VIEWED.
           content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
         '401':
           description: Missing or invalid JWT.

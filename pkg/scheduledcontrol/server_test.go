@@ -56,7 +56,7 @@ func controlFixture(t *testing.T) (*Service, *fakeUsers, *fakeResources) {
 	users := &fakeUsers{user: &model.User{UserID: "user-1", Status: model.UserStatusActive}}
 	res := &fakeResources{}
 	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
-		Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true,
+		Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts(),
 	}}, modelcatalog.Settings{})
 	svc := New(users, res, modelselect.NewConfig(snapshot, false))
 	return svc, users, res
@@ -121,7 +121,7 @@ jwt:
 			agentConfig, err := config.Parse([]byte(agentBody), "agent.yaml", config.RoleAgent)
 			require.NoError(t, err)
 			snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
-				Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true,
+				Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts(),
 			}}, modelcatalog.Settings{})
 			apiSelection := modelselect.NewConfig(snapshot, apiConfig.OpenAI.AnyOutputSchema)
 			agentSelection := modelselect.NewConfig(snapshot, agentConfig.OpenAI.AnyOutputSchema || agentConfig.Agents.HasOutputSchema())

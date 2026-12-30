@@ -38,7 +38,7 @@ A Go backend for a multi-agent chat workspace. It exposes a JWT-secured HTTP API
 docker compose -f deploy/compose/mysql-redis.yaml up -d
 ```
 
-This starts MySQL on `3306` and Redis on `6379`, and auto-runs the SQL migrations in [`migrations/`](migrations/) on a fresh volume (existing databases apply new migrations manually).
+This starts MySQL on `3306` and Redis on `6379`, and auto-runs the MySQL SQL migrations in [`migrations/mysql/`](migrations/mysql/) on a fresh volume (existing databases apply new migrations manually).
 
 ### 3. Configure
 
@@ -63,15 +63,19 @@ jwt:
 ```
 
 All values support `${VAR}` and `${VAR:default}` environment substitution.
-Models are no longer YAML keys. Apply `migrations/033_model_catalog.sql`, then
-review and load [`docs/model-catalog.example.sql`](docs/model-catalog.example.sql)
-(PostgreSQL: apply `migrations/postgres/040_baseline.sql` via `psql -f migrations/postgres/040_baseline.sql`
-and load `docs/model-catalog.example.postgres.sql`)
-(or deployment-specific INSERTs) before starting API/Agent. Every row needs a
-non-empty `display` label in addition to its unique `name` model ID; the frontend
-shows `display` and submits `name`. An empty `model_catalog_entries` table
-deliberately fails startup; `blowball-api seed` does not depend on the catalog.
-See [`docs/model-catalog.md`](docs/model-catalog.md).
+Models are no longer YAML keys. For a fresh empty database apply the complete
+one-shot bootstrap file (`migrations/bootstrap/mysql.sql` for MySQL or
+`migrations/bootstrap/postgres.sql` via `psql -f` for PostgreSQL); existing
+databases keep applying numbered incremental migrations manually. Then review
+and load [`docs/model-catalog.example.sql`](docs/model-catalog.example.sql)
+(PostgreSQL: `docs/model-catalog.example.postgres.sql`) or deployment-specific
+INSERTs before starting API/Agent. Every row needs a non-empty `display` label
+in addition to its unique `name` model ID; the frontend shows `display` and
+submits `name`; thinking models also declare supported `reasoning_efforts` and
+an optional model-level `default_reasoning_effort`. An empty
+`model_catalog_entries` table deliberately fails startup; `blowball-api seed`
+does not depend on the catalog. See
+[`docs/model-catalog.md`](docs/model-catalog.md).
 
 ### 4. Create a user
 
@@ -197,7 +201,7 @@ See [`CLAUDE.md`](CLAUDE.md) for the full architecture and conventions, and [`AG
 │   ├── tool/                 # Tool registry and tool implementations
 │   ├── boot/                 # shared process bootstrap (Runtime + Setup + version vars)
 │   └── ...
-├── migrations/               # SQL schema migrations (server + scheduler share one MySQL)
+├── migrations/               # SQL schema: mysql/ increments, postgres/ track, bootstrap/ snapshots
 ├── docs/                     # Runbooks (scheduled-tasks, shared-storage, ...)
 ├── openspec/                 # Per-capability behavior specs and change proposals
 ├── test/integration/         # Integration tests

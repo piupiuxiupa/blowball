@@ -29,6 +29,7 @@ func Snapshot(t testing.TB) modelcatalog.Snapshot {
 			MaxContextTokens:    400000,
 			MaxCompletionTokens: 16384,
 			Thinking:            true,
+			ReasoningEfforts:    modelcatalog.AllReasoningEfforts(),
 			SortOrder:           0,
 			Vision:              true,
 		},

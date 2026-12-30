@@ -1,5 +1,5 @@
 // Package model defines the blowball domain structs that mirror the MySQL
-// schema in migrations/. Every struct carries `db` tags for sqlx and `json`
+// schema in migrations/mysql/. Every struct carries `db` tags for sqlx and `json`
 // tags for HTTP serialization.
 package model
 

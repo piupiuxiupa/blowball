@@ -90,13 +90,32 @@ func NewCitationReviewer(llm LLMClient, snapshot modelcatalog.Snapshot, cfg conf
 	if !ok {
 		return nil, fmt.Errorf("agent: citation review model %q not found in model_catalog_entries startup snapshot", name)
 	}
+	effortConfigured := strings.TrimSpace(cfg.ReasoningEffort) != ""
 	resolvedCfg := cfg.Resolve()
 	switch resolvedCfg.ReasoningEffort {
 	case "none", "low", "medium", "high", "xhigh", "max":
 	default:
 		return nil, fmt.Errorf("agent: citation review reasoning_effort %q must be none, low, medium, high, xhigh or max", resolvedCfg.ReasoningEffort)
 	}
-	if resolvedCfg.ReasoningEffort != "none" && !entry.Thinking {
+	if entry.Thinking {
+		if !slices.Contains(entry.ReasoningEfforts, resolvedCfg.ReasoningEffort) {
+			if !effortConfigured {
+				fallback := ""
+				if entry.DefaultReasoningEffort != nil {
+					fallback = *entry.DefaultReasoningEffort
+				}
+				if fallback == "" && len(entry.ReasoningEfforts) > 0 {
+					fallback = entry.ReasoningEfforts[0]
+				}
+				if fallback != "" && slices.Contains(entry.ReasoningEfforts, fallback) {
+					resolvedCfg.ReasoningEffort = fallback
+				}
+			}
+			if !slices.Contains(entry.ReasoningEfforts, resolvedCfg.ReasoningEffort) {
+				return nil, fmt.Errorf("agent: citation review model %q does not support reasoning_effort %q (supported: %s; configure tools.cite_sources_review.model or tools.cite_sources_review.reasoning_effort)", entry.Name, resolvedCfg.ReasoningEffort, strings.Join(entry.ReasoningEfforts, ", "))
+			}
+		}
+	} else if resolvedCfg.ReasoningEffort != "none" {
 		return nil, fmt.Errorf("agent: citation review model %q does not support reasoning_effort %q on a thinking:false entry; only none is allowed", entry.Name, resolvedCfg.ReasoningEffort)
 	}
 	return &CitationReviewer{llm: llm, entry: entry, cfg: resolvedCfg}, nil

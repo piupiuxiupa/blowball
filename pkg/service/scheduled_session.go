@@ -36,7 +36,7 @@ type ScheduledSessionStore interface {
 	CreateScheduledSession(ctx context.Context, sess model.Session) (*model.Session, error)
 	GetScheduledSessionByID(ctx context.Context, sessionID string) (*model.Session, error)
 	ListScheduledSessions(ctx context.Context, userID, taskID string, filter model.HistoryListFilter) ([]mysql.SessionWithTitle, int64, error)
-	SearchScheduledSessions(ctx context.Context, userID string, params model.ScheduledSessionSearchParams) ([]model.ScheduledSessionSearchResult, string, error)
+	SearchScheduledSessions(ctx context.Context, userID string, params model.ScheduledSessionSearchParams) ([]model.ScheduledSessionSearchResult, int64, string, error)
 	DeleteSession(ctx context.Context, sessionID string) error
 	MarkScheduledSessionResultViewed(ctx context.Context, userID, sessionID string) (bool, error)
 	ListMessagesPaged(ctx context.Context, sessionID, cursorStr string, pageSize int, order, subagentContent string) ([]model.Message, string, error)
@@ -179,13 +179,31 @@ func (s *ScheduledSessions) Search(ctx context.Context, userID string, request m
 		return model.ScheduledSessionSearchResponse{}, err
 	}
 	taskID := model.NormalizeScheduledSessionSearchTaskID(request.TaskID)
-	decoded, err := cursor.DecodeScheduledSessionSearch(request.Cursor, query, string(scope), taskID)
+	timeField, err := model.NormalizeScheduledSessionSearchTimeField(request.TimeField)
+	if err != nil {
+		return model.ScheduledSessionSearchResponse{}, err
+	}
+	start := normalizeUTCTime(request.StartTime)
+	end := normalizeUTCTime(request.EndTime)
+	if err := model.ValidateScheduledSessionSearchTimeRange(start, end); err != nil {
+		return model.ScheduledSessionSearchResponse{}, err
+	}
+	resultViewed, err := model.ParseResultViewedFilter(string(request.ResultViewed))
+	if err != nil {
+		return model.ScheduledSessionSearchResponse{}, err
+	}
+	filter := cursor.ScheduledSessionSearchFilter{
+		TimeField: timeField, StartTime: start, EndTime: end, ResultViewed: resultViewed,
+	}
+	decoded, err := cursor.DecodeScheduledSessionSearch(request.Cursor, query, string(scope), taskID, filter)
 	if err != nil {
 		return model.ScheduledSessionSearchResponse{}, err
 	}
 
 	params := model.ScheduledSessionSearchParams{
-		Query: query, Scope: scope, TaskID: taskID, Limit: limit,
+		Query: query, Scope: scope, TaskID: taskID,
+		TimeField: timeField, StartTime: start, EndTime: end, ResultViewed: resultViewed,
+		Limit: limit,
 	}
 	if request.Cursor != "" {
 		params.AfterUpdateTime = decoded.UpdateTime
@@ -194,7 +212,7 @@ func (s *ScheduledSessions) Search(ctx context.Context, userID string, request m
 
 	searchCtx, cancel := context.WithTimeout(ctx, model.ScheduledSearchTimeout)
 	defer cancel()
-	rows, next, err := s.store.SearchScheduledSessions(searchCtx, userID, params)
+	rows, count, next, err := s.store.SearchScheduledSessions(searchCtx, userID, params)
 	if err == nil && searchCtx.Err() != nil {
 		err = searchCtx.Err()
 	}
@@ -209,9 +227,18 @@ func (s *ScheduledSessions) Search(ctx context.Context, userID string, request m
 	}
 	return model.ScheduledSessionSearchResponse{
 		Sessions:   rows,
+		Count:      count,
 		Limit:      limit,
 		NextCursor: next,
 	}, nil
+}
+
+func normalizeUTCTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	utc := t.UTC()
+	return &utc
 }
 
 // SessionExists reports whether a scheduled session row still exists (the

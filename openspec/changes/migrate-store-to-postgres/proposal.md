@@ -13,7 +13,7 @@ Blowball 的关系型数据、调度状态和会话全文检索都压在 MySQL �
 - **BREAKING（检索匹配语义，仅 PostgreSQL 部署）**：会话内容搜索由 MySQL ngram FULLTEXT 改为 PostgreSQL 上的 BM25 扩展，同一关键词的命中集合可能与 ngram 不同。接口形状、会话级去重、按会话更新时间排序和游标分页的契约不变，仍不按相关度排序。
 - 新增迁移工具和 runbook：预检、停写、导出导入、序列对齐、逐表校验、切换、回滚。正式切换前先在生产数据副本上完整演练。
 - 现有依赖真实数据库的 store 测试在 MySQL 和 PostgreSQL 上各运行一遍（新增 `PG_TEST_DSN`）。
-- 新增部署物料：带检索扩展的 PostgreSQL compose 服务和健康检查、Nacos 配置说明；现有文档里的 `mysql ... < migrations/NNN.sql` 命令补充 `psql` 版本。
+- 新增部署物料：带检索扩展的 PostgreSQL compose 服务和健康检查、Nacos 配置说明；现有文档里的 `mysql ... < migrations/mysql/NNN.sql` 命令补充 `psql` 版本。
 - 阶段 0 是决策门禁：用一套独立的测试脚本，在目标服务器上以线上形态的数据和查询选定 BM25 扩展，补齐备份恢复与故障切换证据，复现搜索超时并作为 MySQL 与 PostgreSQL 的对照用例。门禁未通过时不进入实现阶段。
 
 不在本变更范围：pgvector 与语义检索、session 日志写入 PostgreSQL、工具消息分离、删除 MySQL 后端。

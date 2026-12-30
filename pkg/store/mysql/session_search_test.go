@@ -128,7 +128,7 @@ func TestSessionContentSearch_RealMySQLScopeAndPagination(t *testing.T) {
 	store, cleanup := setupSessionSearchStore(t)
 	defer cleanup()
 	if !testBackendIsPostgres() {
-		execSQLFile(t, store, "../../../migrations/036_session_content_search.sql")
+		execSQLFile(t, store, "../../../migrations/mysql/036_session_content_search.sql")
 	}
 	ctx := context.Background()
 	base := time.Unix(1_700_000_000, 0).UTC()
@@ -191,7 +191,7 @@ func TestSessionContentSearchMigration_ExistingRowsAndRollback(t *testing.T) {
 	insertSearchSession(t, store, "existing", "user-a", "", time.Unix(1_700_000_000, 0).UTC())
 	insertSearchMessage(t, store, "existing", "user", "user", "message", time.Unix(1_700_000_000, 0).UTC(), 0, "既有消息 季度报告", "", "")
 
-	execSQLFile(t, store, "../../../migrations/036_session_content_search.sql")
+	execSQLFile(t, store, "../../../migrations/mysql/036_session_content_search.sql")
 	rows, next, err := store.SearchSessionContent(ctx, "user-a", searchParams("季度报告", 20))
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "existing rows need no backfill")

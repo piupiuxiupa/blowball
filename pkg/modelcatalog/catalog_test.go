@@ -32,7 +32,7 @@ func TestNewSnapshotSortsAndAppliesFallbacks(t *testing.T) {
 func TestNewSnapshotAcceptsExplicitSettingsAndExternalTitleModel(t *testing.T) {
 	snapshot, err := NewSnapshot([]Entry{
 		{Name: "alpha", Display: "Alpha", MaxContextTokens: 1000, MaxCompletionTokens: 100},
-		{Name: "beta", Display: "Beta", MaxContextTokens: 2000, MaxCompletionTokens: 200, Thinking: true, Vision: true},
+		{Name: "beta", Display: "Beta", MaxContextTokens: 2000, MaxCompletionTokens: 200, Thinking: true, Vision: true, ReasoningEfforts: AllReasoningEfforts()},
 	}, Settings{
 		DefaultModel:           "beta",
 		DefaultReasoningEffort: "high",
@@ -48,6 +48,8 @@ func TestNewSnapshotAcceptsExplicitSettingsAndExternalTitleModel(t *testing.T) {
 	assert.Equal(t, 2000, entry.MaxContextTokens)
 	assert.True(t, entry.Thinking)
 	assert.True(t, entry.Vision)
+	require.NotNil(t, entry.DefaultReasoningEffort)
+	assert.Equal(t, "high", *entry.DefaultReasoningEffort)
 	_, ok = snapshot.FindEntry("title-only-gateway-model")
 	assert.False(t, ok)
 }
@@ -228,6 +230,139 @@ func TestNewSnapshotRejectsInvalidInput(t *testing.T) {
 			assert.ErrorContains(t, err, tt.want)
 		})
 	}
+}
+
+func TestNewSnapshotResolvesPerModelEffortOptionsAndDefaults(t *testing.T) {
+	medium := "medium"
+	snapshot, err := NewSnapshot([]Entry{
+		{
+			Name: "no-none", Display: "No None", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+			Thinking: true, ReasoningEfforts: []string{"high", "medium"}, DefaultReasoningEffort: &medium,
+		},
+		{
+			Name: "falls-back", Display: "Falls Back", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+			Thinking: true, ReasoningEfforts: []string{"high", "none", "low"},
+		},
+		{Name: "plain", Display: "Plain", MaxContextTokens: 1000, MaxCompletionTokens: 100},
+	}, Settings{DefaultReasoningEffort: "low"})
+	require.NoError(t, err)
+
+	noNone, ok := snapshot.FindEntry("no-none")
+	require.True(t, ok)
+	assert.Equal(t, []string{"medium", "high"}, noNone.ReasoningEfforts, "supported set is canonicalized")
+	require.NotNil(t, noNone.DefaultReasoningEffort)
+	assert.Equal(t, "medium", *noNone.DefaultReasoningEffort, "model default overrides deployment default")
+
+	fallsBack, ok := snapshot.FindEntry("falls-back")
+	require.True(t, ok)
+	assert.Equal(t, []string{"none", "low", "high"}, fallsBack.ReasoningEfforts)
+	require.NotNil(t, fallsBack.DefaultReasoningEffort)
+	assert.Equal(t, "low", *fallsBack.DefaultReasoningEffort, "unset model default falls back to deployment default")
+
+	plain, ok := snapshot.FindEntry("plain")
+	require.True(t, ok)
+	assert.NotNil(t, plain.ReasoningEfforts)
+	assert.Empty(t, plain.ReasoningEfforts)
+	assert.Nil(t, plain.DefaultReasoningEffort, "non-thinking models expose null effective default")
+}
+
+func TestNewSnapshotModelDefaultNoneOverridesDeploymentDefault(t *testing.T) {
+	none := "none"
+	snapshot, err := NewSnapshot([]Entry{{
+		Name: "no-reasoning-default", Display: "No Default", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+		Thinking: true, ReasoningEfforts: []string{"none", "high"}, DefaultReasoningEffort: &none,
+	}}, Settings{DefaultReasoningEffort: "high"})
+	require.NoError(t, err)
+	entry, ok := snapshot.FindEntry("no-reasoning-default")
+	require.True(t, ok)
+	require.NotNil(t, entry.DefaultReasoningEffort)
+	assert.Equal(t, "none", *entry.DefaultReasoningEffort)
+}
+
+func TestNewSnapshotRejectsInvalidPerModelEffortConfiguration(t *testing.T) {
+	invalidDefault := "ultra"
+	unsupportedDefault := "xhigh"
+	strPtr := func(v string) *string { return &v }
+
+	tests := []struct {
+		name     string
+		entries  []Entry
+		settings Settings
+		want     string
+		model    string
+	}{
+		{
+			name:    "thinking empty supported set",
+			entries: []Entry{{Name: "no-efforts", Display: "No Efforts", MaxContextTokens: 1000, MaxCompletionTokens: 100, Thinking: true}},
+			want:    "reasoning_efforts", model: "no-efforts",
+		},
+		{
+			name: "invalid supported effort",
+			entries: []Entry{{Name: "bad-effort", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"none", "ultra"}}},
+			want: "invalid effort", model: "bad-effort",
+		},
+		{
+			name: "duplicate supported effort",
+			entries: []Entry{{Name: "dup-effort", Display: "Dup", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"none", "none"}}},
+			want: "duplicate effort", model: "dup-effort",
+		},
+		{
+			name: "invalid model default",
+			entries: []Entry{{Name: "bad-default", Display: "Bad", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"none"}, DefaultReasoningEffort: &invalidDefault}},
+			want: "default_reasoning_effort", model: "bad-default",
+		},
+		{
+			name: "model default outside supported set",
+			entries: []Entry{{Name: "unsupported-default", Display: "Unsupported", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"none", "high"}, DefaultReasoningEffort: &unsupportedDefault}},
+			want: "not in its reasoning_efforts", model: "unsupported-default",
+		},
+		{
+			name: "deployment default outside supported set",
+			entries: []Entry{{Name: "no-fallback", Display: "No Fallback", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"high"}}},
+			settings: Settings{DefaultReasoningEffort: "none"},
+			want:     "not in its reasoning_efforts", model: "no-fallback",
+		},
+		{
+			name: "deployment default unsupported without model default",
+			entries: []Entry{{Name: "unsupported-fallback", Display: "Unsupported Fallback", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"low"}}},
+			settings: Settings{DefaultReasoningEffort: "high"},
+			want:     "not in its reasoning_efforts", model: "unsupported-fallback",
+		},
+		{
+			name: "non-thinking with supported efforts",
+			entries: []Entry{{Name: "non-thinking-efforts", Display: "Non Thinking", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				ReasoningEfforts: []string{"none"}}},
+			want: "must be empty", model: "non-thinking-efforts",
+		},
+		{
+			name: "non-thinking with model default",
+			entries: []Entry{{Name: "non-thinking-default", Display: "Non Thinking", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				DefaultReasoningEffort: strPtr("none")}},
+			want: "must be empty", model: "non-thinking-default",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewSnapshot(tt.entries, tt.settings)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrInvalidSnapshot)
+			assert.ErrorContains(t, err, tt.want)
+			assert.ErrorContains(t, err, tt.model)
+		})
+	}
+}
+
+func TestAllReasoningEffortsReturnsCopy(t *testing.T) {
+	values := AllReasoningEfforts()
+	assert.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, values)
+	values[0] = "mutated"
+	assert.Equal(t, "none", AllReasoningEfforts()[0])
 }
 
 func entryNames(entries []Entry) []string {

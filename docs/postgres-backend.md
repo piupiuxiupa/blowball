@@ -22,6 +22,33 @@
   pg_textsearch 对照镜像，升级必须删除并重建 parser 和文本搜索配置。pg_search
   0.26.4→0.26.5 可直接 `ALTER EXTENSION pg_search UPDATE TO '0.26.5'`。
 
+## 空库初始化与既有库升级
+
+每个后端都有两种 schema 路径，互不替代：
+
+- **全新空库（fresh install）**：每个后端执行一份完整的 one-shot bootstrap SQL，一次建好当前全部表、索引、触发器和检索结构。
+  ```bash
+  # MySQL 8.0 空库（仅空库）
+  mysql -h 127.0.0.1 -u root -p blowball < migrations/bootstrap/mysql.sql
+  # PostgreSQL 17 空库（需部署镜像提供 citext / vector / pg_search）
+  psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 \
+    -f migrations/bootstrap/postgres.sql
+  ```
+- **既有数据库升级（upgrade）**：继续按后端应用编号增量迁移；bootstrap 文件不是升级脚本，不得对已有数据的库执行。
+  ```bash
+  # MySQL：从上次已应用编号之后继续应用新的 migrations/mysql/NNN_*.sql
+  mysql -h 127.0.0.1 -u root -p blowball < migrations/mysql/044_model_catalog_entry_efforts.sql
+  # PostgreSQL：按同编号应用新的 migrations/postgres/NNN_*.sql（040 基线之后）
+  psql -h 127.0.0.1 -U postgres -d blowball -v ON_ERROR_STOP=1 \
+    -f migrations/postgres/044_model_catalog_entry_efforts.sql
+  ```
+
+`migrations/bootstrap/*.sql` 位于增量目录之外（MySQL initdb 挂载
+`migrations/mysql/`，`migrations/mysql/*.sql` 与 `migrations/postgres/*.sql` 都不会自动执行 bootstrap）。它们是编号
+迁移轨道结果的受控快照；新增或修改任一后端迁移时必须同步更新对应快照，并运行
+`TestMySQLBootstrapSnapshotMatchesMigrationTrack` /
+`TestPostgresBootstrapSnapshotMatchesMigrationTrack` 校验两份结果一致。
+
 ## 配置字段
 
 三份配置（api、agent、scheduler）都支持：

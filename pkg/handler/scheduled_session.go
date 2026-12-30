@@ -106,6 +106,11 @@ func (h *ScheduledSessionHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+	resultViewed, ok := parseResultViewedFilter(c)
+	if !ok {
+		return
+	}
+	filter.ResultViewed = resultViewed
 	rows, count, err := h.sessions.List(c.Request.Context(), userID, strings.TrimSpace(c.Query("task_id")), filter)
 	if err != nil {
 		writeScheduledSessionError(c, err)
@@ -144,9 +149,18 @@ func (h *ScheduledSessionHandler) Search(c *gin.Context) {
 		}
 		limit = parsed
 	}
+	timeField, startTime, endTime, ok := parseTimeFilter(c, "update_time", "create_time", "update_time")
+	if !ok {
+		return
+	}
+	resultViewed, ok := parseResultViewedFilter(c)
+	if !ok {
+		return
+	}
 
 	response, err := h.sessions.Search(ctx, userID, model.ScheduledSessionSearchRequest{
 		Query: c.Query("q"), Scope: c.Query("scope"), TaskID: c.Query("task_id"),
+		TimeField: timeField, StartTime: startTime, EndTime: endTime, ResultViewed: resultViewed,
 		Limit: limit, Cursor: c.Query("cursor"),
 	})
 	if err != nil {
@@ -166,6 +180,12 @@ func writeScheduledSessionSearchError(c *gin.Context, ctx context.Context, err e
 		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_CURSOR", "invalid cursor"))
 	case errors.Is(err, model.ErrInvalidScheduledSearchScope):
 		c.JSON(http.StatusBadRequest, errorBody("INVALID_SEARCH_SCOPE", "scope must be title or content"))
+	case errors.Is(err, model.ErrInvalidScheduledSearchTimeField):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_TIME_FIELD", "unsupported time_field"))
+	case errors.Is(err, model.ErrInvalidScheduledSearchTimeRange):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_TIME_RANGE", "start_time must be before end_time"))
+	case errors.Is(err, model.ErrInvalidResultViewed):
+		c.JSON(http.StatusBadRequest, errorBody("INVALID_RESULT_VIEWED", "result_viewed must be true, false or null"))
 	case errors.Is(err, model.ErrScheduledSearchUnavailable):
 		logger.FromContext(ctx).Error("scheduled session search unavailable",
 			zap.String("op", "handler.search_scheduled_sessions"),

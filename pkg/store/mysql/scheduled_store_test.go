@@ -18,10 +18,10 @@ import (
 // table group and its execution-control tables. Applying the real files in
 // tests keeps fixtures and production schema from drifting apart.
 var scheduledSchemaFiles = []string{
-	"../../../migrations/028_scheduled_session_store.sql",
-	"../../../migrations/029_scheduled_execution_control.sql",
-	"../../../migrations/031_scheduled_subagent_run_timestamps.sql",
-	"../../../migrations/043_scheduled_session_result_viewed.sql",
+	"../../../migrations/mysql/028_scheduled_session_store.sql",
+	"../../../migrations/mysql/029_scheduled_execution_control.sql",
+	"../../../migrations/mysql/031_scheduled_subagent_run_timestamps.sql",
+	"../../../migrations/mysql/043_scheduled_session_result_viewed.sql",
 }
 
 var scheduledTableNames = []string{
@@ -473,7 +473,7 @@ func TestScheduledSubAgentRunTimestampsMigration_UpgradesExistingRows(t *testing
 	// shared fresh fixture starts applying migration 031.
 	_, err := store.db.ExecContext(ctx, "DROP TABLE scheduled_subagent_runs")
 	require.NoError(t, err)
-	execSQLFile(t, store, "../../../migrations/028_scheduled_session_store.sql")
+	execSQLFile(t, store, "../../../migrations/mysql/028_scheduled_session_store.sql")
 	session := scheduledTestSession("ss-subagent-upgrade", "occ-subagent-upgrade", "root-run-upgrade")
 	_, err = scheduled.CreateScheduledSession(ctx, session)
 	require.NoError(t, err)
@@ -485,7 +485,7 @@ func TestScheduledSubAgentRunTimestampsMigration_UpgradesExistingRows(t *testing
 
 	_, err = scheduled.ListSubAgentRuns(ctx, session.SessionID, instance.AgentInstanceID)
 	require.ErrorContains(t, err, "Unknown column 'create_time'")
-	execSQLFile(t, store, "../../../migrations/031_scheduled_subagent_run_timestamps.sql")
+	execSQLFile(t, store, "../../../migrations/mysql/031_scheduled_subagent_run_timestamps.sql")
 	got, ok, err := scheduled.GetSubAgentRun(ctx, session.SessionID, instance.AgentInstanceID, run.RunID)
 	require.NoError(t, err)
 	require.True(t, ok)

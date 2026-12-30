@@ -8,7 +8,7 @@
 #     api 分区的文件 CRUD 与 agent turn 内的 xizhi 工具读写同一数据)。
 #   - apiserver 暴露 server.port(8080,CRUD);agent 暴露 server.agent_port
 #     (8081,SSE/turn/MCP);officevers 暴露 8088;mysql/redis 仅内网。
-#   - mysql 首次启动以仓库根 migrations/ 初始化(与 deploy/compose/mysql-redis.yaml
+#   - mysql 首次启动以仓库根 migrations/mysql/ 初始化(与 deploy/compose/mysql-redis.yaml
 #     同一约定:仅 FRESH volume 生效)。
 #   - internal_rpc 默认关闭(与两份 per-service example 默认一致):scheduler
 #     以待机形态运行,任务 HTTP 端点 503。开启需 INTERNAL_RPC_ENABLED=true
@@ -32,9 +32,9 @@ services:
       MYSQL_PASSWORD: blowballpassword
     volumes:
       - mysql_data:/var/lib/mysql
-      # MySQL entrypoint processes only top-level files in initdb.d; the
-      # migrations/postgres/ subdirectory is intentionally not executed.
-      - ../../migrations:/docker-entrypoint-initdb.d
+      # MySQL entrypoint processes only top-level files in migrations/mysql/;
+      # migrations/postgres/ and migrations/bootstrap/ are intentionally not mounted.
+      - ../../migrations/mysql:/docker-entrypoint-initdb.d
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p$$MYSQL_ROOT_PASSWORD"]
       interval: 5s

@@ -147,7 +147,7 @@ func TestSchemaTrackComparisonMySQLAndPostgres(t *testing.T) {
 	defer func() { _ = myDB.Close() }()
 
 	root := findSchemaRepoRoot(t)
-	files, err := filepath.Glob(filepath.Join(root, "migrations", "*.sql"))
+	files, err := filepath.Glob(filepath.Join(root, "migrations", "mysql", "*.sql"))
 	require.NoError(t, err)
 	sort.Strings(files)
 	for _, file := range files {

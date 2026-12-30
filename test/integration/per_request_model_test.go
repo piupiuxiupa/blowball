@@ -27,7 +27,7 @@ func modelCatalogConfig() *config.Config {
 func modelCatalogSnapshot(t testing.TB, defaultReasoningEffort string) modelcatalog.Snapshot {
 	t.Helper()
 	return modelcatalogtest.New(t, []modelcatalog.Entry{
-		{Name: "gpt-5", Display: "GPT 5", SortOrder: 0, MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true},
+		{Name: "gpt-5", Display: "GPT 5", SortOrder: 0, MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts()},
 		{Name: "glm-4.7", Display: "GLM 4.7", SortOrder: 10, MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false},
 	}, modelcatalog.Settings{
 		DefaultModel: "gpt-5", DefaultReasoningEffort: defaultReasoningEffort, TitleModel: "title-model",

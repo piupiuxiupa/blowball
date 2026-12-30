@@ -32,12 +32,14 @@ func driveModelsList(t *testing.T, h *ModelListHandler) *httptest.ResponseRecord
 }
 
 func TestModelListHandler_CatalogEcho(t *testing.T) {
+	modelDefault := "high"
 	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{
 		{Name: "gpt-5", Display: "GPT 5", SortOrder: 0, MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true,
+			ReasoningEfforts: modelcatalog.AllReasoningEfforts(), DefaultReasoningEffort: &modelDefault,
 			BaseURL: "https://list.models.test/v1", APIKey: "sk-model-list-secret", Protocol: modelcatalog.ProtocolResponses,
 			LengthContinue: modelcatalog.LengthContinue{ExpandStep: 8192, MaxRetries: 2}},
 		{Name: "glm-5.3", Display: "GLM 5.3", SortOrder: 10, MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false, Vision: true},
-	}, modelcatalog.Settings{DefaultModel: "gpt-5", DefaultReasoningEffort: "high", TitleModel: "title-only"})
+	}, modelcatalog.Settings{DefaultModel: "gpt-5", DefaultReasoningEffort: "none", TitleModel: "title-only"})
 	h := NewModelListHandler(snapshot)
 
 	w := driveModelsList(t, h)
@@ -50,10 +52,13 @@ func TestModelListHandler_CatalogEcho(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	require.Len(t, body.Models, 2)
-	assert.Equal(t, modelEntry{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true, Vision: false}, body.Models[0])
-	assert.Equal(t, modelEntry{Name: "glm-5.3", Display: "GLM 5.3", MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false, Vision: true}, body.Models[1])
+	high := "high"
+	assert.Equal(t, modelEntry{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true, Vision: false,
+		ReasoningEfforts: modelcatalog.AllReasoningEfforts(), DefaultReasoningEffort: &high}, body.Models[0])
+	assert.Equal(t, modelEntry{Name: "glm-5.3", Display: "GLM 5.3", MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false, Vision: true,
+		ReasoningEfforts: []string{}, DefaultReasoningEffort: nil}, body.Models[1])
 	assert.Equal(t, "gpt-5", body.Default)
-	assert.Equal(t, "high", body.DefaultReasoningEfft)
+	assert.Equal(t, "none", body.DefaultReasoningEfft, "top-level deployment default is preserved separately from model defaults")
 	assert.NotContains(t, w.Body.String(), "length_continue")
 	assert.NotContains(t, w.Body.String(), "expand_step")
 	assert.NotContains(t, w.Body.String(), "title_model")
@@ -82,8 +87,12 @@ func TestModelListHandler_DefaultEffortNone(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 	require.Len(t, body.Models, 1)
+	assert.Equal(t, modelEntry{Name: "gpt-4o-mini", Display: "GPT 4o Mini", MaxContextTokens: 128000, MaxCompletionTokens: 8192,
+		ReasoningEfforts: []string{}, DefaultReasoningEffort: nil}, body.Models[0])
 	assert.Equal(t, "gpt-4o-mini", body.Default)
 	assert.Equal(t, "none", body.DefaultReasoningEfft)
+	assert.Contains(t, w.Body.String(), `"reasoning_efforts":[]`)
+	assert.Contains(t, w.Body.String(), `"default_reasoning_effort":null`)
 }
 
 func TestModelListHandler_UnauthenticatedRejected(t *testing.T) {

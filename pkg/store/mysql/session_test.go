@@ -144,7 +144,7 @@ func setupArchiveTestStore(t *testing.T) (*Store, func()) {
 		require.NoError(t, err)
 	}
 	execSQLFile(t, store, conversionMigration)
-	execSQLFile(t, store, "../../../migrations/034_conversion_attachment_archive.sql")
+	execSQLFile(t, store, "../../../migrations/mysql/034_conversion_attachment_archive.sql")
 	execSQLFile(t, store, turnSelectionMigration)
 	execSQLFile(t, store, citeSourcesMigration)
 

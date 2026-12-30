@@ -69,11 +69,11 @@ func setupIntegration(t *testing.T) (*store.Store, *mysqlstore.Store) {
 	}
 	_, _ = st.DB().ExecContext(ctx, "SET FOREIGN_KEY_CHECKS=1")
 	for _, file := range []string{
-		"../../migrations/026_scheduled_agent_tasks.sql",
-		"../../migrations/027_scheduled_service_fields.sql",
-		"../../migrations/028_scheduled_session_store.sql",
-		"../../migrations/029_scheduled_execution_control.sql",
-		"../../migrations/043_scheduled_session_result_viewed.sql",
+		"../../migrations/mysql/026_scheduled_agent_tasks.sql",
+		"../../migrations/mysql/027_scheduled_service_fields.sql",
+		"../../migrations/mysql/028_scheduled_session_store.sql",
+		"../../migrations/mysql/029_scheduled_execution_control.sql",
+		"../../migrations/mysql/043_scheduled_session_result_viewed.sql",
 	} {
 		applySQLFile(t, st, file)
 	}

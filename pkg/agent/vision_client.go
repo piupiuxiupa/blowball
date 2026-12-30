@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/lush/blowball/pkg/modelcatalog"
 	"github.com/lush/blowball/pkg/tool/xizhi"
@@ -46,7 +47,11 @@ func (c visionClient) Describe(ctx context.Context, question, effort string, ima
 	if effort == "" {
 		effort = "none"
 	}
-	if effort != "none" && !c.entry.Thinking {
+	if c.entry.Thinking {
+		if !slices.Contains(c.entry.ReasoningEfforts, effort) {
+			return "", fmt.Errorf("agent: vision model %q does not support reasoning_effort %q", c.entry.Name, effort)
+		}
+	} else if effort != "none" {
 		return "", fmt.Errorf("agent: vision model %q does not support reasoning; omit reasoning_effort or use \"none\"", c.entry.Name)
 	}
 	ctx = WithAgentName(ctx, "vision")

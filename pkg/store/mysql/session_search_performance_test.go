@@ -22,7 +22,7 @@ func TestSessionContentSearch_PerformanceMySQL(t *testing.T) {
 	store, cleanup := setupSessionSearchStore(t)
 	defer cleanup()
 	seedSessionSearchPerformanceData(t, store)
-	execSQLFile(t, store, "../../../migrations/036_session_content_search.sql")
+	execSQLFile(t, store, "../../../migrations/mysql/036_session_content_search.sql")
 	ctx := context.Background()
 
 	for _, tt := range []struct {

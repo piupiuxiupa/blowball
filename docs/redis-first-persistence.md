@@ -55,13 +55,13 @@ too slow — the flusher retries forever and never drops; check the
 
 ## New MySQL migration — apply manually on existing databases
 
-`migrations/012_client_msg_id.sql` adds `messages.client_msg_id CHAR(36)
+`migrations/mysql/012_client_msg_id.sql` adds `messages.client_msg_id CHAR(36)
 NULL` plus the UNIQUE index `uk_messages_client_msg_id`. The docker-compose
 initdb mount only runs on first volume init, so **existing databases must
 apply `012` by hand**:
 
 ```bash
-mysql -h <host> -u <user> -p <blowball> < migrations/012_client_msg_id.sql
+mysql -h <host> -u <user> -p <blowball> < migrations/mysql/012_client_msg_id.sql
 # PostgreSQL: 040 基线已包含 012 的列与唯一索引（新库按顺序应用 PG 轨道）
 for f in migrations/postgres/*.sql; do psql -h <host> -U <user> -d blowball -v ON_ERROR_STOP=1 -f "$f"; done
 ```
@@ -78,7 +78,7 @@ guarantee.
    Redis service is required to activate it — do this in a maintenance
    window, BEFORE deploying the new build). Verify with
    `redis-cli CONFIG GET appendonly`.
-2. Apply `migrations/012_client_msg_id.sql` to the existing database (see
+2. Apply `migrations/mysql/012_client_msg_id.sql` to the existing database (see
    above).
 3. Deploy the new build. On startup the flusher logs `msgflush flusher
    started` (interval + batch size); the AOF probe logs a WARN if Redis still

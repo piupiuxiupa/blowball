@@ -507,7 +507,7 @@ func runtimeFixture(t *testing.T) (*Runtime, *fakeReceiptStore, *fakeOccurrences
 		Observer:  &fakeObserver{alive: true},
 		Tokens:    &fakeTokens{},
 		Selection: modelselect.Config{
-			Catalog: []modelcatalog.Entry{{Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true}},
+			Catalog: []modelcatalog.Entry{{Name: "model-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 8000, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts()}},
 			Default: "model-a", DefaultEffort: "none",
 		},
 		Config:   Config{PollInterval: time.Hour},

@@ -78,7 +78,8 @@ func TestWebfetchPromptClient_PromptUsesUserTokenClient(t *testing.T) {
 func TestWebfetchPromptClient_PromptUsesCatalogModelConnection(t *testing.T) {
 	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
 		Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true,
-		BaseURL: "https://digest.models.test/v1", APIKey: "sk-digest-model",
+		ReasoningEfforts: modelcatalog.AllReasoningEfforts(),
+		BaseURL:          "https://digest.models.test/v1", APIKey: "sk-digest-model",
 	}}, modelcatalog.Settings{})
 	tokens := &fakeTokenStore{}
 	tokens.set("user-1", "sk-digest-token-must-not-be-used")
@@ -103,7 +104,22 @@ func TestWebfetchPromptClient_PromptUsesCatalogModelConnection(t *testing.T) {
 func webfetchTestSnapshot(t *testing.T) modelcatalog.Snapshot {
 	t.Helper()
 	return modelcatalogtest.New(t, []modelcatalog.Entry{
-		{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true},
+		{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts()},
 		{Name: "glm-4.7", Display: "GLM 4.7", MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false},
 	}, modelcatalog.Settings{DefaultModel: "glm-4.7"})
+}
+
+func TestNewWebfetchPromptClient_RejectsThinkingModelWithoutNoneSupport(t *testing.T) {
+	high := "high"
+	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
+		Name: "high-only", Display: "High Only", MaxContextTokens: 400000, MaxCompletionTokens: 16384,
+		Thinking: true, ReasoningEfforts: []string{"high"}, DefaultReasoningEffort: &high,
+	}}, modelcatalog.Settings{})
+	client := newFake()
+	_, err := NewWebfetchPromptClient(client, snapshot, "high-only")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "high-only")
+	assert.Contains(t, err.Error(), "does not support reasoning_effort")
+	assert.Contains(t, err.Error(), `"none"`)
+	assert.Zero(t, client.requestCount())
 }

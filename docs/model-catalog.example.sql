@@ -1,5 +1,5 @@
--- Example initial data for migrations/033_model_catalog.sql, the optional
--- connection columns from 037, and the protocol override column from 039.
+-- Example initial data for the database model catalog: migrations 033, 037,
+-- 039 and 044 (included in migrations/bootstrap/mysql.sql for a fresh install).
 --
 -- Review and replace every model name, quota, capability, and default for the
 -- target deployment before running this file. These values mirror the two
@@ -7,10 +7,13 @@
 -- a gateway and are not production recommendations.
 --
 -- This is deliberately INSERT-only: duplicate names fail instead of silently
--- overwriting production rows. Apply migrations/033_model_catalog.sql,
--- 037_model_catalog_entry_connections.sql and 039_model_catalog_entry_protocol.sql
--- first. The connection and protocol columns default to empty strings, preserving
--- the global gateway and Agent-wide chat_completions default for these rows.
+-- overwriting production rows. Apply migrations 033, 037, 039 and 044 (or the
+-- fresh-install bootstrap snapshot migrations/bootstrap/mysql.sql) first. The
+-- connection and protocol columns default to empty strings, preserving the
+-- global gateway and Agent-wide chat_completions default for these rows.
+-- Every thinking entry needs at least one supported reasoning effort row; the
+-- optional per-entry default_reasoning_effort may be empty to inherit the
+-- deployment default (model_catalog_settings.default_reasoning_effort).
 -- API and Agent refuse to boot while model_catalog_entries is empty. Restart
 -- every API/Agent replica after any later SQL change; Scheduler does not load
 -- these tables.
@@ -23,6 +26,7 @@ INSERT INTO `model_catalog_entries` (
     `max_context_tokens`,
     `max_completion_tokens`,
     `thinking`,
+    `default_reasoning_effort`,
     `vision`,
     `protocol`,
     `length_continue_expand_step`,
@@ -31,9 +35,20 @@ INSERT INTO `model_catalog_entries` (
 ) VALUES
     -- name is the gateway model ID and request value; display is the UI label.
     -- Former openai.models[0], including its per-entry length_continue block.
-    ('gpt-5', 'GPT 5', 400000, 16384, 1, 1, '', 8192, 3, 0),
+    -- Empty default_reasoning_effort inherits the deployment default ('none').
+    ('gpt-5', 'GPT 5', 400000, 16384, 1, '', 1, '', 8192, 3, 0),
     -- Former openai.models[1]; both zero continuation fields disable it.
-    ('glm-4.7', 'GLM 4.7', 200000, 8192, 0, 0, '', 0, 0, 10);
+    -- Non-thinking entries must not have effort rows or a model default.
+    ('glm-4.7', 'GLM 4.7', 200000, 8192, 0, '', 0, '', 0, 0, 10);
+
+INSERT INTO `model_catalog_entry_efforts` (`model_name`, `effort`) VALUES
+    -- Supported reasoning_effort values for the thinking model above.
+    ('gpt-5', 'none'),
+    ('gpt-5', 'low'),
+    ('gpt-5', 'medium'),
+    ('gpt-5', 'high'),
+    ('gpt-5', 'xhigh'),
+    ('gpt-5', 'max');
 
 INSERT INTO `model_catalog_settings` (
     `id`,

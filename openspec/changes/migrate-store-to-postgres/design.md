@@ -84,7 +84,7 @@ pgx 不转换 `?` 占位符，位置参数写法占现有调用的大多数。�
 
 ### D4：PostgreSQL schema 以模拟现有 MySQL 语义为目标
 
-schema 轨道放在 `migrations/postgres/`。`migrations/` 根目录只放 MySQL 的迁移，PostgreSQL 的 schema SQL 全部放在这个子目录里，两个后端的文件不混放。compose 里 MySQL 首次启动的初始化挂载不递归子目录，所以不会误执行 PG 的文件。
+MySQL 编号迁移放在 `migrations/mysql/`，schema 轨道放在 `migrations/postgres/`，两个后端的文件不混放。compose 里 MySQL 首次启动的初始化挂载只指向 `migrations/mysql/`，所以不会误执行 PG 轨道或 bootstrap 目录的文件。
 
 轨道以 `040_baseline.sql` 起步，对应 MySQL 迁移到 040 为止的最终状态；从 041 开始，每个新迁移在两个目录各有一份、编号相同。不逐个重写 39 个历史文件：从来不会有一个 PostgreSQL 库停在中间状态，一份完整基线更容易审阅，也更不容易抄错。
 

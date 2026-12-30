@@ -271,13 +271,39 @@ ORDER BY t.update_time DESC, t.task_id DESC
 LIMIT ?`
 }
 
-func (postgresDialect) ScheduledSessionSearch(t ScheduledSessionSearchTables, taskScoped bool) ScheduledSessionSearchQueries {
+// scheduledMessageSearchablePredicate is the shared PostgreSQL message
+// eligibility predicate. Count and page candidate CTEs re-check it against the
+// authoritative scheduled_messages row so a stale search projection can never
+// count or page excluded messages.
+func scheduledMessageSearchablePredicate(alias string) string {
+	return `(
+      (` + alias + `.role = 'user' AND ` + alias + `.agent = 'user' AND ` + alias + `.event_type = 'message')
+      OR
+      (` + alias + `.role = 'assistant' AND ` + alias + `.agent = 'Confucius' AND ` + alias + `.event_type IN ('message', 'token'))
+  )
+  AND COALESCE(` + alias + `.run_id, '') = ''
+  AND COALESCE(` + alias + `.agent_instance_id, '') = ''`
+}
+
+func (postgresDialect) ScheduledSessionSearch(t ScheduledSessionSearchTables, filter ScheduledSessionSearchFilter) ScheduledSessionSearchQueries {
 	projectionTask := ""
 	sessionTask := ""
-	if taskScoped {
+	if filter.TaskScoped {
 		projectionTask = "\n      AND p.task_id === ?"
 		sessionTask = "\n      AND s.task_id = ?"
 	}
+	sessionFilter := scheduledSessionSearchSessionPredicates("s", filter)
+
+	titleCount := `WITH matched_sessions AS MATERIALIZED (
+    SELECT DISTINCT p.session_id AS session_id
+    FROM ` + t.TitleProjection + ` p
+    WHERE p.user_id === ?` + projectionTask + `
+      AND p.title ||| ?
+)
+SELECT COUNT(*) AS count
+FROM matched_sessions ms
+INNER JOIN ` + t.Sessions + ` s ON s.session_id = ms.session_id AND s.user_id = ?` + sessionTask + `
+WHERE TRUE` + sessionFilter
 
 	titlePage := `WITH matched_sessions AS MATERIALIZED (
     SELECT DISTINCT p.session_id AS session_id
@@ -287,70 +313,95 @@ func (postgresDialect) ScheduledSessionSearch(t ScheduledSessionSearchTables, ta
 ),
 page AS MATERIALIZED (
     SELECT s.session_id, s.task_id, s.occurrence_id, s.run_id, s.update_time,
+           s.result_viewed,
            COALESCE(tl.title, '') AS title
     FROM matched_sessions ms
     INNER JOIN ` + t.Sessions + ` s ON s.session_id = ms.session_id AND s.user_id = ?` + sessionTask + `
     LEFT JOIN ` + t.Titles + ` tl ON tl.session_id = s.session_id
-    WHERE (? = '' OR s.update_time < NULLIF(?, '')::timestamptz
+    WHERE TRUE` + sessionFilter + `
+      AND (? = '' OR s.update_time < NULLIF(?, '')::timestamptz
            OR (s.update_time = NULLIF(?, '')::timestamptz AND s.session_id < ?))
     ORDER BY s.update_time DESC, s.session_id DESC
     LIMIT ?
 )
 SELECT page.session_id AS session_id, page.task_id AS task_id,
        page.occurrence_id AS occurrence_id, page.run_id AS run_id,
-       page.update_time AS update_time, page.title AS title
+       page.update_time AS update_time, page.result_viewed AS result_viewed, page.title AS title
 FROM page
 ORDER BY page.update_time DESC, page.session_id DESC`
 
-	contentPage := `WITH matched_sessions AS MATERIALIZED (
-    SELECT DISTINCT p.session_id AS session_id
+	contentCandidate := `matched_messages AS MATERIALIZED (
+    SELECT p.session_id AS session_id, p.message_id AS message_id
     FROM ` + t.MessageProjection + ` p
     WHERE p.user_id === ?` + projectionTask + `
       AND p.content ||| ?
 ),
+matched_sessions AS MATERIALIZED (
+    SELECT DISTINCT mm.session_id AS session_id
+    FROM matched_messages mm
+    INNER JOIN LATERAL (
+        SELECT 1
+        FROM ` + t.Messages + ` m
+        WHERE m.id = mm.message_id AND m.session_id = mm.session_id
+          AND ` + scheduledMessageSearchablePredicate("m") + `
+        LIMIT 1
+    ) eligible ON TRUE
+)`
+
+	contentCount := `WITH ` + contentCandidate + `
+SELECT COUNT(*) AS count
+FROM matched_sessions ms
+INNER JOIN ` + t.Sessions + ` s ON s.session_id = ms.session_id AND s.user_id = ?` + sessionTask + `
+WHERE TRUE` + sessionFilter
+
+	contentPage := `WITH ` + contentCandidate + `,
 page AS MATERIALIZED (
     SELECT s.session_id, s.task_id, s.occurrence_id, s.run_id, s.update_time,
+           s.result_viewed,
            COALESCE(tl.title, '') AS title
     FROM matched_sessions ms
     INNER JOIN ` + t.Sessions + ` s ON s.session_id = ms.session_id AND s.user_id = ?` + sessionTask + `
     LEFT JOIN ` + t.Titles + ` tl ON tl.session_id = s.session_id
-    WHERE (? = '' OR s.update_time < NULLIF(?, '')::timestamptz
+    WHERE TRUE` + sessionFilter + `
+      AND (? = '' OR s.update_time < NULLIF(?, '')::timestamptz
            OR (s.update_time = NULLIF(?, '')::timestamptz AND s.session_id < ?))
     ORDER BY s.update_time DESC, s.session_id DESC
     LIMIT ?
 )
 SELECT page.session_id AS session_id, page.task_id AS task_id,
        page.occurrence_id AS occurrence_id, page.run_id AS run_id,
-       page.update_time AS update_time, page.title AS title
+       page.update_time AS update_time, page.result_viewed AS result_viewed, page.title AS title
 FROM page
 ORDER BY page.update_time DESC, page.session_id DESC`
 
-	representative := `SELECT matched.session_id AS session_id,
-       representative.id AS message_id, representative.trace_id AS trace_id,
-       representative.msg_index AS msg_index, representative.msg_time AS msg_time,
-       representative.role AS role, representative.content AS content
-FROM (
-    SELECT p.session_id AS session_id, p.message_id AS message_id,
-           ROW_NUMBER() OVER (PARTITION BY p.session_id ORDER BY p.msg_time DESC, p.message_id DESC) AS match_rank
+	representative := `WITH page_candidates AS MATERIALIZED (
+    SELECT p.session_id AS session_id, p.message_id AS message_id, p.msg_time AS msg_time
     FROM ` + t.MessageProjection + ` p
     WHERE p.user_id === ?` + projectionTask + `
       AND p.content ||| ?
       AND p.session_id === ?::text[]
-) matched
-INNER JOIN ` + t.Messages + ` representative ON representative.id = matched.message_id
-WHERE matched.match_rank = 1
-  AND (
-      (representative.role = 'user' AND representative.agent = 'user' AND representative.event_type = 'message')
-      OR
-      (representative.role = 'assistant' AND representative.agent = 'Confucius' AND representative.event_type IN ('message', 'token'))
-  )
-  AND COALESCE(representative.run_id, '') = ''
-  AND COALESCE(representative.agent_instance_id, '') = ''
-ORDER BY matched.session_id`
+),
+ranked AS (
+    SELECT pc.session_id AS session_id, pc.message_id AS message_id,
+           ROW_NUMBER() OVER (PARTITION BY pc.session_id ORDER BY pc.msg_time DESC, pc.message_id DESC) AS match_rank
+    FROM page_candidates pc
+    INNER JOIN ` + t.Messages + ` m ON m.id = pc.message_id AND m.session_id = pc.session_id
+    WHERE ` + scheduledMessageSearchablePredicate("m") + `
+)
+SELECT ranked.session_id AS session_id,
+       representative.id AS message_id, representative.trace_id AS trace_id,
+       representative.msg_index AS msg_index, representative.msg_time AS msg_time,
+       representative.role AS role, representative.content AS content
+FROM ranked
+INNER JOIN ` + t.Messages + ` representative ON representative.id = ranked.message_id
+WHERE ranked.match_rank = 1
+ORDER BY ranked.session_id`
 
 	return ScheduledSessionSearchQueries{
 		TitlePage:             titlePage,
+		TitleCount:            titleCount,
 		ContentPage:           contentPage,
+		ContentCount:          contentCount,
 		ContentRepresentative: representative,
 	}
 }

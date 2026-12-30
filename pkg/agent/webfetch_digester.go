@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/lush/blowball/pkg/model"
 	"github.com/lush/blowball/pkg/modelcatalog"
@@ -28,6 +29,9 @@ func NewWebfetchPromptClient(llm LLMClient, snapshot modelcatalog.Snapshot, mode
 	entry, ok := snapshot.FindEntry(name)
 	if !ok {
 		return nil, fmt.Errorf("agent: webfetch digest model %q not found in model_catalog_entries startup snapshot", name)
+	}
+	if entry.Thinking && !slices.Contains(entry.ReasoningEfforts, "none") {
+		return nil, fmt.Errorf("agent: webfetch digest model %q does not support reasoning_effort %q required by the fixed non-reasoning digest call", entry.Name, "none")
 	}
 	return webfetchPromptClient{llm: llm, entry: entry}, nil
 }

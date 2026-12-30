@@ -32,7 +32,7 @@
 
 ### Requirement: PostgreSQL schema 轨道
 
-`migrations/postgres/` SHALL 以一份基线文件对应 MySQL 迁移到 040 为止的状态；此后每个新迁移 SHALL 在两个目录各有一份且编号相同。把该目录的全部文件应用到空的 PostgreSQL 17 数据库 SHALL 成功，并得到与 MySQL 轨道逐表一致的列、可空性、默认值、唯一约束、外键和索引。
+`migrations/mysql/` SHALL 保存 MySQL 编号增量迁移；`migrations/postgres/` SHALL 以一份基线文件对应 MySQL 迁移到 040 为止的状态；此后每个新迁移 SHALL 在 `migrations/mysql/` 与 `migrations/postgres/` 各有一份且编号相同。把该目录的全部文件应用到空的 PostgreSQL 17 数据库 SHALL 成功，并得到与 MySQL 轨道逐表一致的列、可空性、默认值、唯一约束、外键和索引。
 
 `update_time` 的自动更新规则 SHALL 与 MySQL 一致：只有行的其他列确实发生变化才更新，语句显式赋值时不覆盖。
 
@@ -49,7 +49,7 @@
 #### Scenario: 新迁移两轨同编号
 
 - **WHEN** 新增编号为 041 的迁移
-- **THEN** `migrations/041_*.sql` 与 `migrations/postgres/041_*.sql` 同时存在
+- **THEN** `migrations/mysql/041_*.sql` 与 `migrations/postgres/041_*.sql` 同时存在
 
 ### Requirement: 进入实现前的决策门禁
 

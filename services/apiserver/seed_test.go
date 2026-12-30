@@ -108,7 +108,7 @@ func TestRunSeedCreatesUserWithEmptyModelCatalog(t *testing.T) {
 			PRIMARY KEY (user_id), UNIQUE KEY uk_users_username (username)
 		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 		require.NoError(t, err)
-		execSeedSQLFile(t, store, "../../migrations/033_model_catalog.sql")
+		execSeedSQLFile(t, store, "../../migrations/mysql/033_model_catalog.sql")
 	}
 
 	path := filepath.Join(t.TempDir(), "api.yaml")

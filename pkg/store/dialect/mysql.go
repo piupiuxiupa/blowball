@@ -131,42 +131,63 @@ ORDER BY t.update_time DESC, t.task_id DESC
 LIMIT ?`
 }
 
-func (mysqlDialect) ScheduledSessionSearch(t ScheduledSessionSearchTables, taskScoped bool) ScheduledSessionSearchQueries {
+func (mysqlDialect) ScheduledSessionSearch(t ScheduledSessionSearchTables, filter ScheduledSessionSearchFilter) ScheduledSessionSearchQueries {
 	taskFilter := ""
-	if taskScoped {
+	if filter.TaskScoped {
 		taskFilter = "\n  AND s.task_id = ?"
 	}
+	sessionFilter := scheduledSessionSearchSessionPredicates("s", filter)
 
-	title := `SELECT s.session_id AS session_id, s.task_id AS task_id,
-       s.occurrence_id AS occurrence_id, s.run_id AS run_id,
-       s.update_time AS update_time, t.title AS title
+	titleCount := `SELECT COUNT(*) AS count
 FROM ` + t.Sessions + ` s
 INNER JOIN ` + t.Titles + ` t ON t.session_id = s.session_id
 WHERE s.user_id = ?` + taskFilter + `
-  AND MATCH(t.title) AGAINST (? IN NATURAL LANGUAGE MODE)
+  AND MATCH(t.title) AGAINST (? IN NATURAL LANGUAGE MODE)` + sessionFilter
+
+	title := `SELECT s.session_id AS session_id, s.task_id AS task_id,
+       s.occurrence_id AS occurrence_id, s.run_id AS run_id,
+       s.update_time AS update_time, s.result_viewed AS result_viewed, t.title AS title
+FROM ` + t.Sessions + ` s
+INNER JOIN ` + t.Titles + ` t ON t.session_id = s.session_id
+WHERE s.user_id = ?` + taskFilter + `
+  AND MATCH(t.title) AGAINST (? IN NATURAL LANGUAGE MODE)` + sessionFilter + `
   AND (? = '' OR s.update_time < ? OR (s.update_time = ? AND s.session_id < ?))
 ORDER BY s.update_time DESC, s.session_id DESC
 LIMIT ?`
 
+	contentCount := `SELECT COUNT(DISTINCT m.session_id) AS count
+FROM ` + t.Messages + ` m
+INNER JOIN ` + t.Sessions + ` s
+    ON s.session_id = m.session_id AND s.user_id = ?
+WHERE MATCH(m.content) AGAINST (? IN NATURAL LANGUAGE MODE)` + taskFilter + sessionFilter + `
+  AND (
+      (m.role = 'user' AND m.agent = 'user' AND m.event_type = 'message')
+      OR
+      (m.role = 'assistant' AND m.agent = 'Confucius' AND m.event_type IN ('message', 'token'))
+  )
+  AND COALESCE(m.run_id, '') = ''
+  AND COALESCE(m.agent_instance_id, '') = ''`
+
 	content := `SELECT page.session_id AS session_id, page.task_id AS task_id,
        page.occurrence_id AS occurrence_id, page.run_id AS run_id,
-       page.update_time AS update_time, COALESCE(t.title, '') AS title,
+       page.update_time AS update_time, page.result_viewed AS result_viewed, COALESCE(t.title, '') AS title,
        representative.id AS message_id, representative.trace_id AS trace_id,
        representative.msg_index AS msg_index, representative.msg_time AS msg_time,
        representative.role AS role, representative.content AS content
 FROM (
     SELECT matched.session_id AS session_id, matched.task_id AS task_id,
            matched.occurrence_id AS occurrence_id, matched.run_id AS run_id,
-           matched.update_time AS update_time, matched.message_id AS message_id
+           matched.update_time AS update_time, matched.result_viewed AS result_viewed,
+           matched.message_id AS message_id
     FROM (
         SELECT m.session_id AS session_id, s.task_id AS task_id,
                s.occurrence_id AS occurrence_id, s.run_id AS run_id,
-               s.update_time AS update_time, m.id AS message_id,
+               s.update_time AS update_time, s.result_viewed AS result_viewed, m.id AS message_id,
                ROW_NUMBER() OVER (PARTITION BY m.session_id ORDER BY m.msg_time DESC, m.id DESC) AS match_rank
         FROM ` + t.Messages + ` m
         INNER JOIN ` + t.Sessions + ` s
             ON s.session_id = m.session_id AND s.user_id = ?
-        WHERE MATCH(m.content) AGAINST (? IN NATURAL LANGUAGE MODE)` + taskFilter + `
+        WHERE MATCH(m.content) AGAINST (? IN NATURAL LANGUAGE MODE)` + taskFilter + sessionFilter + `
           AND (
               (m.role = 'user' AND m.agent = 'user' AND m.event_type = 'message')
               OR
@@ -184,7 +205,12 @@ INNER JOIN ` + t.Messages + ` representative ON representative.id = page.message
 LEFT JOIN ` + t.Titles + ` t ON t.session_id = page.session_id
 ORDER BY page.update_time DESC, page.session_id DESC`
 
-	return ScheduledSessionSearchQueries{TitleSingle: title, ContentSingle: content}
+	return ScheduledSessionSearchQueries{
+		TitleSingle:   title,
+		TitleCount:    titleCount,
+		ContentSingle: content,
+		ContentCount:  contentCount,
+	}
 }
 
 var _ Dialect = mysqlDialect{}

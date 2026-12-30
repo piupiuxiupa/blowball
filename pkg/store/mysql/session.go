@@ -279,6 +279,14 @@ func (s *SessionStore) ListScheduledSessions(ctx context.Context, userID, taskID
 		where += " AND " + timeColumn + " < ?"
 		args = append(args, *filter.EndTime)
 	}
+	switch filter.ResultViewed {
+	case model.ResultViewedTrue:
+		where += " AND s.result_viewed = TRUE"
+	case model.ResultViewedFalse:
+		where += " AND s.result_viewed = FALSE"
+	case model.ResultViewedNull:
+		where += " AND s.result_viewed IS NULL"
+	}
 
 	countQuery := `SELECT COUNT(*) FROM ` + tableRef + ` ` + where
 	logQuery(ctx, "scheduled_session.count", countQuery, args...)

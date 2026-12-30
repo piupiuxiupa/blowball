@@ -40,7 +40,7 @@ func queueCatalogConfig() *config.Config {
 func queueCatalogSnapshot(t testing.TB) modelcatalog.Snapshot {
 	t.Helper()
 	return modelcatalogtest.New(t, []modelcatalog.Entry{
-		{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, Thinking: true, MaxCompletionTokens: 512},
+		{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts(), MaxCompletionTokens: 512},
 		{Name: "glm-4.7", Display: "GLM 4.7", MaxContextTokens: 200000, Thinking: false, MaxCompletionTokens: 512},
 	}, modelcatalog.Settings{DefaultModel: "gpt-5", TitleModel: "title-model"})
 }

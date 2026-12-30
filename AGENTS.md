@@ -24,7 +24,7 @@ Blowball is a Go backend for a multi-agent chat workspace, organized as a single
 | `services/officevers/` | Office file version service (`blowball-officevers`). |
 | `pkg/` | Reusable cross-service code; `pkg/boot` holds shared bootstrap. |
 | `api/` | HTTP and internal gRPC contracts; generated Go bindings are in `api/gen/go/`. |
-| `migrations/` | Sequential SQL migrations shared by the services. |
+| `migrations/` | Backend-separated SQL: numbered MySQL increments in `migrations/mysql/`, PostgreSQL track in `migrations/postgres/`, and full-schema snapshots in `migrations/bootstrap/`. |
 | `test/integration/` | Cross-layer integration scenarios. |
 | `deploy/`, `scripts/` | Deployment material and development/operations tooling. |
 
@@ -81,14 +81,14 @@ PG_TEST_DSN='postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable' \
 
 During the migration-period dual-backend coexistence, any change to the store
 layers (`pkg/store/mysql`, `services/scheduler/internal/store`, dialect/search
-SQL, or `migrations/postgres/`) MUST run the real-database tests on both MySQL
+SQL, `migrations/mysql/`, or `migrations/postgres/`) MUST run the real-database tests on both MySQL
 and PostgreSQL (both `MYSQL_TEST_DSN` and `PG_TEST_DSN` suites) before
 committing. See `docs/postgres-backend.md` and
 `docs/mysql-to-postgres-migration.md` for deployment and migration runbooks.
 
 For a full container stack instead of local binaries, use `docker compose -f deploy/compose/all-in-one.yaml up -d --build`.
 
-Apply new SQL migrations manually to existing databases; the Docker initdb mount runs only on a fresh volume. Consult the relevant runbook for migration ordering, real-database performance gates, and rollback.
+Apply new SQL migrations manually to existing databases; the Docker initdb mount of `migrations/mysql/` runs only on a fresh volume. Consult the relevant runbook for migration ordering, real-database performance gates, and rollback.
 
 ## Coding Style and Conventions
 

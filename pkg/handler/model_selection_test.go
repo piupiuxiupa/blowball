@@ -20,7 +20,8 @@ func selectionTestCatalog() ModelSelectionConfig {
 	return ModelSelectionConfig{
 		Catalog: []modelcatalog.Entry{
 			{Name: "gpt-5", Display: "GPT 5", MaxContextTokens: 400000, MaxCompletionTokens: 16384, Thinking: true,
-				LengthContinue: modelcatalog.LengthContinue{ExpandStep: 8192, MaxRetries: 2}},
+				ReasoningEfforts: modelcatalog.AllReasoningEfforts(),
+				LengthContinue:   modelcatalog.LengthContinue{ExpandStep: 8192, MaxRetries: 2}},
 			{Name: "glm-4.7", Display: "GLM 4.7", MaxContextTokens: 200000, MaxCompletionTokens: 8192, Thinking: false},
 		},
 		Default:       "gpt-5",
@@ -266,7 +267,7 @@ func TestResolveModelSelection_WhitespaceTolerance(t *testing.T) {
 func TestNewModelSelectionConfig(t *testing.T) {
 	t.Run("full derivation", func(t *testing.T) {
 		snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{
-			{Name: "m-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 1000, Thinking: true},
+			{Name: "m-a", Display: "Model A", MaxContextTokens: 100000, MaxCompletionTokens: 1000, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts()},
 			{Name: "m-b", Display: "Model B", MaxContextTokens: 50000, MaxCompletionTokens: 500, Thinking: false},
 		}, modelcatalog.Settings{DefaultModel: "m-b", DefaultReasoningEffort: "high"})
 		msc := NewModelSelectionConfig(snapshot, false)
@@ -288,4 +289,53 @@ func TestNewModelSelectionConfig(t *testing.T) {
 	t.Run("zero snapshot", func(t *testing.T) {
 		assert.Equal(t, ModelSelectionConfig{DefaultEffort: "none"}, NewModelSelectionConfig(modelcatalog.Snapshot{}, false))
 	})
+}
+
+func TestResolveModelSelection_PerModelEffortOptions(t *testing.T) {
+	medium := "medium"
+	none := "none"
+	msc := ModelSelectionConfig{
+		Catalog: []modelcatalog.Entry{
+			{
+				Name: "limited", Display: "Limited", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"medium", "high"}, DefaultReasoningEffort: &medium,
+			},
+			{
+				Name: "falls-back", Display: "Falls Back", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"none", "low"},
+			},
+			{
+				Name: "no-none-default", Display: "No None Default", MaxContextTokens: 1000, MaxCompletionTokens: 100,
+				Thinking: true, ReasoningEfforts: []string{"none", "high"}, DefaultReasoningEffort: &none,
+			},
+			{Name: "plain", Display: "Plain", MaxContextTokens: 1000, MaxCompletionTokens: 100},
+		},
+		Default:       "limited",
+		DefaultEffort: "none",
+	}
+
+	sel := requireResolve(t, msc, "", "")
+	assert.Equal(t, "medium", sel.Effort, "model-level default overrides deployment default")
+	sel = requireResolve(t, msc, "limited", "high")
+	assert.Equal(t, "high", sel.Effort, "explicit supported value wins")
+	requireReject(t, msc, "limited", "none", "INVALID_EFFORT")
+	requireReject(t, msc, "limited", "low", "INVALID_EFFORT")
+	requireReject(t, msc, "limited", "xhigh", "INVALID_EFFORT")
+
+	sel = requireResolve(t, msc, "falls-back", "")
+	assert.Equal(t, "none", sel.Effort, "deployment default applies when model has no default")
+
+	mscHigh := msc
+	mscHigh.DefaultEffort = "high"
+	sel = requireResolve(t, mscHigh, "no-none-default", "")
+	assert.Equal(t, "none", sel.Effort, "model-level default wins over a different deployment default")
+	sel = requireResolve(t, mscHigh, "no-none-default", "high")
+	assert.Equal(t, "high", sel.Effort)
+
+	sel = requireResolve(t, msc, "plain", "none")
+	assert.Equal(t, "none", sel.Effort)
+	assert.False(t, sel.Thinking)
+	requireReject(t, msc, "plain", "high", "INVALID_EFFORT")
+	sel = requireResolve(t, mscHigh, "plain", "")
+	assert.Equal(t, "none", sel.Effort, "deployment default is clamped on non-thinking entries")
 }

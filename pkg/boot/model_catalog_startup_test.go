@@ -54,7 +54,7 @@ func TestInitModelCatalogSuccessOrderAndLocalValue(t *testing.T) {
 func TestInitModelCatalogFailuresDoNotBecomeReady(t *testing.T) {
 	valid := modelcatalogtest.Snapshot(t)
 	high := modelcatalogtest.New(t, []modelcatalog.Entry{{
-		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, Thinking: true,
+		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts(),
 	}}, modelcatalog.Settings{DefaultReasoningEffort: "high"})
 	_, halfConnectionErr := modelcatalog.NewSnapshot([]modelcatalog.Entry{{
 		Name: "model", Display: "Model", MaxContextTokens: 1000, MaxCompletionTokens: 100, APIKey: "sk-half-secret",

@@ -17,7 +17,7 @@
 
 ### Requirement: All-in-one compose
 
-`deploy/compose/all-in-one.yaml` SHALL 一键拉起 apiserver、agent、scheduler、officevers、mysql、redis 全部组件:apiserver 暴露 server.port、agent 暴露 server.agent_port、officevers 暴露 :8088;apiserver 与 agent SHALL 挂载同一共享数据卷(工作区文件双向可见);mysql 初始化 SHALL 继续挂载根 migrations/。apiserver 与 agent SHALL 分别挂载各自服务的配置模板(`services/apiserver/config.example.yaml` 与 `services/agent/config.example.yaml`),且二者的 command SHALL 为裸运行形态(无 `serve` 子命令)。
+`deploy/compose/all-in-one.yaml` SHALL 一键拉起 apiserver、agent、scheduler、officevers、mysql、redis 全部组件:apiserver 暴露 server.port、agent 暴露 server.agent_port、officevers 暴露 :8088;apiserver 与 agent SHALL 挂载同一共享数据卷(工作区文件双向可见);mysql 初始化 SHALL 继续挂载 `migrations/mysql/`（仅 MySQL 编号迁移，不挂载 postgres 轨道或 bootstrap 快照）。apiserver 与 agent SHALL 分别挂载各自服务的配置模板(`services/apiserver/config.example.yaml` 与 `services/agent/config.example.yaml`),且二者的 command SHALL 为裸运行形态(无 `serve` 子命令)。
 
 #### Scenario: 全家桶一键拉起
 - **WHEN** docker compose -f deploy/compose/all-in-one.yaml up -d

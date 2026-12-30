@@ -51,18 +51,27 @@ func (l LengthContinue) Resolve() (expandStep, maxRetries int) {
 // per-model connection and are deliberately excluded from published JSON.
 // Protocol is an optional operational override; empty inherits the Agent default.
 // SortOrder is operational metadata and is not part of the public /models response.
+//
+// ReasoningEfforts lists the effort values a thinking model supports in
+// canonical order; non-thinking models always carry an empty slice.
+// DefaultReasoningEffort is the effective model default: non-nil for thinking
+// models (model-level default, else the deployment default) and nil (JSON null)
+// for non-thinking models. Before NewSnapshot validates an entry it treats a
+// non-nil pointer as the raw optional model-level default.
 type Entry struct {
-	Name                string         `json:"name"`
-	Display             string         `json:"display"`
-	BaseURL             string         `json:"-"`
-	APIKey              string         `json:"-"`
-	Protocol            string         `json:"-"`
-	MaxContextTokens    int            `json:"max_context_tokens"`
-	MaxCompletionTokens int            `json:"max_completion_tokens"`
-	Thinking            bool           `json:"thinking"`
-	Vision              bool           `json:"vision"`
-	LengthContinue      LengthContinue `json:"length_continue"`
-	SortOrder           int            `json:"sort_order"`
+	Name                   string         `json:"name"`
+	Display                string         `json:"display"`
+	BaseURL                string         `json:"-"`
+	APIKey                 string         `json:"-"`
+	Protocol               string         `json:"-"`
+	MaxContextTokens       int            `json:"max_context_tokens"`
+	MaxCompletionTokens    int            `json:"max_completion_tokens"`
+	Thinking               bool           `json:"thinking"`
+	Vision                 bool           `json:"vision"`
+	ReasoningEfforts       []string       `json:"reasoning_efforts"`
+	DefaultReasoningEffort *string        `json:"default_reasoning_effort"`
+	LengthContinue         LengthContinue `json:"length_continue"`
+	SortOrder              int            `json:"sort_order"`
 }
 
 // Settings contains the raw singleton settings loaded from MySQL. Empty values
@@ -88,6 +97,14 @@ type Snapshot struct {
 func NewSnapshot(entries []Entry, settings Settings) (Snapshot, error) {
 	if len(entries) == 0 {
 		return Snapshot{}, fmt.Errorf("%w: model_catalog_entries must contain at least one entry", ErrInvalidSnapshot)
+	}
+
+	defaultEffort := settings.DefaultReasoningEffort
+	if strings.TrimSpace(defaultEffort) == "" {
+		defaultEffort = "none"
+	}
+	if !validEfforts[defaultEffort] {
+		return Snapshot{}, fmt.Errorf("%w: model_catalog_settings.default_reasoning_effort %q must be none, low, medium, high, xhigh or max", ErrInvalidSnapshot, defaultEffort)
 	}
 
 	ordered := slices.Clone(entries)
@@ -130,6 +147,53 @@ func NewSnapshot(entries []Entry, settings Settings) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].length_continue for %q must be non-negative", ErrInvalidSnapshot, i, entry.Name)
 		}
 		ordered[i].LengthContinue.ExpandStep, ordered[i].LengthContinue.MaxRetries = entry.LengthContinue.Resolve()
+
+		modelDefault := normalizeOptionalEffort(entry.DefaultReasoningEffort)
+		if entry.Thinking {
+			if len(entry.ReasoningEfforts) == 0 {
+				return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].reasoning_efforts for %q must be non-empty when thinking is true", ErrInvalidSnapshot, i, entry.Name)
+			}
+			supported := make(map[string]bool, len(entry.ReasoningEfforts))
+			for _, effort := range entry.ReasoningEfforts {
+				if !validEfforts[effort] {
+					return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].reasoning_efforts for %q contains invalid effort %q (must be none, low, medium, high, xhigh or max)", ErrInvalidSnapshot, i, entry.Name, effort)
+				}
+				if supported[effort] {
+					return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].reasoning_efforts for %q contains duplicate effort %q", ErrInvalidSnapshot, i, entry.Name, effort)
+				}
+				supported[effort] = true
+			}
+			normalized := make([]string, 0, len(supported))
+			for _, effort := range reasoningEffortOrder {
+				if supported[effort] {
+					normalized = append(normalized, effort)
+				}
+			}
+			effective := defaultEffort
+			if modelDefault != nil {
+				if !validEfforts[*modelDefault] {
+					return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].default_reasoning_effort for %q must be none, low, medium, high, xhigh or max", ErrInvalidSnapshot, i, entry.Name)
+				}
+				if !supported[*modelDefault] {
+					return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].default_reasoning_effort %q for %q is not in its reasoning_efforts", ErrInvalidSnapshot, i, *modelDefault, entry.Name)
+				}
+				effective = *modelDefault
+			} else if !supported[effective] {
+				return Snapshot{}, fmt.Errorf("%w: effective default_reasoning_effort %q for %q is not in its reasoning_efforts", ErrInvalidSnapshot, effective, entry.Name)
+			}
+			ordered[i].ReasoningEfforts = normalized
+			value := effective
+			ordered[i].DefaultReasoningEffort = &value
+		} else {
+			if len(entry.ReasoningEfforts) != 0 {
+				return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].reasoning_efforts for %q must be empty when thinking is false", ErrInvalidSnapshot, i, entry.Name)
+			}
+			if modelDefault != nil {
+				return Snapshot{}, fmt.Errorf("%w: model_catalog_entries[%d].default_reasoning_effort for %q must be empty when thinking is false", ErrInvalidSnapshot, i, entry.Name)
+			}
+			ordered[i].ReasoningEfforts = []string{}
+			ordered[i].DefaultReasoningEffort = nil
+		}
 	}
 
 	slices.SortFunc(ordered, func(a, b Entry) int {
@@ -145,13 +209,6 @@ func NewSnapshot(entries []Entry, settings Settings) (Snapshot, error) {
 	}
 	if _, exists := seen[defaultModel]; !exists {
 		return Snapshot{}, fmt.Errorf("%w: model_catalog_settings.default_model %q is not a catalog entry", ErrInvalidSnapshot, defaultModel)
-	}
-	defaultEffort := settings.DefaultReasoningEffort
-	if strings.TrimSpace(defaultEffort) == "" {
-		defaultEffort = "none"
-	}
-	if !validEfforts[defaultEffort] {
-		return Snapshot{}, fmt.Errorf("%w: model_catalog_settings.default_reasoning_effort %q must be none, low, medium, high, xhigh or max", ErrInvalidSnapshot, defaultEffort)
 	}
 	titleModel := settings.TitleModel
 	if strings.TrimSpace(titleModel) == "" {
@@ -176,11 +233,32 @@ func (s Snapshot) FindEntry(name string) (Entry, bool) {
 	return Entry{}, false
 }
 
-var validEfforts = map[string]bool{
-	"none":   true,
-	"low":    true,
-	"medium": true,
-	"high":   true,
-	"xhigh":  true,
-	"max":    true,
+// reasoningEffortOrder is the closed set of reasoning-effort values in
+// canonical order.
+var reasoningEffortOrder = [...]string{"none", "low", "medium", "high", "xhigh", "max"}
+
+var validEfforts = func() map[string]bool {
+	valid := make(map[string]bool, len(reasoningEffortOrder))
+	for _, effort := range reasoningEffortOrder {
+		valid[effort] = true
+	}
+	return valid
+}()
+
+// AllReasoningEfforts returns a copy of the closed effort set in canonical
+// order.
+func AllReasoningEfforts() []string {
+	return slices.Clone(reasoningEffortOrder[:])
+}
+
+// IsValidReasoningEffort reports whether value is in the closed effort set.
+func IsValidReasoningEffort(value string) bool {
+	return validEfforts[value]
+}
+
+func normalizeOptionalEffort(value *string) *string {
+	if value == nil || *value == "" {
+		return nil
+	}
+	return value
 }

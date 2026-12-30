@@ -45,7 +45,7 @@ func TestMessageFlow_ReasoningConfig_Propagated(t *testing.T) {
 		},
 	)
 	snapshot := modelcatalogtest.New(t, []modelcatalog.Entry{{
-		Name: "gpt-test", Display: "GPT Test", MaxContextTokens: 128000, MaxCompletionTokens: 512, Thinking: true,
+		Name: "gpt-test", Display: "GPT Test", MaxContextTokens: 128000, MaxCompletionTokens: 512, Thinking: true, ReasoningEfforts: modelcatalog.AllReasoningEfforts(),
 	}}, modelcatalog.Settings{DefaultReasoningEffort: "high", TitleModel: "title-model"})
 	env := newTestEnvWithConfig(t, llm, &config.Config{
 		OpenAI: config.OpenAIConfig{APIKey: "test"},

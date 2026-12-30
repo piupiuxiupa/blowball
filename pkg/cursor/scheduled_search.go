@@ -17,7 +17,7 @@ import (
 
 const (
 	ScheduledTaskSearchCursorVersion    = 1
-	ScheduledSessionSearchCursorVersion = 1
+	ScheduledSessionSearchCursorVersion = 2
 )
 
 var ErrInvalidScheduledSearchCursor = errors.New("invalid scheduled search cursor")
@@ -33,14 +33,45 @@ type ScheduledTaskSearchCursor struct {
 }
 
 // ScheduledSessionSearchCursor binds a scheduled-session keyset position to
-// the complete normalized query fingerprint (q, scope and optional task_id).
+// the complete normalized query fingerprint (q, scope, optional task_id and
+// all date/viewed filters).
 type ScheduledSessionSearchCursor struct {
-	Version    int       `json:"v"`
-	QueryHash  string    `json:"q"`
-	Scope      string    `json:"scope"`
-	TaskID     string    `json:"task_id"`
-	UpdateTime time.Time `json:"update_time"`
-	SessionID  string    `json:"session_id"`
+	Version      int       `json:"v"`
+	QueryHash    string    `json:"q"`
+	Scope        string    `json:"scope"`
+	TaskID       string    `json:"task_id"`
+	TimeField    string    `json:"time_field"`
+	StartTime    string    `json:"start_time,omitempty"`
+	EndTime      string    `json:"end_time,omitempty"`
+	ResultViewed string    `json:"result_viewed,omitempty"`
+	UpdateTime   time.Time `json:"update_time"`
+	SessionID    string    `json:"session_id"`
+}
+
+// ScheduledSessionSearchFilter carries the normalized date and viewed-state
+// filters bound into a session search cursor.
+type ScheduledSessionSearchFilter struct {
+	TimeField    string
+	StartTime    *time.Time
+	EndTime      *time.Time
+	ResultViewed model.ResultViewedFilter
+}
+
+// Binding returns the normalized cursor fields (time field, RFC3339Nano
+// bounds or empty strings, and result_viewed or empty).
+func (f ScheduledSessionSearchFilter) Binding() (timeField, start, end, viewed string) {
+	timeField = f.TimeField
+	if timeField == "" {
+		timeField = "update_time"
+	}
+	return timeField, formatCursorTime(f.StartTime), formatCursorTime(f.EndTime), string(f.ResultViewed)
+}
+
+func formatCursorTime(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
 }
 
 // ScheduledTaskSearchQueryHash returns the cursor binding for trimmed q.
@@ -49,9 +80,11 @@ func ScheduledTaskSearchQueryHash(query string) string {
 }
 
 // ScheduledSessionSearchQueryHash returns the cursor binding for trimmed q,
-// the exact scope and the trimmed optional task filter.
-func ScheduledSessionSearchQueryHash(query, scope, taskID string) string {
-	return scheduledSearchHash(scope, strings.TrimSpace(taskID), strings.TrimSpace(query))
+// the exact scope, the trimmed optional task filter, and the normalized date
+// and viewed-state filters.
+func ScheduledSessionSearchQueryHash(query, scope, taskID string, filter ScheduledSessionSearchFilter) string {
+	timeField, start, end, viewed := filter.Binding()
+	return scheduledSearchHash(scope, strings.TrimSpace(taskID), strings.TrimSpace(query), timeField, start, end, viewed)
 }
 
 func scheduledSearchHash(parts ...string) string {
@@ -112,7 +145,7 @@ func EncodeScheduledSessionSearch(c ScheduledSessionSearchCursor) (string, error
 
 // DecodeScheduledSessionSearch decodes token and verifies its complete query
 // binding. An empty token is the first page and returns the zero cursor.
-func DecodeScheduledSessionSearch(token, query, scope, taskID string) (ScheduledSessionSearchCursor, error) {
+func DecodeScheduledSessionSearch(token, query, scope, taskID string, filter ScheduledSessionSearchFilter) (ScheduledSessionSearchCursor, error) {
 	if token == "" {
 		return ScheduledSessionSearchCursor{}, nil
 	}
@@ -124,8 +157,10 @@ func DecodeScheduledSessionSearch(token, query, scope, taskID string) (Scheduled
 		return ScheduledSessionSearchCursor{}, err
 	}
 	trimmedTaskID := strings.TrimSpace(taskID)
+	timeField, start, end, viewed := filter.Binding()
 	if c.Scope != scope || c.TaskID != trimmedTaskID ||
-		c.QueryHash != ScheduledSessionSearchQueryHash(query, scope, trimmedTaskID) {
+		c.TimeField != timeField || c.StartTime != start || c.EndTime != end || c.ResultViewed != viewed ||
+		c.QueryHash != ScheduledSessionSearchQueryHash(query, scope, trimmedTaskID, filter) {
 		return ScheduledSessionSearchCursor{}, fmt.Errorf("%w: query mismatch", ErrInvalidScheduledSearchCursor)
 	}
 	c.UpdateTime = c.UpdateTime.UTC()
@@ -163,13 +198,40 @@ func validateScheduledSessionSearchCursor(c ScheduledSessionSearchCursor) error 
 		c.UpdateTime.IsZero() ||
 		c.SessionID == "" ||
 		strings.TrimSpace(c.SessionID) != c.SessionID ||
-		strings.TrimSpace(c.TaskID) != c.TaskID {
+		strings.TrimSpace(c.TaskID) != c.TaskID ||
+		(c.TimeField != "create_time" && c.TimeField != "update_time") {
 		return ErrInvalidScheduledSearchCursor
 	}
 	if _, err := model.NormalizeScheduledSessionSearchScope(c.Scope); err != nil {
 		return fmt.Errorf("%w: scope", ErrInvalidScheduledSearchCursor)
 	}
+	if _, err := model.ParseResultViewedFilter(c.ResultViewed); err != nil {
+		return fmt.Errorf("%w: result_viewed", ErrInvalidScheduledSearchCursor)
+	}
+	start, err := parseCursorBound(c.StartTime)
+	if err != nil {
+		return fmt.Errorf("%w: start_time", ErrInvalidScheduledSearchCursor)
+	}
+	end, err := parseCursorBound(c.EndTime)
+	if err != nil {
+		return fmt.Errorf("%w: end_time", ErrInvalidScheduledSearchCursor)
+	}
+	if err := model.ValidateScheduledSessionSearchTimeRange(start, end); err != nil {
+		return fmt.Errorf("%w: time range", ErrInvalidScheduledSearchCursor)
+	}
 	return validateScheduledQueryHash(c.QueryHash)
+}
+
+func parseCursorBound(raw string) (*time.Time, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return nil, err
+	}
+	parsed = parsed.UTC()
+	return &parsed, nil
 }
 
 func validateScheduledQueryHash(hash string) error {

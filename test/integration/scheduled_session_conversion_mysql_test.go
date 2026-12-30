@@ -123,7 +123,7 @@ func newConversionMySQLEnv(t *testing.T, llm *scriptedLLMClient) *conversionMySQ
 		drop()
 		t.Cleanup(drop)
 		for _, file := range conversionIntegrationSchema {
-			applyConversionIntegrationSQL(t, store, "../../migrations/"+file)
+			applyConversionIntegrationSQL(t, store, "../../migrations/mysql/"+file)
 		}
 	}
 	_, err = store.DB().ExecContext(ctx, "INSERT INTO users (user_id, username, password) VALUES (?, 'conversion-user', 'not-used')", conversionIntegrationUserID)

@@ -46,9 +46,10 @@ func initModelCatalog(ctx context.Context, rt *Runtime, loader modelCatalogLoade
 // validated MySQL snapshot. Config.Parse retains the pure-YAML schema-flag
 // consistency check; this function owns all catalog/default-effort crossings.
 func validateModelCatalogSnapshot(cfg *config.Config, role config.Role, snapshot modelcatalog.Snapshot) error {
-	if snapshot.DefaultReasoningEffort != "none" {
+	if model, effort, conflict := conflictingThinkingDefault(snapshot); conflict {
+		suffix := reasoningDefaultConflictSuffix(snapshot, model, effort)
 		if cfg.OpenAI.AnyOutputSchema {
-			return fmt.Errorf("openai.any_output_schema conflicts with model_catalog_settings.default_reasoning_effort %q (structured output and reasoning are mutually exclusive)", snapshot.DefaultReasoningEffort)
+			return fmt.Errorf("openai.any_output_schema conflicts with %s (structured output and reasoning are mutually exclusive)", suffix)
 		}
 		if role == config.RoleAgent {
 			for _, agent := range []struct {
@@ -59,7 +60,7 @@ func validateModelCatalogSnapshot(cfg *config.Config, role config.Role, snapshot
 				{name: "subagent", schema: cfg.Agents.Subagent.OutputSchema},
 			} {
 				if strings.TrimSpace(agent.schema) != "" {
-					return fmt.Errorf("agents.%s.output_schema conflicts with model_catalog_settings.default_reasoning_effort %q (structured output and reasoning are mutually exclusive)", agent.name, snapshot.DefaultReasoningEffort)
+					return fmt.Errorf("agents.%s.output_schema conflicts with %s (structured output and reasoning are mutually exclusive)", agent.name, suffix)
 				}
 			}
 		}
@@ -85,4 +86,27 @@ func validateModelCatalogSnapshot(cfg *config.Config, role config.Role, snapshot
 		}
 	}
 	return nil
+}
+
+// conflictingThinkingDefault reports the first thinking catalog entry whose
+// effective default reasoning effort is not none. Structured output cannot be
+// combined with such a default because a parameter-less turn would necessarily
+// resolve to a reasoning call.
+func conflictingThinkingDefault(snapshot modelcatalog.Snapshot) (string, string, bool) {
+	for _, entry := range snapshot.Entries {
+		if !entry.Thinking || entry.DefaultReasoningEffort == nil {
+			continue
+		}
+		if effort := *entry.DefaultReasoningEffort; effort != "none" {
+			return entry.Name, effort, true
+		}
+	}
+	return "", "", false
+}
+
+func reasoningDefaultConflictSuffix(snapshot modelcatalog.Snapshot, model, effort string) string {
+	if snapshot.DefaultReasoningEffort != "none" {
+		return fmt.Sprintf("model %q effective default_reasoning_effort %q (model_catalog_settings.default_reasoning_effort %q)", model, effort, snapshot.DefaultReasoningEffort)
+	}
+	return fmt.Sprintf("model %q effective default_reasoning_effort %q (model_catalog_entries.default_reasoning_effort)", model, effort)
 }

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const conversionMigration = "../../../migrations/032_scheduled_session_conversion.sql"
+const conversionMigration = "../../../migrations/mysql/032_scheduled_session_conversion.sql"
 
 func TestScheduledSessionConversionMigration(t *testing.T) {
 	if testBackendIsPostgres() {

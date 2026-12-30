@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -125,9 +126,9 @@ type Dialect interface {
 	ScheduledTaskSearch(columns string, tables ScheduledTaskSearchTables) string
 
 	// ScheduledSessionSearch returns the title/content scheduled-session search
-	// SQL for the backend. taskScoped selects the fixed variant with the
-	// optional task predicate included (for index pushdown on PostgreSQL).
-	ScheduledSessionSearch(tables ScheduledSessionSearchTables, taskScoped bool) ScheduledSessionSearchQueries
+	// SQL for the backend. filter selects the fixed optional task, date and
+	// viewed-state predicates (never request text).
+	ScheduledSessionSearch(tables ScheduledSessionSearchTables, filter ScheduledSessionSearchFilter) ScheduledSessionSearchQueries
 }
 
 // SessionSearchTables holds the physical table names used by session search.
@@ -157,13 +158,50 @@ type ScheduledSessionSearchTables struct {
 	MessageProjection          string
 }
 
+// ScheduledSessionSearchFilter selects the fixed optional scheduled-session
+// search predicates. TimeField is create_time or update_time (default
+// update_time); ResultViewed is "", "true", "false" or "null".
+type ScheduledSessionSearchFilter struct {
+	TaskScoped   bool
+	TimeField    string
+	StartTime    bool
+	EndTime      bool
+	ResultViewed string
+}
+
 // ScheduledSessionSearchQueries carries the backend-specific fixed search SQL.
-// MySQL returns TitleSingle plus ContentPage/ContentRepresentative; PostgreSQL
-// returns TitlePage plus ContentPage/ContentRepresentative.
+// MySQL returns TitleSingle/TitleCount and ContentSingle/ContentCount;
+// PostgreSQL returns TitlePage/TitleCount plus ContentPage/ContentCount/
+// ContentRepresentative.
 type ScheduledSessionSearchQueries struct {
 	TitleSingle           string
+	TitleCount            string
 	ContentSingle         string
+	ContentCount          string
 	TitlePage             string
 	ContentPage           string
 	ContentRepresentative string
+}
+
+func scheduledSessionSearchSessionPredicates(alias string, filter ScheduledSessionSearchFilter) string {
+	timeColumn := alias + ".update_time"
+	if filter.TimeField == "create_time" {
+		timeColumn = alias + ".create_time"
+	}
+	var b strings.Builder
+	if filter.StartTime {
+		b.WriteString("\n  AND " + timeColumn + " >= ?")
+	}
+	if filter.EndTime {
+		b.WriteString("\n  AND " + timeColumn + " < ?")
+	}
+	switch filter.ResultViewed {
+	case "true":
+		b.WriteString("\n  AND " + alias + ".result_viewed = TRUE")
+	case "false":
+		b.WriteString("\n  AND " + alias + ".result_viewed = FALSE")
+	case "null":
+		b.WriteString("\n  AND " + alias + ".result_viewed IS NULL")
+	}
+	return b.String()
 }

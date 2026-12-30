@@ -11,8 +11,9 @@ services:
       - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
-      # Only top-level files are executed; migrations/postgres/ is ignored.
-      - ./migrations:/docker-entrypoint-initdb.d
+      # Only top-level files in migrations/mysql/ are executed; postgres/ and
+      # bootstrap/ snapshots are intentionally outside the initdb mount.
+      - ../../migrations/mysql:/docker-entrypoint-initdb.d
   redis:
     image: redis:7-alpine
     # AOF 对齐生产红线:msgs:buffer 是消息的唯一同步层,关掉会在重启时

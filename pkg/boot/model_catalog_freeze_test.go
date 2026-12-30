@@ -215,17 +215,18 @@ func setupFrozenCatalogMySQL(t *testing.T) *mysql.Store {
 		testsupport.ResetPostgresSchema(t, dsn)
 		return store
 	}
-	for _, table := range []string{"model_catalog_settings", "model_catalog_entries"} {
+	for _, table := range []string{"model_catalog_entry_efforts", "model_catalog_settings", "model_catalog_entries"} {
 		_, _ = store.DB().ExecContext(ctx, "DROP TABLE IF EXISTS "+table)
 	}
 	t.Cleanup(func() {
-		for _, table := range []string{"model_catalog_settings", "model_catalog_entries"} {
+		for _, table := range []string{"model_catalog_entry_efforts", "model_catalog_settings", "model_catalog_entries"} {
 			_, _ = store.DB().ExecContext(context.Background(), "DROP TABLE IF EXISTS "+table)
 		}
 	})
-	execFrozenCatalogSQL(t, store, "../../migrations/033_model_catalog.sql")
-	execFrozenCatalogSQL(t, store, "../../migrations/037_model_catalog_entry_connections.sql")
-	execFrozenCatalogSQL(t, store, "../../migrations/039_model_catalog_entry_protocol.sql")
+	execFrozenCatalogSQL(t, store, "../../migrations/mysql/033_model_catalog.sql")
+	execFrozenCatalogSQL(t, store, "../../migrations/mysql/037_model_catalog_entry_connections.sql")
+	execFrozenCatalogSQL(t, store, "../../migrations/mysql/039_model_catalog_entry_protocol.sql")
+	execFrozenCatalogSQL(t, store, "../../migrations/mysql/044_model_catalog_entry_efforts.sql")
 	return store
 }
 
@@ -236,6 +237,10 @@ func seedFrozenCatalog(t *testing.T, store *mysql.Store) {
 		VALUES
 		('old', 'Old', 111111, 1111, FALSE, FALSE, 0, 'https://old.models.test/v1', 'sk-old-model-secret'),
 		('vision', 'Vision', 222222, 2222, TRUE, TRUE, 10, '', '')`)
+	require.NoError(t, err)
+	_, err = store.DB().ExecContext(t.Context(), `INSERT INTO model_catalog_entry_efforts (model_name, effort)
+		VALUES ('vision', 'none'), ('vision', 'low'), ('vision', 'medium'),
+		       ('vision', 'high'), ('vision', 'xhigh'), ('vision', 'max')`)
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(t.Context(), `INSERT INTO model_catalog_settings
 		(id, default_model, default_reasoning_effort, title_model) VALUES (1, 'old', 'none', '')`)

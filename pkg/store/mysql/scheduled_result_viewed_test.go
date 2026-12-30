@@ -215,7 +215,7 @@ func TestScheduledSessionResultViewedMigration_ExistingRowsStayNull(t *testing.T
 		VALUES ('ss-legacy-archived', 'user-1', 'task-1', 'occ-legacy-archived', 'run-legacy-archived', 'trace-1', 'del-legacy')`)
 	require.NoError(t, err)
 
-	migration := "../../../migrations/043_scheduled_session_result_viewed.sql"
+	migration := "../../../migrations/mysql/043_scheduled_session_result_viewed.sql"
 	if testBackendIsPostgres() {
 		migration = "../../../migrations/postgres/043_scheduled_session_result_viewed.sql"
 	}
@@ -397,4 +397,109 @@ func TestScheduledSessionDeleteLocksSourceAgainstConcurrentAcknowledge(t *testin
 	var live int
 	require.NoError(t, store.db.GetContext(ctx, &live, `SELECT COUNT(*) FROM scheduled_sessions WHERE session_id = ?`, "ss-race"))
 	assert.Zero(t, live)
+}
+
+func TestScheduledSessionListFiltersByResultViewedAndCount(t *testing.T) {
+	store, scheduled, cleanup := setupScheduledStore(t)
+	defer cleanup()
+	ctx := context.Background()
+	base := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-null", "occ-null", "run-null", "user-1", nil, base)
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-false", "occ-false", "run-false", "user-1", boolValue(false), base.Add(time.Hour))
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-true", "occ-true", "run-true", "user-1", boolValue(true), base.Add(2*time.Hour))
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-task2-false", "occ-task2", "run-task2", "user-1", boolValue(false), base.Add(30*time.Minute))
+	seedScheduledSessionWithResultViewed(t, store, scheduled, "ss-other-false", "occ-other", "run-other", "user-2", boolValue(false), base.Add(10*time.Minute))
+
+	// Give each session a distinct create_time/task so time_field and task
+	// combinations are independently observable. Moving update_time to a
+	// placeholder first keeps both PostgreSQL's touch trigger (which fires when
+	// NEW.update_time equals OLD) and MySQL's ON UPDATE behavior from rewriting
+	// the intended timestamp while another column changes.
+	for _, row := range []struct {
+		id     string
+		taskID string
+		create time.Time
+		update time.Time
+	}{
+		{"ss-null", "task-1", base, base},
+		{"ss-false", "task-1", base.Add(time.Hour), base.Add(time.Hour)},
+		{"ss-true", "task-1", base.Add(2 * time.Hour), base.Add(2 * time.Hour)},
+		{"ss-task2-false", "task-2", base.Add(3 * time.Hour), base.Add(30 * time.Minute)},
+	} {
+		_, err := store.db.ExecContext(ctx, `UPDATE scheduled_sessions
+			SET task_id = ?, create_time = ?, update_time = ? WHERE session_id = ?`,
+			row.taskID, row.create, row.update.Add(-time.Hour), row.id)
+		require.NoError(t, err)
+		_, err = store.db.ExecContext(ctx, `UPDATE scheduled_sessions SET update_time = ? WHERE session_id = ?`, row.update, row.id)
+		require.NoError(t, err)
+	}
+
+	list := func(userID, taskID string, filter model.HistoryListFilter) ([]SessionWithTitle, int64) {
+		t.Helper()
+		rows, count, err := scheduled.ListScheduledSessions(ctx, userID, taskID, filter)
+		require.NoError(t, err)
+		return rows, count
+	}
+	ids := func(rows []SessionWithTitle) []string {
+		out := make([]string, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, row.SessionID)
+		}
+		return out
+	}
+
+	falseRows, count := list("user-1", "task-1", model.HistoryListFilter{ResultViewed: model.ResultViewedFalse, Limit: 20})
+	assert.Equal(t, int64(1), count)
+	assert.Equal(t, []string{"ss-false"}, ids(falseRows))
+	require.NotNil(t, falseRows[0].ResultViewed)
+	assert.False(t, *falseRows[0].ResultViewed)
+
+	trueRows, count := list("user-1", "task-1", model.HistoryListFilter{ResultViewed: model.ResultViewedTrue, Limit: 20})
+	assert.Equal(t, int64(1), count)
+	assert.Equal(t, []string{"ss-true"}, ids(trueRows))
+	require.NotNil(t, trueRows[0].ResultViewed)
+	assert.True(t, *trueRows[0].ResultViewed)
+
+	nullRows, count := list("user-1", "task-1", model.HistoryListFilter{ResultViewed: model.ResultViewedNull, Limit: 20})
+	assert.Equal(t, int64(1), count)
+	assert.Equal(t, []string{"ss-null"}, ids(nullRows))
+	assert.Nil(t, nullRows[0].ResultViewed)
+
+	allRows, count := list("user-1", "task-1", model.HistoryListFilter{Limit: 20})
+	assert.Equal(t, int64(3), count, "omitted viewed filter returns all three states")
+	assert.Equal(t, []string{"ss-true", "ss-false", "ss-null"}, ids(allRows))
+
+	ownerRows, count := list("user-1", "", model.HistoryListFilter{ResultViewed: model.ResultViewedFalse, Limit: 20})
+	assert.Equal(t, int64(2), count, "owner scoping excludes other users and task filter aggregates owned tasks")
+	assert.Equal(t, []string{"ss-false", "ss-task2-false"}, ids(ownerRows))
+
+	// Result-viewed and half-open date filters share the count query.
+	start, end := base.Add(30*time.Minute), base.Add(90*time.Minute)
+	dateRows, count := list("user-1", "task-1", model.HistoryListFilter{
+		TimeField: "update_time", StartTime: &start, EndTime: &end,
+		ResultViewed: model.ResultViewedFalse, Limit: 20,
+	})
+	assert.Equal(t, int64(1), count)
+	assert.Equal(t, []string{"ss-false"}, ids(dateRows))
+
+	createStart, createEnd := base.Add(time.Hour), base.Add(3*time.Hour)
+	createRows, count := list("user-1", "task-1", model.HistoryListFilter{
+		TimeField: "create_time", StartTime: &createStart, EndTime: &createEnd,
+		Limit: 20,
+	})
+	assert.Equal(t, int64(2), count)
+	assert.Equal(t, []string{"ss-true", "ss-false"}, ids(createRows), "create_time ordering with update_time as data")
+	viewedCreateRows, count := list("user-1", "task-1", model.HistoryListFilter{
+		TimeField: "create_time", StartTime: &createStart, EndTime: &createEnd,
+		ResultViewed: model.ResultViewedTrue, Limit: 20,
+	})
+	assert.Equal(t, int64(1), count)
+	assert.Equal(t, []string{"ss-true"}, ids(viewedCreateRows))
+
+	pagedRows, count := list("user-1", "task-1", model.HistoryListFilter{
+		ResultViewed: model.ResultViewedFalse, Limit: 1, Offset: 5,
+	})
+	assert.Empty(t, pagedRows)
+	assert.Equal(t, int64(1), count, "offset beyond count keeps the exact pre-pagination count")
 }

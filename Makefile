@@ -41,7 +41,7 @@ test:
 	go test -race github.com/nacos-group/nacos-sdk-go/v2/common/remote/rpc
 
 migrate:
-	@echo "Apply migrations manually: mysql -u root -p blowball < migrations/001_users.sql"
+	@echo "Apply migrations manually: mysql -u root -p blowball < migrations/mysql/001_users.sql"
 	@echo "Or use a migration tool like goose/golang-migrate"
 
 seed:

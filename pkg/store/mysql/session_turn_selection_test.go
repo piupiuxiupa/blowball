@@ -13,8 +13,8 @@ import (
 	"github.com/lush/blowball/pkg/model"
 )
 
-const turnSelectionMigration = "../../../migrations/038_session_turn_selection.sql"
-const citeSourcesMigration = "../../../migrations/040_session_cite_sources.sql"
+const turnSelectionMigration = "../../../migrations/mysql/038_session_turn_selection.sql"
+const citeSourcesMigration = "../../../migrations/mysql/040_session_cite_sources.sql"
 
 // TestSessionTurnSelectionMigration applies 038 and 040 to fresh and populated
 // pre-038 schemas: both tables gain the nullable string columns plus a

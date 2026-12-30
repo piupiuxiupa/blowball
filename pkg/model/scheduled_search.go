@@ -34,9 +34,11 @@ const (
 type ScheduledSessionSearchScope string
 
 var (
-	ErrInvalidScheduledSearchQuery = errors.New("invalid scheduled search query")
-	ErrInvalidScheduledSearchLimit = errors.New("invalid scheduled search limit")
-	ErrInvalidScheduledSearchScope = errors.New("invalid scheduled search scope")
+	ErrInvalidScheduledSearchQuery     = errors.New("invalid scheduled search query")
+	ErrInvalidScheduledSearchLimit     = errors.New("invalid scheduled search limit")
+	ErrInvalidScheduledSearchScope     = errors.New("invalid scheduled search scope")
+	ErrInvalidScheduledSearchTimeField = errors.New("invalid scheduled search time field")
+	ErrInvalidScheduledSearchTimeRange = errors.New("invalid scheduled search time range")
 	// ErrScheduledSearchUnavailable marks a bounded search that exceeded its
 	// deadline or was canceled. The HTTP layer maps it to 503 SEARCH_UNAVAILABLE.
 	ErrScheduledSearchUnavailable = errors.New("scheduled search unavailable")
@@ -69,22 +71,32 @@ type ScheduledTaskSearchResponse struct {
 }
 
 // ScheduledSessionSearchRequest is the typed task-session search request after
-// HTTP parsing. Limit zero means omitted; Scope is required.
+// HTTP parsing. Limit zero means omitted; Scope is required. TimeField empty
+// means update_time; ResultViewed zero means no state filter.
 type ScheduledSessionSearchRequest struct {
-	Query  string
-	Scope  string
-	TaskID string
-	Limit  int
-	Cursor string
+	Query        string
+	Scope        string
+	TaskID       string
+	TimeField    string
+	StartTime    *time.Time
+	EndTime      *time.Time
+	ResultViewed ResultViewedFilter
+	Limit        int
+	Cursor       string
 }
 
 // ScheduledSessionSearchParams contains only validated values needed by the
 // source-bound scheduled session store. TaskID is trimmed; empty means all
-// owned task sessions.
+// owned task sessions. TimeField is create_time or update_time; bounds are
+// half-open [StartTime, EndTime) and may be supplied independently.
 type ScheduledSessionSearchParams struct {
 	Query           string
 	Scope           ScheduledSessionSearchScope
 	TaskID          string
+	TimeField       string
+	StartTime       *time.Time
+	EndTime         *time.Time
+	ResultViewed    ResultViewedFilter
 	Limit           int
 	AfterUpdateTime time.Time
 	AfterSessionID  string
@@ -105,7 +117,7 @@ type ScheduledSessionSearchMatch struct {
 }
 
 // ScheduledSessionSearchResult is one deduplicated task-session hit with its
-// location fields.
+// location fields and tri-state viewed state.
 type ScheduledSessionSearchResult struct {
 	SessionID    string                      `json:"session_id"`
 	TaskID       string                      `json:"task_id"`
@@ -113,13 +125,15 @@ type ScheduledSessionSearchResult struct {
 	RunID        string                      `json:"run_id"`
 	Title        string                      `json:"title"`
 	UpdateTime   time.Time                   `json:"update_time"`
+	ResultViewed *bool                       `json:"result_viewed"`
 	Match        ScheduledSessionSearchMatch `json:"match"`
 }
 
-// ScheduledSessionSearchResponse is one task-session search page. It
-// deliberately has no exact count.
+// ScheduledSessionSearchResponse is one task-session search page with the
+// exact distinct matching-session count computed before cursor pagination.
 type ScheduledSessionSearchResponse struct {
 	Sessions   []ScheduledSessionSearchResult `json:"sessions"`
+	Count      int64                          `json:"count"`
 	Limit      int                            `json:"limit"`
 	NextCursor string                         `json:"next_cursor"`
 }
@@ -192,6 +206,30 @@ func NormalizeScheduledSessionSearchScope(raw string) (ScheduledSessionSearchSco
 // means no task restriction.
 func NormalizeScheduledSessionSearchTaskID(raw string) string {
 	return strings.TrimSpace(raw)
+}
+
+// NormalizeScheduledSessionSearchTimeField defaults empty to update_time and
+// accepts only create_time or update_time.
+func NormalizeScheduledSessionSearchTimeField(raw string) (string, error) {
+	field := strings.TrimSpace(raw)
+	if field == "" {
+		field = "update_time"
+	}
+	switch field {
+	case "create_time", "update_time":
+		return field, nil
+	default:
+		return "", ErrInvalidScheduledSearchTimeField
+	}
+}
+
+// ValidateScheduledSessionSearchTimeRange enforces the half-open [start, end)
+// order; either bound may be omitted.
+func ValidateScheduledSessionSearchTimeRange(start, end *time.Time) error {
+	if start != nil && end != nil && !start.Before(*end) {
+		return ErrInvalidScheduledSearchTimeRange
+	}
+	return nil
 }
 
 // ScheduledTaskSearchWireBytes conservatively estimates the serialized Task

@@ -54,10 +54,16 @@ type modelCatalogEntryRow struct {
 	MaxContextTokens         int    `db:"max_context_tokens"`
 	MaxCompletionTokens      int    `db:"max_completion_tokens"`
 	Thinking                 bool   `db:"thinking"`
+	DefaultReasoningEffort   string `db:"default_reasoning_effort"`
 	Vision                   bool   `db:"vision"`
 	LengthContinueExpandStep int    `db:"length_continue_expand_step"`
 	LengthContinueMaxRetries int    `db:"length_continue_max_retries"`
 	SortOrder                int    `db:"sort_order"`
+}
+
+type modelCatalogEffortRow struct {
+	ModelName string `db:"model_name"`
+	Effort    string `db:"effort"`
 }
 
 func loadModelCatalog(ctx context.Context, beginner modelCatalogBeginner) (modelcatalog.Snapshot, error) {
@@ -85,12 +91,24 @@ FROM model_catalog_settings WHERE id = 1 LIMIT 1`
 	}
 
 	rows := []modelCatalogEntryRow{}
-	const entriesQuery = `SELECT name, display, base_url, api_key, protocol, max_context_tokens, max_completion_tokens, thinking, vision,
+	const entriesQuery = `SELECT name, display, base_url, api_key, protocol, max_context_tokens, max_completion_tokens, thinking, default_reasoning_effort, vision,
        length_continue_expand_step, length_continue_max_retries, sort_order
 FROM model_catalog_entries ORDER BY sort_order, name`
 	logQuery(ctx, "model_catalog.entries", entriesQuery)
 	if err := tx.SelectContext(ctx, &rows, entriesQuery); err != nil {
 		return modelcatalog.Snapshot{}, modelCatalogReadError("read entries", err)
+	}
+
+	effortRows := []modelCatalogEffortRow{}
+	const effortsQuery = `SELECT model_name, effort
+FROM model_catalog_entry_efforts ORDER BY model_name, effort`
+	logQuery(ctx, "model_catalog.entry_efforts", effortsQuery)
+	if err := tx.SelectContext(ctx, &effortRows, effortsQuery); err != nil {
+		return modelcatalog.Snapshot{}, modelCatalogReadError("read entry efforts", err)
+	}
+	effortsByModel := make(map[string][]string, len(rows))
+	for _, row := range effortRows {
+		effortsByModel[row.ModelName] = append(effortsByModel[row.ModelName], row.Effort)
 	}
 
 	settings := modelcatalog.Settings{
@@ -100,16 +118,23 @@ FROM model_catalog_entries ORDER BY sort_order, name`
 	}
 	entries := make([]modelcatalog.Entry, 0, len(rows))
 	for _, row := range rows {
+		var modelDefault *string
+		if row.DefaultReasoningEffort != "" {
+			value := row.DefaultReasoningEffort
+			modelDefault = &value
+		}
 		entries = append(entries, modelcatalog.Entry{
-			Name:                row.Name,
-			Display:             row.Display,
-			BaseURL:             row.BaseURL,
-			APIKey:              row.APIKey,
-			Protocol:            row.Protocol,
-			MaxContextTokens:    row.MaxContextTokens,
-			MaxCompletionTokens: row.MaxCompletionTokens,
-			Thinking:            row.Thinking,
-			Vision:              row.Vision,
+			Name:                   row.Name,
+			Display:                row.Display,
+			BaseURL:                row.BaseURL,
+			APIKey:                 row.APIKey,
+			Protocol:               row.Protocol,
+			MaxContextTokens:       row.MaxContextTokens,
+			MaxCompletionTokens:    row.MaxCompletionTokens,
+			Thinking:               row.Thinking,
+			Vision:                 row.Vision,
+			ReasoningEfforts:       effortsByModel[row.Name],
+			DefaultReasoningEffort: modelDefault,
 			LengthContinue: modelcatalog.LengthContinue{
 				ExpandStep: row.LengthContinueExpandStep,
 				MaxRetries: row.LengthContinueMaxRetries,

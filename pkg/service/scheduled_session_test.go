@@ -29,6 +29,7 @@ type fakeScheduledStore struct {
 	searchUserID      string
 	searchParams      model.ScheduledSessionSearchParams
 	searchRows        []model.ScheduledSessionSearchResult
+	searchCount       int64
 	searchNext        string
 	searchErr         error
 	searchContext     context.Context
@@ -88,18 +89,18 @@ func (f *fakeScheduledStore) ListScheduledSessions(_ context.Context, userID, ta
 	return out, f.listCount, nil
 }
 
-func (f *fakeScheduledStore) SearchScheduledSessions(ctx context.Context, userID string, params model.ScheduledSessionSearchParams) ([]model.ScheduledSessionSearchResult, string, error) {
+func (f *fakeScheduledStore) SearchScheduledSessions(ctx context.Context, userID string, params model.ScheduledSessionSearchParams) ([]model.ScheduledSessionSearchResult, int64, string, error) {
 	f.searchCalls++
 	f.searchUserID = userID
 	f.searchParams = params
 	f.searchContext = ctx
 	f.searchDeadline, f.searchHasDeadline = ctx.Deadline()
 	if f.searchErr != nil {
-		return nil, "", f.searchErr
+		return nil, 0, "", f.searchErr
 	}
 	out := make([]model.ScheduledSessionSearchResult, len(f.searchRows))
 	copy(out, f.searchRows)
-	return out, f.searchNext, nil
+	return out, f.searchCount, f.searchNext, nil
 }
 
 func (f *fakeScheduledStore) DeleteSession(_ context.Context, sessionID string) error {
